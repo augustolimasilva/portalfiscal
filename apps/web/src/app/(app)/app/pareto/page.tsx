@@ -1,10 +1,26 @@
-import { PlaceholderPage } from '@/components/app/placeholder-page';
+import { ParetoView } from '@/components/pareto/pareto-view';
+import { requireTenantSession } from '@/lib/api/server';
 
-export default function ParetoPage() {
+type ParetoPageProps = {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+};
+
+function firstParam(
+  value: string | string[] | undefined,
+): string | undefined {
+  if (Array.isArray(value)) return value[0];
+  return value;
+}
+
+export default async function ParetoPage({ searchParams }: ParetoPageProps) {
+  const me = await requireTenantSession();
+  const params = searchParams ? await searchParams : {};
+
   return (
-    <PlaceholderPage
-      title="Semáforo Pareto"
-      description="Priorização dos achados que concentram 80% do risco financeiro da competência."
+    <ParetoView
+      me={me}
+      initialCompetence={firstParam(params.competence)}
+      initialClientId={firstParam(params.clientId)}
     />
   );
 }
