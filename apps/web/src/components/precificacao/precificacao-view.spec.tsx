@@ -254,4 +254,68 @@ describe('PrecificacaoView (#32)', () => {
       );
     });
   });
+
+  it('limpa o resultado ao trocar o estabelecimento', async () => {
+    const otherClientId = '66666666-6666-6666-6666-666666666666';
+    vi.mocked(clientsApi.list).mockResolvedValue({
+      data: [
+        {
+          id: clientId,
+          tenantId: 't1',
+          cnpj: '12345678000199',
+          razaoSocial: 'Cliente Demo',
+          nomeFantasia: null,
+          establishmentType: 'MATRIZ',
+          taxRegime: 'LUCRO_REAL',
+          cnaePrincipal: null,
+          uf: 'SP',
+          contactName: null,
+          contactEmail: null,
+          contactWhatsapp: null,
+          whatsappOptInAt: null,
+          active: true,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+        {
+          id: otherClientId,
+          tenantId: 't1',
+          cnpj: '98765432000111',
+          razaoSocial: 'Cliente B',
+          nomeFantasia: null,
+          establishmentType: 'FILIAL',
+          taxRegime: 'LUCRO_PRESUMIDO',
+          cnaePrincipal: null,
+          uf: 'RJ',
+          contactName: null,
+          contactEmail: null,
+          contactWhatsapp: null,
+          whatsappOptInAt: null,
+          active: true,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+      meta: { page: 1, pageSize: 100, total: 2, totalPages: 1 },
+    });
+    vi.mocked(pricingApi.simulate).mockResolvedValue(simulateResponse);
+
+    renderView();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pricing-simulate')).not.toBeDisabled();
+    });
+    fireEvent.click(screen.getByTestId('pricing-simulate'));
+    await waitFor(() => {
+      expect(screen.getByTestId('pricing-result')).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByTestId('pricing-client-select'), {
+      target: { value: otherClientId },
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('pricing-result')).not.toBeInTheDocument();
+    });
+  });
 });

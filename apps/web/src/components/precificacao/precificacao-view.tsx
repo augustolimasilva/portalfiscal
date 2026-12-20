@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { AuthErrorBanner } from '@/components/auth/auth-error';
 import { CompetenceSelector } from '@/components/fiscal/competence-selector';
@@ -109,6 +109,13 @@ export function PrecificacaoView({
   const clients = clientsQuery.data?.data ?? [];
   const activeClientId = clientId || clients[0]?.id || '';
 
+  useEffect(() => {
+    setSimulation(null);
+    setExplanation(null);
+    setExportMessage(null);
+    setCreditsAlert(null);
+  }, [activeClientId, competence]);
+
   const simulateMutation = useMutation({
     mutationFn: () => {
       if (!activeClientId) throw new Error('Selecione um estabelecimento');
@@ -153,6 +160,9 @@ export function PrecificacaoView({
       });
     },
     onSuccess: (result) => {
+      if (result.clientId !== activeClientId || result.competence !== competence) {
+        return;
+      }
       setSimulation(result);
       setExplanation(null);
       setExportMessage(null);

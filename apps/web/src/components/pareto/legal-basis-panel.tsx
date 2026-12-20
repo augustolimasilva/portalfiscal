@@ -2,7 +2,7 @@
 
 import { CRC_DISCLAIMER } from '@saas-fiscal/shared';
 import { useMutation } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 
 import { AuthErrorBanner } from '@/components/auth/auth-error';
 import { CrcDisclaimerBlock } from '@/components/fiscal/crc-disclaimer-block';
@@ -65,6 +65,9 @@ export function LegalBasisPanel({
   const explainMutation = useMutation({
     mutationFn: (findingId: string) => aiApi.explainFinding(findingId),
     onSuccess: (result) => {
+      if (finding && result.findingId !== finding.id) {
+        return;
+      }
       setCreditsAlert(null);
       setDraft(result.draft);
     },
@@ -74,6 +77,12 @@ export function LegalBasisPanel({
       }
     },
   });
+
+  useEffect(() => {
+    setDraft(null);
+    setCreditsAlert(null);
+    explainMutation.reset();
+  }, [finding?.id]);
 
   if (!open || !finding) return null;
 

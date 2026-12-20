@@ -2,7 +2,7 @@
 
 import { CRC_DISCLAIMER } from '@saas-fiscal/shared';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { AuthErrorBanner } from '@/components/auth/auth-error';
 import { CrcDisclaimerBlock } from '@/components/fiscal/crc-disclaimer-block';
@@ -55,6 +55,10 @@ export function SimplesView({ me, initialClientId }: SimplesViewProps) {
   const clients = clientsQuery.data?.data ?? [];
   const activeClientId = clientId || clients[0]?.id || '';
 
+  useEffect(() => {
+    setResult(null);
+  }, [activeClientId, referenceYear]);
+
   const compareMutation = useMutation({
     mutationFn: () => {
       if (!activeClientId) throw new Error('Selecione um estabelecimento');
@@ -74,7 +78,12 @@ export function SimplesView({ me, initialClientId }: SimplesViewProps) {
         },
       });
     },
-    onSuccess: (data) => setResult(data),
+    onSuccess: (data) => {
+      if (data.clientId !== activeClientId || data.referenceYear !== referenceYear) {
+        return;
+      }
+      setResult(data);
+    },
   });
 
   const error = clientsQuery.error ?? compareMutation.error;

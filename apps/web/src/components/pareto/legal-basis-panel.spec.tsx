@@ -137,6 +137,72 @@ describe('LegalBasisPanel (#32)', () => {
     expect(aiApi.explainFinding).toHaveBeenCalledWith(finding.id);
   });
 
+  it('limpa o rascunho de IA ao trocar de achado', async () => {
+    vi.mocked(aiApi.explainFinding).mockResolvedValue({
+      findingId: finding.id,
+      sent: false,
+      draft: {
+        plainExplanationPtBr: 'Explicação do achado A.',
+        actionChecklist: ['Passo A'],
+        whatsappDraftPtBr: 'Rascunho A',
+        emailSubjectPtBr: 'Assunto A',
+      },
+      meta: {
+        fiscalRuleVersionId: finding.fiscalRuleVersionId,
+        rtcRegularVersion: '1.0.0',
+        disclaimer: CRC_DISCLAIMER,
+      },
+    });
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+
+    const { rerender } = render(
+      <LegalBasisPanel
+        finding={finding}
+        meta={null}
+        open
+        onClose={() => undefined}
+        readOnly={false}
+        aiLocked={false}
+        onStatusChange={() => undefined}
+      />,
+      { wrapper },
+    );
+
+    fireEvent.click(screen.getByTestId('explain-ai'));
+    await waitFor(() => {
+      expect(screen.getByTestId('explain-ai-result')).toHaveTextContent(
+        'Explicação do achado A.',
+      );
+    });
+
+    const findingB: FiscalFinding = {
+      ...finding,
+      id: 'f2',
+      title: 'Divergência de IBS',
+    };
+    rerender(
+      <LegalBasisPanel
+        finding={findingB}
+        meta={null}
+        open
+        onClose={() => undefined}
+        readOnly={false}
+        aiLocked={false}
+        onStatusChange={() => undefined}
+      />,
+    );
+
+    expect(screen.queryByTestId('explain-ai-result')).not.toBeInTheDocument();
+    expect(screen.queryByText('Explicação do achado A.')).not.toBeInTheDocument();
+    expect(screen.getByText('Divergência de IBS')).toBeInTheDocument();
+  });
+
   it('bloqueia Explicar com IA em READ_ONLY/VIEWER e PATCH em readOnly', () => {
     const onStatusChange = vi.fn();
     renderPanel({ readOnly: true, aiLocked: true, onStatusChange });

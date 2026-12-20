@@ -147,6 +147,9 @@ describe('CatalogoView (#32)', () => {
       '12 / 100 créditos de IA',
     );
     expect(screen.getByTestId('catalog-client-select')).toHaveValue(clientId);
+    expect(
+      screen.getAllByTestId(`catalog-ai-explanation-${catalogId}`)[0],
+    ).toHaveTextContent('Sugestão assistida');
   });
 
   it('classifica com IA e trata 402 AI_CREDITS_INSUFFICIENT', async () => {
@@ -272,6 +275,97 @@ describe('CatalogoView (#32)', () => {
         approvedCst: '000',
         approvedCclasstrib: '000001',
       });
+    });
+  });
+
+  it('informa lote enfileirado e revisão manual sem sugestão', async () => {
+    vi.mocked(clientsApi.list).mockResolvedValue({
+      data: [
+        {
+          id: clientId,
+          tenantId: 't1',
+          cnpj: '12345678000199',
+          razaoSocial: 'Cliente Demo',
+          nomeFantasia: null,
+          establishmentType: 'MATRIZ',
+          taxRegime: 'LUCRO_REAL',
+          cnaePrincipal: null,
+          uf: 'SP',
+          contactName: null,
+          contactEmail: null,
+          contactWhatsapp: null,
+          whatsappOptInAt: null,
+          active: true,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+      meta: { page: 1, pageSize: 100, total: 1, totalPages: 1 },
+    });
+    vi.mocked(catalogApi.list).mockResolvedValue({
+      data: [catalogItem('PENDING_AI')],
+      meta: {
+        page: 1,
+        pageSize: 50,
+        total: 1,
+        totalPages: 1,
+        fiscalRuleVersionId: '33333333-3333-3333-3333-333333333333',
+        rtcRegularVersion: '1.0.0',
+        disclaimer: 'disclaimer',
+      },
+    });
+
+    vi.mocked(catalogApi.classify).mockResolvedValueOnce({
+      catalogId,
+      status: 'MANUAL_REVIEW',
+      suggestion: null,
+      cacheHit: false,
+      credits: 0,
+      llmCalls: 0,
+      candidates: [],
+      meta: {
+        fiscalRuleVersionId: '33333333-3333-3333-3333-333333333333',
+        rtcRegularVersion: '1.0.0',
+        disclaimer: 'disclaimer',
+      },
+    });
+
+    renderView();
+
+    await waitFor(() => {
+      expect(screen.getByTestId(`classify-${catalogId}`)).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId(`classify-${catalogId}`));
+    await waitFor(() => {
+      expect(screen.getByTestId('classify-notice')).toHaveTextContent(
+        /revisão manual/i,
+      );
+    });
+
+    cleanup();
+    vi.mocked(catalogApi.classify).mockResolvedValueOnce({
+      accepted: true,
+      jobId: 'job-1',
+      catalogCount: 1,
+      meta: {
+        fiscalRuleVersionId: '33333333-3333-3333-3333-333333333333',
+        rtcRegularVersion: '1.0.0',
+        disclaimer: 'disclaimer',
+      },
+    });
+
+    renderView();
+    await waitFor(() => {
+      expect(screen.getByTestId(`catalog-row-${catalogId}`)).toBeInTheDocument();
+    });
+    fireEvent.click(
+      screen.getAllByRole('checkbox', { name: /Selecionar 22030000/i })[0]!,
+    );
+    fireEvent.click(screen.getByTestId('classify-batch'));
+    await waitFor(() => {
+      expect(screen.getByTestId('classify-notice')).toHaveTextContent(
+        /enfileirada/i,
+      );
     });
   });
 

@@ -180,4 +180,115 @@ describe('SimplesView (#32)', () => {
       CRC_DISCLAIMER,
     );
   });
+
+  it('limpa o comparativo ao trocar o estabelecimento', async () => {
+    const otherClientId = '66666666-6666-6666-6666-666666666666';
+    vi.mocked(clientsApi.list).mockResolvedValue({
+      data: [
+        {
+          id: clientId,
+          tenantId: 't1',
+          cnpj: '12345678000199',
+          razaoSocial: 'Cliente Demo',
+          nomeFantasia: null,
+          establishmentType: 'MATRIZ',
+          taxRegime: 'SIMPLES_NACIONAL',
+          cnaePrincipal: null,
+          uf: 'SP',
+          contactName: null,
+          contactEmail: null,
+          contactWhatsapp: null,
+          whatsappOptInAt: null,
+          active: true,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+        {
+          id: otherClientId,
+          tenantId: 't1',
+          cnpj: '98765432000111',
+          razaoSocial: 'Cliente B',
+          nomeFantasia: null,
+          establishmentType: 'FILIAL',
+          taxRegime: 'SIMPLES_NACIONAL',
+          cnaePrincipal: null,
+          uf: 'RJ',
+          contactName: null,
+          contactEmail: null,
+          contactWhatsapp: null,
+          whatsappOptInAt: null,
+          active: true,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+      meta: { page: 1, pageSize: 100, total: 2, totalPages: 1 },
+    });
+    vi.mocked(simplesApi.compare).mockResolvedValue({
+      id: '55555555-5555-5555-5555-555555555555',
+      clientId,
+      referenceYear: 2027,
+      premises: {
+        faturamentoBrl: '100000.00',
+        comprasComCreditoBrl: '40000.00',
+        outrosCustosBrl: '10000.00',
+        aliquotaEfetivaDas: '7.30',
+        pCbsSn: '2.20',
+        pIbsSn: '0.03',
+        percentualClientesB2b: '100',
+        tCbsRegular: '0.104',
+        tIbsRegular: '0.001',
+      },
+      simples: {
+        resultadoBrl: '82700.00',
+        dasBrl: '7300.00',
+        cbsSnBrl: '2200.00',
+        ibsSnBrl: '30.00',
+        creditoB2bBrl: '2230.00',
+        custoB2bBrl: '5070.00',
+      },
+      regular: {
+        resultadoBrl: '85000.00',
+        deltaResultadoBrl: '2300.00',
+        dasResidualBrl: '5070.00',
+        cbsDebitoBrl: '9400.00',
+        ibsDebitoBrl: '90.00',
+        cbsCreditoBrl: '3760.00',
+        ibsCreditoBrl: '36.00',
+        creditoB2bBrl: '3796.00',
+        custoB2bBrl: '5694.00',
+        deltaCustoB2bBrl: '624.00',
+      },
+      versions: {
+        fiscalRuleVersionId: '33333333-3333-3333-3333-333333333333',
+        simplesEngineVersion: 'rtc-simples-1.2.0',
+        regularEngineVersion: 'rtc-regular-1.2.0',
+      },
+      createdAt: '2026-12-20T12:00:00.000Z',
+      meta: {
+        fiscalRuleVersionId: '33333333-3333-3333-3333-333333333333',
+        rtcRegularVersion: '1.2.0',
+        rtcSimplesVersion: '1.2.0',
+        disclaimer: CRC_DISCLAIMER,
+        simplesEngineVersion: 'rtc-simples-1.2.0',
+        regularEngineVersion: 'rtc-regular-1.2.0',
+      },
+    });
+
+    renderView();
+    await waitFor(() => {
+      expect(screen.getByTestId('simples-compare')).not.toBeDisabled();
+    });
+    fireEvent.click(screen.getByTestId('simples-compare'));
+    await waitFor(() => {
+      expect(screen.getByTestId('simples-result')).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByTestId('simples-client-select'), {
+      target: { value: otherClientId },
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('simples-result')).not.toBeInTheDocument();
+    });
+  });
 });

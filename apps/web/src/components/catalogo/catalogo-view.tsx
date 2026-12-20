@@ -16,7 +16,11 @@ import { catalogApi } from '@/lib/api/catalog';
 import { clientsApi } from '@/lib/api/clients';
 import { queryKeys } from '@/lib/api/query-keys';
 import type { AuthMeResponse } from '@/lib/api/types';
-import type { CatalogApprovalStatus, CatalogItem } from '@/lib/api/types-fiscal';
+import type {
+  CatalogApprovalStatus,
+  CatalogItem,
+  ClassifyResponse,
+} from '@/lib/api/types-fiscal';
 import {
   catalogStatusLabel,
   isManualReviewStatus,
@@ -57,6 +61,7 @@ export function CatalogoView({ me, initialClientId }: CatalogoViewProps) {
     cClassTrib: string;
   } | null>(null);
   const [creditsAlert, setCreditsAlert] = useState<string | null>(null);
+  const [classifyNotice, setClassifyNotice] = useState<string | null>(null);
 
   const clientsQuery = useQuery({
     queryKey: queryKeys.clients(tenantId, 1, 100),
@@ -118,9 +123,24 @@ export function CatalogoView({ me, initialClientId }: CatalogoViewProps) {
         batch: false,
       });
     },
-    onSuccess: async () => {
+    onSuccess: async (result: ClassifyResponse) => {
       setCreditsAlert(null);
       setSelectedIds([]);
+      if ('accepted' in result && result.accepted) {
+        setClassifyNotice(
+          `Classificação em lote enfileirada para ${result.catalogCount} item(ns). A lista será atualizada ao concluir o processamento.`,
+        );
+      } else if (
+        'status' in result &&
+        result.status === 'MANUAL_REVIEW' &&
+        result.suggestion == null
+      ) {
+        setClassifyNotice(
+          'O item foi marcado para revisão manual: a IA não devolveu sugestão com candidatos oficiais suficientes. A classificação deve ser feita pelo contador.',
+        );
+      } else {
+        setClassifyNotice(null);
+      }
       await queryClient.invalidateQueries({
         queryKey: ['catalog', tenantId],
       });
@@ -215,6 +235,16 @@ export function CatalogoView({ me, initialClientId }: CatalogoViewProps) {
           className="rounded-md border border-amber bg-[color:var(--amber-soft)] px-3 py-2 text-sm text-amber"
         >
           {creditsAlert}
+        </div>
+      ) : null}
+
+      {classifyNotice ? (
+        <div
+          role="status"
+          data-testid="classify-notice"
+          className="rounded-md border border-indigo bg-[color:var(--indigo-soft)] px-3 py-2 text-sm text-indigo"
+        >
+          {classifyNotice}
         </div>
       ) : null}
 
@@ -367,6 +397,14 @@ export function CatalogoView({ me, initialClientId }: CatalogoViewProps) {
                   <CatalogStatusBadge status={item.status} />
                 </div>
                 <p className="mt-2 text-sm text-text">{item.sampleDescription}</p>
+                {item.aiExplanation ? (
+                  <p
+                    className="mt-1 text-xs leading-relaxed text-text2"
+                    data-testid={`catalog-ai-explanation-${item.id}`}
+                  >
+                    {item.aiExplanation}
+                  </p>
+                ) : null}
                 <dl className="mt-2 grid grid-cols-1 gap-1 text-xs text-text2">
                   <div>
                     Sugerido:{' '}
@@ -555,6 +593,14 @@ function CatalogTableRow({
       <td className="px-3 py-2 font-mono tabular-nums text-text">{item.ncm}</td>
       <td className="max-w-[16rem] px-3 py-2 text-text">
         <span className="line-clamp-2">{item.sampleDescription}</span>
+        {item.aiExplanation ? (
+          <p
+            className="mt-1 line-clamp-2 text-xs text-text2"
+            data-testid={`catalog-ai-explanation-${item.id}`}
+          >
+            {item.aiExplanation}
+          </p>
+        ) : null}
       </td>
       <td className="px-3 py-2 font-mono text-xs text-text">
         <div>

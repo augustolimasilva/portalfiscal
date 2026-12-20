@@ -447,6 +447,7 @@ export function ParetoView({
 
           {panelOpen && selectedFinding ? (
             <LegalBasisPanel
+              key={selectedFinding.id}
               finding={selectedFinding}
               meta={
                 findingsQuery.data?.meta ?? summaryQuery.data?.meta ?? null
