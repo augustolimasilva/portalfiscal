@@ -244,6 +244,8 @@ export class TenantAuthService {
       return;
     }
 
+    await this.assertTenantAllowsAuth(selected.tenant_id);
+
     const selectedRow = selected;
     const profile = await this.prisma.withTenant(
       selectedRow.tenant_id,
@@ -405,16 +407,32 @@ export class TenantAuthService {
 
     if (rows.length === 1 && rows[0] && rows[0].status === 'ACTIVE') {
       const row = rows[0];
-      const claims = this.tokens.verifyTenantRefresh(refreshToken);
-      const issued = await this.issueTenantSession({
-        userId: row.id,
-        tenantId: row.tenant_id,
-        role: row.role as TenantRole,
-        email: row.email,
-        res,
-        familyId: claims.familyId,
-      });
-      return { rotated: true, familyId: issued.familyId };
+      try {
+        const claims = this.tokens.verifyTenantRefresh(refreshToken);
+        await this.assertTenantAllowsAuth(row.tenant_id);
+        const issued = await this.issueTenantSession({
+          userId: row.id,
+          tenantId: row.tenant_id,
+          role: row.role as TenantRole,
+          email: row.email,
+          res,
+          familyId: claims.familyId,
+        });
+        return { rotated: true, familyId: issued.familyId };
+      } catch (error) {
+        clearTenantAuthCookies(res);
+        if (
+          error instanceof ApiException &&
+          error.code === ErrorCodes.TENANT_ACCESS_DENIED
+        ) {
+          throw error;
+        }
+        throw new ApiException(
+          ErrorCodes.AUTH_REFRESH_INVALID,
+          'Refresh token inválido ou expirado',
+          HttpStatus.UNAUTHORIZED,
+        );
+      }
     }
 
     // Reuso: JWT válido, mas hash já rotacionado/revogado
@@ -446,7 +464,12 @@ export class TenantAuthService {
       );
     }
 
-    throw ApiException.unauthorized('Refresh token inválido');
+    clearTenantAuthCookies(res);
+    throw new ApiException(
+      ErrorCodes.AUTH_REFRESH_INVALID,
+      'Refresh token inválido ou expirado',
+      HttpStatus.UNAUTHORIZED,
+    );
   }
 
   async logout(user: TenantAuthContext, res: Response): Promise<{ ok: true }> {
@@ -670,6 +693,27 @@ export class TenantAuthService {
       familyId: refresh.familyId,
       public: {},
     };
+  }
+
+  private async assertTenantAllowsAuth(tenantId: string): Promise<void> {
+    const tenant = await this.prisma.withTenant(tenantId, async (tx) => {
+      return tx.tenant.findUnique({
+        where: { id: tenantId },
+        select: { status: true },
+      });
+    });
+
+    if (
+      !tenant ||
+      tenant.status === 'SUSPENDED' ||
+      tenant.status === 'CANCELED'
+    ) {
+      throw new ApiException(
+        ErrorCodes.TENANT_ACCESS_DENIED,
+        'Este escritório está suspenso ou cancelado',
+        HttpStatus.FORBIDDEN,
+      );
+    }
   }
 
   private async resolveTenantOptions(rows: AuthLookupRow[]) {

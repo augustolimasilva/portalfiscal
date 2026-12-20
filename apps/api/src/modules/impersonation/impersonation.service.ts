@@ -45,14 +45,42 @@ export class ImpersonationService {
     }
 
     // Encerra sessão anterior ainda ativa do mesmo agente
-    await this.platformPrisma.supportImpersonation.updateMany({
-      where: {
-        platformUserId: user.userId,
-        endedAt: null,
-        expiresAt: { gt: new Date() },
-      },
-      data: { endedAt: new Date() },
-    });
+    const previousSessions =
+      await this.platformPrisma.supportImpersonation.findMany({
+        where: {
+          platformUserId: user.userId,
+          endedAt: null,
+          expiresAt: { gt: new Date() },
+        },
+      });
+
+    if (previousSessions.length > 0) {
+      const endedAt = new Date();
+      await this.platformPrisma.supportImpersonation.updateMany({
+        where: {
+          id: { in: previousSessions.map((row) => row.id) },
+        },
+        data: { endedAt },
+      });
+
+      for (const previous of previousSessions) {
+        await this.auditLog.append({
+          actorType: 'PLATFORM_USER',
+          actorId: user.userId,
+          tenantId: previous.tenantId,
+          action: 'IMPERSONATION_ENDED',
+          targetType: 'support_impersonation',
+          targetId: previous.id,
+          payloadJson: {
+            endedAt: endedAt.toISOString(),
+            reason: 'replaced_by_new_session',
+          },
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+          usePlatformClient: true,
+        });
+      }
+    }
 
     const expiresAt = new Date(Date.now() + IMPERSONATION_TTL_MS);
     const mode = input.mode ?? 'READ_ONLY';

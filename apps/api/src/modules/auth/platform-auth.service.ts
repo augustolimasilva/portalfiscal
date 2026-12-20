@@ -73,6 +73,7 @@ export class PlatformAuthService {
         sub: user.id,
         email: user.email,
         role: user.role,
+        totpBinding: this.tokens.totpBinding(user.totpSecretEnc),
       });
       return {
         requires2faSetup: true as const,
@@ -86,6 +87,7 @@ export class PlatformAuthService {
       sub: user.id,
       email: user.email,
       role: user.role,
+      totpBinding: this.tokens.totpBinding(user.totpSecretEnc),
     });
 
     return {
@@ -108,6 +110,23 @@ export class PlatformAuthService {
       throw ApiException.unauthorized();
     }
 
+    if (user.totpEnabled) {
+      throw new ApiException(
+        ErrorCodes.AUTH_TOTP_ALREADY_ENABLED,
+        '2FA já está ativo para este usuário; setup recusado',
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    const expectedBinding = this.tokens.totpBinding(user.totpSecretEnc);
+    if (challenge.totpBinding && challenge.totpBinding !== expectedBinding) {
+      throw new ApiException(
+        ErrorCodes.AUTH_CHALLENGE_REUSED,
+        'Challenge de setup 2FA inválido ou já utilizado',
+        HttpStatus.UNAUTHORIZED,
+      );
+    }
+
     const secret = this.totp.generateSecret();
     const totpSecretEnc = this.totp.encryptSecret(secret);
     await this.platformPrisma.platformUser.update({
@@ -125,6 +144,7 @@ export class PlatformAuthService {
       sub: user.id,
       email: user.email,
       role: user.role,
+      totpBinding: this.tokens.totpBinding(totpSecretEnc),
     });
 
     return {
@@ -153,6 +173,17 @@ export class PlatformAuthService {
         ErrorCodes.AUTH_TOTP_NOT_SETUP,
         '2FA não configurado',
         HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    if (
+      challenge.totpBinding &&
+      challenge.totpBinding !== this.tokens.totpBinding(user.totpSecretEnc)
+    ) {
+      throw new ApiException(
+        ErrorCodes.AUTH_CHALLENGE_REUSED,
+        'Challenge 2FA inválido ou já utilizado',
+        HttpStatus.UNAUTHORIZED,
       );
     }
 
@@ -221,15 +252,24 @@ export class PlatformAuthService {
     });
 
     if (user) {
-      const claims = this.tokens.verifyPlatformRefresh(refreshToken);
-      await this.issuePlatformSession({
-        userId: user.id,
-        role: user.role,
-        email: user.email,
-        res,
-        familyId: claims.familyId,
-      });
-      return { rotated: true };
+      try {
+        const claims = this.tokens.verifyPlatformRefresh(refreshToken);
+        await this.issuePlatformSession({
+          userId: user.id,
+          role: user.role,
+          email: user.email,
+          res,
+          familyId: claims.familyId,
+        });
+        return { rotated: true };
+      } catch {
+        clearPlatformAuthCookies(res);
+        throw new ApiException(
+          ErrorCodes.AUTH_REFRESH_INVALID,
+          'Refresh token inválido ou expirado',
+          HttpStatus.UNAUTHORIZED,
+        );
+      }
     }
 
     const reused = this.tokens.tryVerifyPlatformRefresh(refreshToken);
@@ -255,7 +295,12 @@ export class PlatformAuthService {
       );
     }
 
-    throw ApiException.unauthorized('Refresh token inválido');
+    clearPlatformAuthCookies(res);
+    throw new ApiException(
+      ErrorCodes.AUTH_REFRESH_INVALID,
+      'Refresh token inválido ou expirado',
+      HttpStatus.UNAUTHORIZED,
+    );
   }
 
   async logout(user: PlatformAuthContext, res: Response) {

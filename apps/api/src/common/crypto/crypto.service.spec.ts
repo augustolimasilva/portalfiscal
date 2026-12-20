@@ -49,4 +49,9 @@ describe('CryptoService', () => {
     process.env.ENCRYPTION_MASTER_KEY = 'curta';
     expect(() => new CryptoService()).toThrow(ApiException);
   });
+
+  it('rejeita chave UTF-8 de 32 caracteres que não é hex nem base64 de 32 bytes', () => {
+    process.env.ENCRYPTION_MASTER_KEY = 'abcdefghijklmnopqrstuvwxyz123456';
+    expect(() => new CryptoService()).toThrow(ApiException);
+  });
 });

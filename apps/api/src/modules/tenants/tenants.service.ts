@@ -125,7 +125,10 @@ export class TenantsService {
       userAgent: meta.userAgent,
     });
 
-    // Em produção o token vai por e-mail; em testes/API devolvemos uma vez.
+    // Em produção o token segue só pelo canal de e-mail.
+    if (process.env.NODE_ENV === 'production') {
+      return { user: invited };
+    }
     return { user: invited, inviteToken: token };
   }
 

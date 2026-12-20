@@ -3,8 +3,9 @@ import { Test } from '@nestjs/testing';
 import { PrismaClient } from '@saas-fiscal/database';
 import * as argon2 from 'argon2';
 import cookieParser from 'cookie-parser';
+import jwt from 'jsonwebtoken';
 import { generateSecret, generateSync } from 'otplib';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -12,6 +13,10 @@ import { AppModule } from '../src/app.module';
 import { CryptoService } from '../src/common/crypto/crypto.service';
 import { ApiExceptionFilter } from '../src/common/errors/api-exception.filter';
 import { cookieHeader, mergeCookies, parseCookies } from './helpers';
+
+function sha256(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
 
 const migrationUrl = process.env.DATABASE_MIGRATION_URL;
 const platformUrl = process.env.DATABASE_PLATFORM_URL;
@@ -289,15 +294,33 @@ describe('Sprint 1 security E2E', () => {
       .send({ email: platformEmail, password })
       .expect(201);
 
-    // challengeToken sem completar 2FA não emite cookie; rota protegida falha
+    expect(login.body.requires2fa).toBe(true);
+    expect(login.body.challengeToken).toBeTruthy();
+    expect(parseCookies(login).fp_platform_access).toBeUndefined();
+
+    const challengeAsBearer = await request(app.getHttpServer())
+      .get('/api/admin/auth/me')
+      .set('Authorization', `Bearer ${login.body.challengeToken as string}`)
+      .expect(401);
+    expect(challengeAsBearer.body.code).toBe('AUTH_UNAUTHORIZED');
+
+    const unverifiedAccess = jwt.sign(
+      {
+        typ: 'platform_access',
+        sub: platformUserId,
+        role: 'PLATFORM_SUPPORT',
+        email: platformEmail,
+        totpVerified: false,
+      },
+      process.env.JWT_PLATFORM_ACCESS_SECRET!,
+      { expiresIn: '15m' },
+    );
+
     const denied = await request(app.getHttpServer())
       .get('/api/admin/auth/me')
-      .expect(401);
-    expect(denied.body.code).toBe('AUTH_UNAUTHORIZED');
-
-    // Access token sem totpVerified (simulado via login incompleto) — cookie antigo
-    // permanece; forçamos limpeza e confirmamos ausência
-    expect(login.body.challengeToken).toBeTruthy();
+      .set('Cookie', `fp_platform_access=${unverifiedAccess}`)
+      .expect(403);
+    expect(denied.body.code).toBe('AUTH_TOTP_REQUIRED');
   });
 
   it('rotação de refresh + reuso revoga a sessão', async () => {
@@ -440,5 +463,158 @@ describe('Sprint 1 security E2E', () => {
       .get('/api/clients')
       .set('Cookie', cookieHeader(platformCookies))
       .expect(403);
+  });
+
+  it('reuso do challenge de setup 2FA após ativação é recusado', async () => {
+    const email = `setup-${suffix}@fiscospulse.internal`;
+    const passwordHash = await admin.platformUser
+      .findUnique({ where: { email: platformEmail } })
+      .then((row) => row!.passwordHash);
+
+    const created = await admin.platformUser.create({
+      data: {
+        email,
+        name: 'Setup Agent',
+        passwordHash,
+        role: 'PLATFORM_SUPPORT',
+      },
+    });
+
+    const login = await request(app.getHttpServer())
+      .post('/api/admin/auth/login')
+      .send({ email, password })
+      .expect(201);
+    expect(login.body.requires2faSetup).toBe(true);
+    const setupChallenge = login.body.challengeToken as string;
+
+    const setup = await request(app.getHttpServer())
+      .post('/api/admin/auth/2fa/setup')
+      .send({ challengeToken: setupChallenge })
+      .expect(201);
+
+    const code = generateSync({ secret: setup.body.secret as string });
+    await request(app.getHttpServer())
+      .post('/api/admin/auth/2fa')
+      .send({ challengeToken: setup.body.challengeToken, code })
+      .expect(201);
+
+    const reuse = await request(app.getHttpServer())
+      .post('/api/admin/auth/2fa/setup')
+      .send({ challengeToken: setupChallenge })
+      .expect(409);
+    expect(reuse.body.code).toBe('AUTH_TOTP_ALREADY_ENABLED');
+
+    const stillEnabled = await admin.platformUser.findUnique({
+      where: { id: created.id },
+    });
+    expect(stillEnabled?.totpEnabled).toBe(true);
+
+    await admin.platformUser.delete({ where: { id: created.id } });
+  });
+
+  it('refresh expirado retorna 401 em ambos os realms e limpa cookies', async () => {
+    const owner = await admin.tenantUser.findFirst({
+      where: { tenantId, email: ownerEmail },
+    });
+    expect(owner).toBeTruthy();
+
+    const expiredTenantRefresh = jwt.sign(
+      {
+        typ: 'tenant_refresh',
+        sub: owner!.id,
+        tenantId,
+        familyId: randomUUID(),
+      },
+      process.env.JWT_TENANT_REFRESH_SECRET!,
+      { expiresIn: -10 },
+    );
+    await admin.tenantUser.update({
+      where: { id: owner!.id },
+      data: { refreshTokenHash: sha256(expiredTenantRefresh) },
+    });
+
+    const tenantExpired = await request(app.getHttpServer())
+      .post('/api/auth/refresh')
+      .set('Cookie', `fp_refresh=${expiredTenantRefresh}`)
+      .expect(401);
+    expect(tenantExpired.body.code).toBe('AUTH_REFRESH_INVALID');
+    expect(tenantExpired.body.correlationId).toBeTruthy();
+
+    const expiredPlatformRefresh = jwt.sign(
+      {
+        typ: 'platform_refresh',
+        sub: platformUserId,
+        familyId: randomUUID(),
+      },
+      process.env.JWT_PLATFORM_REFRESH_SECRET!,
+      { expiresIn: -10 },
+    );
+    await admin.platformUser.update({
+      where: { id: platformUserId },
+      data: { refreshTokenHash: sha256(expiredPlatformRefresh) },
+    });
+
+    const platformExpired = await request(app.getHttpServer())
+      .post('/api/admin/auth/refresh')
+      .set('Cookie', `fp_platform_refresh=${expiredPlatformRefresh}`)
+      .expect(401);
+    expect(platformExpired.body.code).toBe('AUTH_REFRESH_INVALID');
+
+    // Reautentica owner e plataforma para não contaminar estado residual
+    const ownerLogin = await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({ email: ownerEmail, password })
+      .expect(201);
+    ownerCookies = parseCookies(ownerLogin);
+  });
+
+  it('tenant SUSPENDED não autentica no login', async () => {
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: { status: 'SUSPENDED' },
+    });
+
+    const denied = await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({ email: ownerEmail, password })
+      .expect(403);
+    expect(denied.body.code).toBe('TENANT_ACCESS_DENIED');
+
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: { status: 'TRIAL' },
+    });
+  });
+
+  it('impersonação expirada deixa de dar acesso ao tenant', async () => {
+    const login = await request(app.getHttpServer())
+      .post('/api/admin/auth/login')
+      .send({ email: platformEmail, password })
+      .expect(201);
+    const verify = await request(app.getHttpServer())
+      .post('/api/admin/auth/2fa')
+      .send({
+        challengeToken: login.body.challengeToken,
+        code: generateSync({ secret: totpSecret }),
+      })
+      .expect(201);
+    platformCookies = parseCookies(verify);
+
+    const started = await request(app.getHttpServer())
+      .post(`/api/admin/impersonate/${tenantId}`)
+      .set('Cookie', cookieHeader(platformCookies))
+      .send({ reason: 'Ticket #2048 - expiração de sessão' })
+      .expect(201);
+
+    await admin.supportImpersonation.update({
+      where: { id: started.body.id as string },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+
+    const expired = await request(app.getHttpServer())
+      .get('/api/clients')
+      .set('Cookie', cookieHeader(platformCookies))
+      .expect(403);
+    expect(expired.body.code).toBe('AUTH_CROSS_REALM');
   });
 });

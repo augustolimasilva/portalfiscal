@@ -35,19 +35,16 @@ export class CryptoService {
       return Buffer.from(raw, 'hex');
     }
 
-    const asBase64 = Buffer.from(raw, 'base64');
-    if (asBase64.length === KEY_LENGTH) {
-      return asBase64;
-    }
-
-    const asUtf8 = Buffer.from(raw, 'utf8');
-    if (asUtf8.length === KEY_LENGTH) {
-      return asUtf8;
+    if (/^[A-Za-z0-9+/]+={0,2}$/.test(raw) && raw.length % 4 === 0) {
+      const asBase64 = Buffer.from(raw, 'base64');
+      if (asBase64.length === KEY_LENGTH) {
+        return asBase64;
+      }
     }
 
     throw new ApiException(
       ErrorCodes.CRYPTO_INVALID_KEY,
-      'ENCRYPTION_MASTER_KEY deve ter 32 bytes (64 hex chars)',
+      'ENCRYPTION_MASTER_KEY deve ter 32 bytes (64 hex chars ou base64 estrito)',
       500,
     );
   }

@@ -71,4 +71,7 @@ export type ChallengeClaims = {
   email: string;
   tenantId?: string;
   role?: TenantRole | PlatformRole;
+  /** Vincula o challenge ao estado do segredo TOTP no momento da emissão. */
+  totpBinding?: string;
+  jti?: string;
 };
