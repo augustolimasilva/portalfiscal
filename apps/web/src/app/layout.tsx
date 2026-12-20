@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 import { Inter, JetBrains_Mono } from 'next/font/google';
 import type { ReactNode } from 'react';
 
+import { QueryProvider } from '@/providers/query-provider';
+
 import './globals.css';
 
 const inter = Inter({
@@ -22,6 +24,18 @@ export const metadata: Metadata = {
     'Plataforma multi-tenant de auditoria fiscal IBS/CBS com motor determinístico RTC e blindagem CRC.',
 };
 
+const themeBootScript = `
+(function () {
+  try {
+    var stored = localStorage.getItem('fp-theme');
+    var theme = stored === 'light' || stored === 'dark' ? stored : 'dark';
+    document.documentElement.setAttribute('data-theme', theme);
+  } catch (e) {
+    document.documentElement.setAttribute('data-theme', 'dark');
+  }
+})();
+`;
+
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html
@@ -30,8 +44,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       className={`${inter.variable} ${geistMono.variable}`}
       suppressHydrationWarning
     >
-      <body className="min-h-screen bg-bg font-sans text-text antialiased">
-        {children}
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
+      </head>
+      <body className="min-h-screen overflow-x-hidden bg-bg font-sans text-text antialiased">
+        <QueryProvider>{children}</QueryProvider>
       </body>
     </html>
   );

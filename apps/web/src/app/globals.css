@@ -28,22 +28,22 @@ html[data-theme='light'] {
   --bg: #fafafa;
   --bg2: #f4f4f5;
   --surface: #ffffff;
-  --surface2: #f4f4f5;
-  --surface3: #e4e4e7;
-  --border: rgba(0, 0, 0, 0.08);
-  --border2: rgba(0, 0, 0, 0.14);
-  --text: #18181b;
+  --surface2: #f6f6f8;
+  --surface3: #eeeef1;
+  --border: rgba(9, 9, 11, 0.09);
+  --border2: rgba(9, 9, 11, 0.16);
+  --text: #09090b;
   --text2: #52525b;
-  --text3: #71717a;
+  --text3: #8a8a93;
   --emerald: #059669;
-  --emerald-soft: rgba(5, 150, 105, 0.12);
+  --emerald-soft: rgba(5, 150, 105, 0.1);
   --indigo: #4f46e5;
-  --indigo-soft: rgba(79, 70, 229, 0.12);
-  --amber: #d97706;
+  --indigo-soft: rgba(79, 70, 229, 0.09);
+  --amber: #b45309;
   --amber-soft: rgba(217, 119, 6, 0.12);
   --red: #e11d48;
-  --red-soft: rgba(225, 29, 72, 0.12);
-  --shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.2);
+  --red-soft: rgba(225, 29, 72, 0.09);
+  --shadow: 0 30px 80px -40px rgba(9, 9, 11, 0.35);
 }
 
 * {
@@ -53,11 +53,21 @@ html[data-theme='light'] {
 html,
 body {
   margin: 0;
-  min-width: 360px;
+  max-width: 100%;
   background: var(--bg);
   color: var(--text);
+  -webkit-font-smoothing: antialiased;
 }
 
 body {
   overflow-x: hidden;
+  font-size: 13.5px;
+}
+
+img,
+svg,
+video,
+canvas {
+  max-width: 100%;
+  height: auto;
 }
