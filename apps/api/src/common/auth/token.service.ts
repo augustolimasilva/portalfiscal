@@ -172,7 +172,7 @@ export class TokenService {
   verifyChallenge<T extends ChallengeClaims['typ']>(
     token: string,
     expectedTyp: T,
-  ): ChallengeClaims & { typ: T } {
+  ): ChallengeClaims & { typ: T; jti: string } {
     const secret =
       expectedTyp === 'tenant_2fa_challenge'
         ? this.requireSecret('JWT_TENANT_ACCESS_SECRET')
@@ -185,7 +185,17 @@ export class TokenService {
     if (decoded.typ !== expectedTyp) {
       throw ApiException.unauthorized('Challenge token inválido');
     }
-    return decoded as unknown as ChallengeClaims & { typ: T };
+    const jti =
+      typeof decoded.jti === 'string' && decoded.jti.length > 0
+        ? decoded.jti
+        : undefined;
+    if (!jti) {
+      throw ApiException.unauthorized('Challenge token sem jti');
+    }
+    return {
+      ...(decoded as unknown as ChallengeClaims & { typ: T }),
+      jti,
+    };
   }
 
   tryVerifyTenantRefresh(token: string): TenantRefreshClaims | null {

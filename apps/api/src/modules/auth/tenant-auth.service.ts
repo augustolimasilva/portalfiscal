@@ -329,6 +329,8 @@ export class TenantAuthService {
       throw ApiException.unauthorized('Challenge token inválido');
     }
 
+    await this.assertTenantAllowsAuth(challenge.tenantId);
+
     const profile = await this.prisma.withTenant(
       challenge.tenantId,
       async (tx) => {
@@ -625,6 +627,8 @@ export class TenantAuthService {
         HttpStatus.BAD_REQUEST,
       );
     }
+
+    await this.assertTenantAllowsAuth(row.tenant_id);
 
     const passwordHash = await this.passwords.hash(input.password);
 

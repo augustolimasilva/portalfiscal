@@ -4,6 +4,7 @@ import { ClientScopeGuard } from '../guards/client-scope.guard';
 import { PlatformAuthGuard } from '../guards/platform-auth.guard';
 import { RolesGuard } from '../guards/roles.guard';
 import { TenantAuthGuard } from '../guards/tenant-auth.guard';
+import { ChallengeJtiStore } from './challenge-jti.store';
 import { PasswordService } from './password.service';
 import { TokenService } from './token.service';
 import { TotpService } from './totp.service';
@@ -14,6 +15,7 @@ import { TotpService } from './totp.service';
     PasswordService,
     TokenService,
     TotpService,
+    ChallengeJtiStore,
     TenantAuthGuard,
     PlatformAuthGuard,
     RolesGuard,
@@ -23,6 +25,7 @@ import { TotpService } from './totp.service';
     PasswordService,
     TokenService,
     TotpService,
+    ChallengeJtiStore,
     TenantAuthGuard,
     PlatformAuthGuard,
     RolesGuard,

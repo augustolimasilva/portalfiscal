@@ -19,7 +19,48 @@ function isInternalPath(value: string): boolean {
 }
 
 function matchesPrefix(path: string, prefix: string): boolean {
-  return path === prefix || path.startsWith(`${prefix}/`) || path.startsWith(`${prefix}?`);
+  return (
+    path === prefix ||
+    path.startsWith(`${prefix}/`) ||
+    path.startsWith(`${prefix}?`)
+  );
+}
+
+/**
+ * Normaliza segmentos `.` / `..` (e equivalentes já decodificados) sem
+ * permitir escape da raiz. Retorna null se o path for inválido ou atravessar `/`.
+ */
+function normalizeInternalPath(raw: string): string | null {
+  const [pathPart, queryPart] = raw.split('?', 2);
+  if (!pathPart || !pathPart.startsWith('/')) {
+    return null;
+  }
+
+  const segments = pathPart.split('/');
+  const resolved: string[] = [];
+  for (const segment of segments) {
+    if (segment === '' || segment === '.') {
+      continue;
+    }
+    if (segment === '..') {
+      if (resolved.length === 0) {
+        return null;
+      }
+      resolved.pop();
+      continue;
+    }
+    // Bloqueia segmentos que ainda contenham barras ou escapes estranhos.
+    if (segment.includes('/') || segment.includes('\\') || segment.includes('\0')) {
+      return null;
+    }
+    resolved.push(segment);
+  }
+
+  const normalized = `/${resolved.join('/')}`;
+  if (queryPart !== undefined) {
+    return `${normalized}?${queryPart}`;
+  }
+  return normalized === '/' ? '/' : normalized.replace(/\/$/, '') || '/';
 }
 
 /** Aceita apenas paths relativos internos do realm correspondente. */
@@ -34,7 +75,12 @@ export function sanitizeNextPath(
 
   let decoded = raw;
   try {
-    decoded = decodeURIComponent(raw);
+    // Decodifica em loop limitado para cobrir `%252e` → `%2e` → `.`
+    for (let i = 0; i < 3; i += 1) {
+      const next = decodeURIComponent(decoded);
+      if (next === decoded) break;
+      decoded = next;
+    }
   } catch {
     return fallback;
   }
@@ -43,15 +89,20 @@ export function sanitizeNextPath(
     return fallback;
   }
 
+  const normalized = normalizeInternalPath(decoded);
+  if (!normalized || !isInternalPath(normalized)) {
+    return fallback;
+  }
+
   if (realm === 'platform') {
-    return matchesPrefix(decoded, '/admin') &&
-      !decoded.startsWith('/admin-login') &&
-      !decoded.startsWith('/admin-auth')
-      ? decoded
+    return matchesPrefix(normalized, '/admin') &&
+      !normalized.startsWith('/admin-login') &&
+      !normalized.startsWith('/admin-auth')
+      ? normalized
       : fallback;
   }
 
-  return matchesPrefix(decoded, '/app') ? decoded : fallback;
+  return matchesPrefix(normalized, '/app') ? normalized : fallback;
 }
 
 export function sessionRefreshPath(realm: AuthRealm, nextPath: string): string {

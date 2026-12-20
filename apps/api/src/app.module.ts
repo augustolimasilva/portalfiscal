@@ -14,10 +14,13 @@ import { CryptoModule } from './common/crypto/crypto.module';
 import { ApiExceptionFilter } from './common/errors/api-exception.filter';
 import { HealthController } from './common/health.controller';
 import { PrismaModule } from './common/prisma/prisma.module';
+import { AuditModule } from './modules/audit/audit.module';
 import { AuditLogModule } from './modules/audit-log/audit-log.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { ClientsModule } from './modules/clients/clients.module';
+import { FiscalEngineModule } from './modules/fiscal-engine/fiscal-engine.module';
 import { ImpersonationModule } from './modules/impersonation/impersonation.module';
+import { IngestionModule } from './modules/ingestion/ingestion.module';
 import { SecurityPlaceholdersModule } from './modules/security-placeholders/security-placeholders.module';
 import { TenantsModule } from './modules/tenants/tenants.module';
 
@@ -62,11 +65,13 @@ import { TenantsModule } from './modules/tenants/tenants.module';
         url: process.env.REDIS_URL ?? 'redis://localhost:6379',
       },
     }),
-    BullModule.registerQueue({ name: 'xml-ingest' }),
     PrismaModule,
     CryptoModule,
     AuthCommonModule,
     AuditLogModule,
+    FiscalEngineModule,
+    IngestionModule,
+    AuditModule,
     AuthModule,
     TenantsModule,
     ClientsModule,

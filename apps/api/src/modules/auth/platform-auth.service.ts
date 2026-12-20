@@ -14,6 +14,7 @@ import type {
   PlatformAuthContext,
   PlatformRole,
 } from '../../common/auth/auth.types';
+import { ChallengeJtiStore } from '../../common/auth/challenge-jti.store';
 import { PasswordService } from '../../common/auth/password.service';
 import { TokenService } from '../../common/auth/token.service';
 import { TotpService } from '../../common/auth/totp.service';
@@ -29,6 +30,7 @@ export class PlatformAuthService {
     private readonly tokens: TokenService,
     private readonly totp: TotpService,
     private readonly auditLog: AuditLogService,
+    private readonly challengeJtiStore: ChallengeJtiStore,
   ) {}
 
   async login(
@@ -201,6 +203,15 @@ export class PlatformAuthService {
       throw new ApiException(
         ErrorCodes.AUTH_TOTP_INVALID,
         'Código 2FA inválido',
+        HttpStatus.UNAUTHORIZED,
+      );
+    }
+
+    const consumed = await this.challengeJtiStore.consume(challenge.jti);
+    if (!consumed) {
+      throw new ApiException(
+        ErrorCodes.AUTH_CHALLENGE_REUSED,
+        'Challenge 2FA inválido ou já utilizado',
         HttpStatus.UNAUTHORIZED,
       );
     }

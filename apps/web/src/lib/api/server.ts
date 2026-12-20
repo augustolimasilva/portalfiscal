@@ -1,10 +1,11 @@
-import { errorEnvelopeSchema, ErrorCodes } from '@saas-fiscal/shared';
+import { errorEnvelopeSchema } from '@saas-fiscal/shared';
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 
 import { sessionRefreshPath } from '@/lib/auth/safe-next';
 
 import type { AuthRealm } from './client';
+import { tenantSessionRedirectPath } from './server-session';
 import {
   isApiError,
   type ApiError,
@@ -102,7 +103,8 @@ export async function requireTenantSession(): Promise<AuthMeResponse> {
   try {
     return await serverApiGet<AuthMeResponse>('/api/auth/me', 'tenant');
   } catch (error) {
-    if (isApiError(error) && error.code === ErrorCodes.IMPERSONATION_NOT_ACTIVE) {
+    const crossRealmOrEnded = tenantSessionRedirectPath(error);
+    if (crossRealmOrEnded === '/admin') {
       redirect('/admin');
     }
 
@@ -110,7 +112,7 @@ export async function requireTenantSession(): Promise<AuthMeResponse> {
     if (status === 401) {
       redirect(sessionRefreshPath('tenant', await currentPath()));
     }
-    if (status === 403 || status === 503) {
+    if (crossRealmOrEnded === '/login') {
       redirect('/login');
     }
     throw error;
