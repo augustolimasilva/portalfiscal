@@ -24,7 +24,9 @@
       "@prisma/client",
       "@prisma/engines",
       "esbuild",
-      "msgpackr-extract"
+      "msgpackr-extract",
+      "argon2",
+      "@swc/core"
     ]
   }
 }
