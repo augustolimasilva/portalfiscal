@@ -1,5 +1,8 @@
 import type { AuthRealm } from '@/lib/api/client';
 
+const CONTROL_CHARS = /[\u0000-\u001F\u007F\r\n]/;
+const MAX_DECODE_ROUNDS = 5;
+
 export function defaultNextPath(realm: AuthRealm): string {
   return realm === 'platform' ? '/admin' : '/app';
 }
@@ -8,13 +11,17 @@ export function loginPathForRealm(realm: AuthRealm): string {
   return realm === 'platform' ? '/admin-login' : '/login';
 }
 
+function hasControlChars(value: string): boolean {
+  return CONTROL_CHARS.test(value);
+}
+
 function isInternalPath(value: string): boolean {
   return (
     value.startsWith('/') &&
     !value.startsWith('//') &&
     !value.includes('\\') &&
     !value.includes('://') &&
-    !value.includes('\0')
+    !hasControlChars(value)
   );
 }
 
@@ -49,8 +56,12 @@ function normalizeInternalPath(raw: string): string | null {
       resolved.pop();
       continue;
     }
-    // Bloqueia segmentos que ainda contenham barras ou escapes estranhos.
-    if (segment.includes('/') || segment.includes('\\') || segment.includes('\0')) {
+    if (
+      segment.includes('/') ||
+      segment.includes('\\') ||
+      hasControlChars(segment) ||
+      segment.includes('%')
+    ) {
       return null;
     }
     resolved.push(segment);
@@ -58,6 +69,9 @@ function normalizeInternalPath(raw: string): string | null {
 
   const normalized = `/${resolved.join('/')}`;
   if (queryPart !== undefined) {
+    if (hasControlChars(queryPart) || queryPart.includes('%')) {
+      return null;
+    }
     return `${normalized}?${queryPart}`;
   }
   return normalized === '/' ? '/' : normalized.replace(/\/$/, '') || '/';
@@ -73,19 +87,25 @@ export function sanitizeNextPath(
     return fallback;
   }
 
+  if (hasControlChars(raw)) {
+    return fallback;
+  }
+
   let decoded = raw;
   try {
-    // Decodifica em loop limitado para cobrir `%252e` → `%2e` → `.`
-    for (let i = 0; i < 3; i += 1) {
+    for (let i = 0; i < MAX_DECODE_ROUNDS; i += 1) {
       const next = decodeURIComponent(decoded);
       if (next === decoded) break;
       decoded = next;
+      if (i === MAX_DECODE_ROUNDS - 1 && decodeURIComponent(decoded) !== decoded) {
+        return fallback;
+      }
     }
   } catch {
     return fallback;
   }
 
-  if (!isInternalPath(decoded)) {
+  if (decoded.includes('%') || hasControlChars(decoded) || !isInternalPath(decoded)) {
     return fallback;
   }
 

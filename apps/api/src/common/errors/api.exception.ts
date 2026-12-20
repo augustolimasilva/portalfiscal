@@ -40,4 +40,8 @@ export class ApiException extends HttpException {
       details,
     );
   }
+
+  static badRequest(message: string, details?: unknown): ApiException {
+    return ApiException.validation(message, details);
+  }
 }

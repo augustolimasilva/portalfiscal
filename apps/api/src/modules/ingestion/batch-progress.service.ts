@@ -17,7 +17,6 @@ export class BatchProgressService implements OnModuleDestroy {
   private readonly local = new EventEmitter();
   private publisher: Redis | null = null;
   private subscriber: Redis | null = null;
-  private redisReady = false;
 
   constructor() {
     this.local.setMaxListeners(100);
@@ -34,17 +33,15 @@ export class BatchProgressService implements OnModuleDestroy {
       });
       this.publisher.on('error', () => undefined);
       this.subscriber.on('error', () => undefined);
-      void this.subscriber.connect().then(() => {
-        this.redisReady = true;
-        this.subscriber?.on('message', (ch, message) => {
-          try {
-            const event = JSON.parse(message) as BatchProgressEvent;
-            this.local.emit(ch, event);
-          } catch {
-            /* ignore malformed */
-          }
-        });
+      this.subscriber.on('message', (ch, message) => {
+        try {
+          const event = JSON.parse(message) as BatchProgressEvent;
+          this.local.emit(ch, event);
+        } catch {
+          /* ignore malformed */
+        }
       });
+      void this.subscriber.connect();
     } catch {
       this.publisher = null;
       this.subscriber = null;

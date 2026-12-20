@@ -91,7 +91,7 @@ export class BatchesController {
           : undefined,
     });
     if (!parsed.success) {
-      throw ApiException.validation('Dados de entrada inválidos', {
+      throw ApiException.badRequest('Dados de entrada inválidos', {
         issues: parsed.error.issues.map((issue) => ({
           path: issue.path.join('.'),
           message: issue.message,
@@ -165,15 +165,22 @@ export class BatchesController {
     }
 
     let unsubscribe: (() => void) | undefined;
+    let cancelled = false;
 
     const live$ = fromEventPattern<BatchProgressEvent>(
       (handler) => {
         void this.progress.subscribe(id, handler).then((unsub) => {
+          if (cancelled) {
+            unsub();
+            return;
+          }
           unsubscribe = unsub;
         });
       },
       () => {
+        cancelled = true;
         unsubscribe?.();
+        unsubscribe = undefined;
       },
     );
 
@@ -193,7 +200,9 @@ export class BatchesController {
         true,
       ),
       finalize(() => {
+        cancelled = true;
         unsubscribe?.();
+        unsubscribe = undefined;
       }),
     );
   }

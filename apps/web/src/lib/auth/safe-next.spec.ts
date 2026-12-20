@@ -23,4 +23,14 @@ describe('sanitizeNextPath', () => {
     expect(sanitizeNextPath('/\\evil.com', 'tenant')).toBe('/app');
     expect(sanitizeNextPath('javascript:alert(1)', 'tenant')).toBe('/app');
   });
+
+  it('rejeita caracteres de controle e encoding repetido', () => {
+    expect(sanitizeNextPath('/app/\r\nSet-Cookie:x', 'tenant')).toBe('/app');
+    expect(sanitizeNextPath('/app/\u0000admin', 'tenant')).toBe('/app');
+    expect(sanitizeNextPath('/app/\u007Fpareto', 'tenant')).toBe('/app');
+    expect(sanitizeNextPath('/app/%2525252e%2525252e/admin', 'tenant')).toBe(
+      '/app',
+    );
+    expect(sanitizeNextPath('/app/%2e%2e/admin', 'tenant')).toBe('/app');
+  });
 });

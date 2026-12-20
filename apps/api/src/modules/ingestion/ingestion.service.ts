@@ -3,6 +3,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { ErrorCodes, type ListBatchesQuery } from '@saas-fiscal/shared';
 import type { Queue } from 'bullmq';
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 
 import type { TenantAuthContext } from '../../common/auth/auth.types';
 import { ApiException } from '../../common/errors/api.exception';
@@ -297,7 +298,7 @@ function serializeBatch(batch: {
 export { MAX_XMLS_PER_BATCH };
 
 export function sanitizeUploadFileName(original: string): string {
-  const base = original.replace(/\\/g, '/').split('/').pop() ?? '';
+  const base = path.basename(original.replace(/\\/g, '/'));
   const cleaned = base.replace(/[^a-zA-Z0-9._-]/g, '_');
   if (!cleaned || cleaned === '.' || cleaned === '..') {
     return 'upload.bin';

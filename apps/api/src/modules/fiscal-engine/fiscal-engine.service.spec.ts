@@ -5,7 +5,15 @@ import {
   assertMockAllowedInEnv,
   FiscalEngineService,
 } from './fiscal-engine.service';
-import type { AuditInvoiceInput } from './fiscal-engine.types';
+import type {
+  AuditInvoiceInput,
+  CatalogTablesPayload,
+  FiscalEnginePort,
+  RegimeGeralItemInput,
+  RegimeGeralResult,
+  RtcVersionInfo,
+  XsdValidationResult,
+} from './fiscal-engine.types';
 import { ApiException } from '../../common/errors/api.exception';
 import { ErrorCodes } from '@saas-fiscal/shared';
 
@@ -180,6 +188,24 @@ describe('FiscalEngineService — 7 cenários oficiais', () => {
     ).toBe(true);
   });
 
+  it('CST 200 com cClassTrib 000001 emite CST_CCLASSTRIB_MISMATCH', async () => {
+    const result = await service.auditInvoice(
+      input({
+        items: [
+          baseItem({
+            declaredCst: '200',
+            declaredCclasstrib: '000001',
+          }),
+        ],
+      }),
+    );
+    const finding = result.findings.find(
+      (f) => f.code === 'CST_CCLASSTRIB_MISMATCH',
+    );
+    expect(finding).toBeTruthy();
+    expect(finding?.severity).toBe('HIGH');
+  });
+
   it('impede mock quando NODE_ENV=production', () => {
     expect(() => assertMockAllowedInEnv('mock', 'production')).toThrow(
       ApiException,
@@ -194,5 +220,66 @@ describe('FiscalEngineService — 7 cenários oficiais', () => {
     }
     expect(() => assertMockAllowedInEnv('mock', 'test')).not.toThrow();
     expect(() => assertMockAllowedInEnv('http', 'production')).not.toThrow();
+  });
+});
+
+class HttpStubAdapter implements FiscalEnginePort {
+  async validateXml(): Promise<XsdValidationResult> {
+    return { valid: true, errors: [], latencyMs: 1 };
+  }
+
+  async calculateRegimeGeral(
+    items: RegimeGeralItemInput[],
+  ): Promise<RegimeGeralResult> {
+    return {
+      items: items.map(() => ({
+        calcCbsBrl: '9.00',
+        calcIbsBrl: '1.00',
+        calcCbsRate: '0.9',
+        calcIbsRate: '0.1',
+      })),
+      latencyMs: 1,
+    };
+  }
+
+  async getVersion(): Promise<RtcVersionInfo> {
+    return {
+      versaoApp: 'stub',
+      versaoDb: 'stub',
+      dataVersaoDb: '2026-01-01',
+      checksumSha256: '0'.repeat(64),
+    };
+  }
+
+  async fetchCatalogTables(): Promise<CatalogTablesPayload> {
+    return { ncm: [], cst: [], cclasstrib: [], legalBasis: [] };
+  }
+}
+
+describe('FiscalEngineService — modo http', () => {
+  it('XML LUCRO_REAL sem IBSCBS com <!--scenario:7--> gera MISSING_IBSCBS_GROUP e não GREEN', async () => {
+    const service = new FiscalEngineService();
+    service.setAdapterForTests(new HttpStubAdapter(), 'http');
+    expect(service.getMode()).toBe('http');
+
+    const result = await service.auditInvoice(
+      input({
+        taxRegime: 'LUCRO_REAL',
+        crt: 3,
+        xmlContent:
+          '<!--scenario:7--><nfeProc><NFe><infNFe Id="NFe35260112345678000195550010000000011000000001"></infNFe></NFe></nfeProc>',
+        items: [baseItem({ hasIbscbsGroup: false })],
+      }),
+    );
+
+    const finding = result.findings.find(
+      (f) => f.code === 'MISSING_IBSCBS_GROUP',
+    );
+    expect(finding).toBeTruthy();
+    expect(finding?.severity).toBe('CRITICAL');
+    expect(result.findings.length).toBeGreaterThan(0);
+    expect(result.findings.some((f) => f.code === 'MISSING_IBSCBS_GROUP')).toBe(
+      true,
+    );
   });
 });

@@ -57,7 +57,7 @@ export class XmlIngestProcessor extends WorkerHost {
           },
         ];
       } else {
-        files = extractXmlsFromZip(archive);
+        files = await extractXmlsFromZip(archive);
         if (files.length > MAX_XMLS_PER_BATCH) {
           throw new Error(`Mais de ${MAX_XMLS_PER_BATCH} XMLs`);
         }

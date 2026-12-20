@@ -144,12 +144,17 @@ export class StorageService implements OnModuleInit {
 
   private assertSafeObjectKey(key: string): void {
     const normalized = key.replace(/\\/g, '/');
+    const tenantPrefixed =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\//i.test(
+        normalized,
+      );
     if (
       !normalized ||
       normalized.includes('\0') ||
       normalized.includes('..') ||
       normalized.startsWith('/') ||
-      /^[a-zA-Z]:/.test(normalized)
+      /^[a-zA-Z]:/.test(normalized) ||
+      !tenantPrefixed
     ) {
       throw new ApiException(
         ErrorCodes.STORAGE_ERROR,
