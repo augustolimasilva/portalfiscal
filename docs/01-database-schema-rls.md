@@ -1027,7 +1027,10 @@ CREATE POLICY tenant_self_policy ON tenants
     OR id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
   );
 
--- 5. RLS em audit_logs: tenant_id é opcional; logs globais só para platform admin
+-- 5. RLS em audit_logs
+-- SELECT: tenant só lê tenant_id = app.tenant_id; Backoffice usa app.is_platform_admin = 'true'.
+-- INSERT: permitido para o tenant corrente ou para platform admin.
+-- UPDATE/DELETE continuam revogados (append-only). Sem política, RLS também nega essas operações.
 ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_logs FORCE ROW LEVEL SECURITY;
 
@@ -1036,10 +1039,7 @@ CREATE POLICY audit_logs_select_policy ON audit_logs
   FOR SELECT
   USING (
     current_setting('app.is_platform_admin', true) = 'true'
-    OR (
-      tenant_id IS NOT NULL
-      AND tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
-    )
+    OR tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
   );
 
 DROP POLICY IF EXISTS audit_logs_insert_policy ON audit_logs;
@@ -1047,31 +1047,22 @@ CREATE POLICY audit_logs_insert_policy ON audit_logs
   FOR INSERT
   WITH CHECK (
     current_setting('app.is_platform_admin', true) = 'true'
-    OR (
-      tenant_id IS NOT NULL
-      AND tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
-    )
+    OR tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
   );
 
--- Sem políticas de UPDATE/DELETE: com RLS ativo, essas operações ficam negadas
--- mesmo que algum GRANT residual exista. app_user já teve UPDATE/DELETE revogados.
+-- 6. Lookup de login antes de existir app.tenant_id
+-- tenant_users tem RLS; app_user NÃO recebe BYPASSRLS nem política ampla de SELECT.
+-- A função abaixo é o único caminho de leitura por e-mail. Ela pertence ao role
+-- de migration (superuser), porque FORCE ROW LEVEL SECURITY também vale para o owner.
+-- Retorno restrito a { id, tenant_id, password_hash, role, status }.
 
--- 6. Lookups de autenticação anteriores ao contexto de tenant
--- FORCE ROW LEVEL SECURITY vale também para o owner da tabela. Por isso as
--- funções abaixo devem pertencer ao role de migration (superuser), que ignora RLS.
--- app_user recebe só EXECUTE; a função devolve o mínimo necessário e nunca lista
--- hashes para o cliente HTTP.
-
-CREATE OR REPLACE FUNCTION public.auth_lookup_tenant_login(p_email text, p_tenant_slug text DEFAULT NULL)
+CREATE OR REPLACE FUNCTION public.auth_lookup_tenant_user_by_email(p_email text)
 RETURNS TABLE (
-  user_id uuid,
+  id uuid,
   tenant_id uuid,
-  tenant_slug text,
-  tenant_name text,
-  tenant_status text,
   password_hash text,
-  totp_enabled boolean,
-  user_active boolean
+  role text,
+  status text
 )
 LANGUAGE sql
 SECURITY DEFINER
@@ -1080,55 +1071,15 @@ AS $$
   SELECT
     u.id,
     u.tenant_id,
-    t.slug,
-    t.name,
-    t.status::text,
     u.password_hash,
-    u.totp_enabled,
-    u.active
+    u.role::text,
+    CASE WHEN u.active THEN 'ACTIVE' ELSE 'INACTIVE' END AS status
   FROM tenant_users u
-  JOIN tenants t ON t.id = u.tenant_id
-  WHERE lower(u.email) = lower(p_email)
-    AND (p_tenant_slug IS NULL OR t.slug = p_tenant_slug);
+  WHERE lower(u.email) = lower(p_email);
 $$;
 
-CREATE OR REPLACE FUNCTION public.auth_lookup_refresh_token(p_refresh_token_hash text)
-RETURNS TABLE (
-  user_id uuid,
-  tenant_id uuid,
-  user_active boolean
-)
-LANGUAGE sql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT u.id, u.tenant_id, u.active
-  FROM tenant_users u
-  WHERE u.refresh_token_hash = p_refresh_token_hash;
-$$;
-
-CREATE OR REPLACE FUNCTION public.auth_lookup_invite(p_invite_token_hash text)
-RETURNS TABLE (
-  user_id uuid,
-  tenant_id uuid,
-  invite_expires_at timestamp,
-  user_active boolean
-)
-LANGUAGE sql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT u.id, u.tenant_id, u.invite_expires_at, u.active
-  FROM tenant_users u
-  WHERE u.invite_token_hash = p_invite_token_hash;
-$$;
-
-REVOKE ALL ON FUNCTION public.auth_lookup_tenant_login(text, text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.auth_lookup_refresh_token(text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.auth_lookup_invite(text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.auth_lookup_tenant_login(text, text) TO app_user;
-GRANT EXECUTE ON FUNCTION public.auth_lookup_refresh_token(text) TO app_user;
-GRANT EXECUTE ON FUNCTION public.auth_lookup_invite(text) TO app_user;
+REVOKE ALL ON FUNCTION public.auth_lookup_tenant_user_by_email(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.auth_lookup_tenant_user_by_email(text) TO app_user;
 
 -- 7. Índices compostos adicionais de alta performance para Backoffice (RF-24) e Pareto (RF-11)
 CREATE INDEX IF NOT EXISTS idx_invoices_backoffice_month
@@ -1147,9 +1098,7 @@ CREATE INDEX IF NOT EXISTS idx_batches_establishment_latest
 
 ## 4. Helper Prisma no NestJS para Contexto RLS Seguro
 
-Coloque este helper em `packages/database/src/rls-client.ts` e injete via `PrismaService` no NestJS. O único padrão permitido é a **transação interativa**: `set_config(..., true)` e todas as queries seguintes usam o mesmo `tx`, portanto a mesma conexão. Isso é seguro com connection pooling (PgBouncer / Prisma Pool), porque o GUC fica restrito à transação (`SET LOCAL`).
-
-Não use `$extends` + `$transaction([...])` em lote com `query(args)` do client base. Nesse formato, `query(args)` pode sair em outra conexão do pool, sem o `set_config` da transação, e o RLS passa a negar ou, pior, a consultar sem o tenant correto.
+Coloque este helper em `packages/database/src/rls-client.ts` e injete via `PrismaService` no NestJS. `set_config(..., true)` equivale a `SET LOCAL` e só vale na conexão da transação. Por isso `createRlsPrismaClient` abre uma transação interativa e executa **nessa mesma conexão** o `set_config` e a query do model. Nunca chame `query(args)` fora dessa transação, nem combine `query(args)` com `$transaction([...])` em lote no client base: o callback da extensão pode pegar outra conexão do pool.
 
 ```typescript
 import { Prisma, PrismaClient } from '@prisma/client';
@@ -1158,20 +1107,43 @@ export type RlsContext =
   | { mode: 'TENANT'; tenantId: string }
   | { mode: 'PLATFORM_ADMIN' };
 
-export async function withRlsContext<T>(
-  prisma: PrismaClient,
+async function applyRlsConfig(
+  tx: Prisma.TransactionClient,
   ctx: RlsContext,
-  fn: (tx: Prisma.TransactionClient) => Promise<T>,
-): Promise<T> {
-  return prisma.$transaction(async (tx) => {
-    if (ctx.mode === 'PLATFORM_ADMIN') {
-      await tx.$executeRaw`SELECT set_config('app.is_platform_admin', 'true', true)`;
-      await tx.$executeRaw`SELECT set_config('app.tenant_id', '', true)`;
-    } else {
-      await tx.$executeRaw`SELECT set_config('app.is_platform_admin', 'false', true)`;
-      await tx.$executeRaw`SELECT set_config('app.tenant_id', ${ctx.tenantId}, true)`;
-    }
-    return fn(tx);
+): Promise<void> {
+  if (ctx.mode === 'PLATFORM_ADMIN') {
+    await tx.$executeRaw`SELECT set_config('app.is_platform_admin', 'true', true)`;
+    await tx.$executeRaw`SELECT set_config('app.tenant_id', '', true)`;
+    return;
+  }
+
+  await tx.$executeRaw`SELECT set_config('app.is_platform_admin', 'false', true)`;
+  await tx.$executeRaw`SELECT set_config('app.tenant_id', ${ctx.tenantId}, true)`;
+}
+
+export function createRlsPrismaClient(prisma: PrismaClient, ctx: RlsContext) {
+  return prisma.$extends({
+    query: {
+      $allModels: {
+        async $allOperations({ model, operation, args }) {
+          return prisma.$transaction(async (tx) => {
+            await applyRlsConfig(tx, ctx);
+
+            // A query roda no client transacional `tx`, nunca via query(args)
+            // do client base, para garantir a mesma conexão do set_config.
+            const delegateName = model.charAt(0).toLowerCase() + model.slice(1);
+            const delegate = (
+              tx as unknown as Record<
+                string,
+                Record<string, (operationArgs: typeof args) => Promise<unknown>>
+              >
+            )[delegateName];
+
+            return delegate[operation](args);
+          });
+        },
+      },
+    },
   });
 }
 
@@ -1180,33 +1152,36 @@ export async function withTenantTransaction<T>(
   tenantId: string,
   fn: (tx: Prisma.TransactionClient) => Promise<T>,
 ): Promise<T> {
-  return withRlsContext(prisma, { mode: 'TENANT', tenantId }, fn);
+  return prisma.$transaction(async (tx) => {
+    await applyRlsConfig(tx, { mode: 'TENANT', tenantId });
+    return fn(tx);
+  });
 }
 ```
 
-Todo service operacional recebe o `tenantId` do JWT e executa as queries Prisma **somente** pelo `tx` devolvido por `withTenantTransaction`. O Backoffice usa `withRlsContext(..., { mode: 'PLATFORM_ADMIN' })`.
+Services com várias queries atômicas devem usar `withTenantTransaction` e o client `tx`. Consultas avulsas usam o client devolvido por `createRlsPrismaClient`. O Backoffice cria o client com `{ mode: 'PLATFORM_ADMIN' }` e `app.is_platform_admin = 'true'`.
 
 ### 4.1 Login do escritório antes de existir `tenant_id`
 
-`tenant_users` tem RLS e a unicidade de e-mail é `(tenant_id, email)`, então o mesmo e-mail pode existir em mais de um escritório. No `POST /api/auth/login` ainda não há JWT nem `app.tenant_id`. Um `findFirst({ where: { email } })` com `app_user` não enxerga a linha.
+`tenant_users` tem RLS e a unicidade de e-mail é `(tenant_id, email)`. No `POST /api/auth/login` ainda não há JWT nem `app.tenant_id`, então `app_user` não consegue fazer `SELECT` direto em `tenant_users`. Também não se resolve isso com `BYPASSRLS` nem com uma política ampla de leitura.
 
 Fluxo obrigatório:
 
 1. O body envia `{ email, password, tenantSlug? }`.
-2. O `AuthService` chama `SELECT * FROM auth_lookup_tenant_login($email, $tenantSlug)` com o client `app_user`. A função é `SECURITY DEFINER`, pertence ao role de migration e é o único caminho que lê `tenant_users`/`tenants` antes do contexto RLS.
-3. Zero linhas, usuário inativo ou senha Argon2id inválida: `401 AUTH_INVALID_CREDENTIALS` (sem revelar se o e-mail existe).
-4. Mais de uma linha e `tenantSlug` ausente: `409 AUTH_TENANT_SELECTION_REQUIRED` com a lista `{ tenantSlug, tenantName }` — sem hash, sem `tenant_id` interno além do slug.
-5. Uma linha válida: abrir `withTenantTransaction(prisma, tenantId, ...)` e, só então, atualizar `last_login_at`, emitir cookies e gravar `audit_logs`.
-6. Refresh (`auth_lookup_refresh_token`) e aceite de convite (`auth_lookup_invite`) seguem o mesmo padrão: lookup `SECURITY DEFINER` pelo hash, depois escrita já dentro de `withTenantTransaction`.
+2. O `AuthService` chama `SELECT id, tenant_id, password_hash, role, status FROM auth_lookup_tenant_user_by_email($email)`. A função é `SECURITY DEFINER`, devolve só essas cinco colunas e é o único lookup pré-tenant permitido para `app_user`.
+3. Zero linhas, `status = 'INACTIVE'` ou senha Argon2id inválida: `401 AUTH_INVALID_CREDENTIALS`, sem revelar se o e-mail existe.
+4. Mais de uma linha (o mesmo e-mail em escritórios diferentes) e `tenantSlug` ausente: `409 AUTH_TENANT_SELECTION_REQUIRED`. O slug é resolvido depois, já com o `tenant_id` candidato, nunca por um `SELECT` aberto em `tenant_users`.
+5. Uma linha válida: abrir `withTenantTransaction(prisma, tenantId, ...)` e, só então, ler `totp_enabled`, atualizar `last_login_at`, emitir cookies e gravar `audit_logs`.
+6. Refresh token e aceite de convite seguem a mesma regra: um lookup estreito pelo hash, depois escrita dentro de `withTenantTransaction`. O hash também não pode ser buscado com `SELECT` amplo sob RLS.
 
-O cadastro (`POST /api/auth/register`) também ocorre antes do tenant existir. A Sprint 1 deve criar o `Tenant` + `TenantUser` inicial dentro de `withRlsContext` em modo `PLATFORM_ADMIN`, ou por função `SECURITY DEFINER` equivalente, e nunca com um `INSERT` solto sem contexto.
+O cadastro (`POST /api/auth/register`) também ocorre antes do tenant existir. A Sprint 1 cria o `Tenant` + `TenantUser` inicial com o client `PLATFORM_ADMIN` (`app.is_platform_admin = 'true'`), nunca com um `INSERT` solto sem contexto.
 
 ### Regra de verificação obrigatória (Teste de Isolamento RLS)
 
 Todo PR que alterar `schema.prisma` ou migrations deve passar no teste de integração que:
 1. Cria `Tenant A` e `Tenant B` com 1 cliente, 1 nota e 1 `audit_logs` cada, mais 1 log global com `tenant_id` nulo.
-2. Executa `findMany()` via `withTenantTransaction` com `tenantId = Tenant A` **sem filtro `where`**.
-3. Assegura que **zero** registros de `Tenant B` retornam, inclusive em `audit_logs`, e que o log global não aparece para o tenant (provando que o PostgreSQL RLS bloqueou no motor do banco).
-4. Em modo `PLATFORM_ADMIN`, confirma que o Backoffice lê os logs dos dois tenants e o log global.
+2. Executa `findMany()` no client `createRlsPrismaClient` com `tenantId = Tenant A` **sem filtro `where`**.
+3. Assegura que **zero** registros de `Tenant B` retornam, inclusive em `audit_logs`, e que o log global não aparece para o tenant.
+4. Com `app.is_platform_admin = 'true'`, confirma que o Backoffice lê os logs dos dois tenants e o log global.
 5. Tenta `UPDATE` e `DELETE` em `audit_logs` com `app_user` e confirma erro de permissão PostgreSQL.
-6. Confirma que `findMany` em `tenant_users` filtrando só por e-mail, sem `withTenantTransaction` e sem a função `SECURITY DEFINER`, retorna zero linhas.
+6. Confirma que `findMany` em `tenant_users` filtrando só por e-mail, sem a função `auth_lookup_tenant_user_by_email`, retorna zero linhas.
