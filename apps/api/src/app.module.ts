@@ -14,6 +14,7 @@ import { CryptoModule } from './common/crypto/crypto.module';
 import { ApiExceptionFilter } from './common/errors/api-exception.filter';
 import { HealthController } from './common/health.controller';
 import { PrismaModule } from './common/prisma/prisma.module';
+import { AiCopilotModule } from './modules/ai-copilot/ai-copilot.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuditLogModule } from './modules/audit-log/audit-log.module';
 import { AuthModule } from './modules/auth/auth.module';
@@ -72,6 +73,7 @@ import { TenantsModule } from './modules/tenants/tenants.module';
     AuthCommonModule,
     AuditLogModule,
     FiscalEngineModule,
+    AiCopilotModule,
     IngestionModule,
     AuditModule,
     AuthModule,
