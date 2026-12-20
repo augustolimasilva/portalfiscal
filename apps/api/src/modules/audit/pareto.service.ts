@@ -135,46 +135,87 @@ export class ParetoService {
         .sort((a, b) => b.riskBrl.comparedTo(a.riskBrl));
 
       let cumulative = new Decimal(0);
-      const top80PercentClients = [];
-      for (const row of ranked) {
-        cumulative = cumulative.plus(row.riskBrl);
-        const cumulativeRiskPercent =
-          totalRisk.isZero()
-            ? 0
-            : Number(
-                cumulative.div(totalRisk).mul(100).toDecimalPlaces(2).toString(),
-              );
+      const top80PercentClients: Array<{
+        clientId: string;
+        cnpj: string;
+        razaoSocial: string;
+        riskBrl: string;
+        cumulativeRiskPercent: number;
+        semaphore: Semaphore;
+        openFindingsCount: number;
+      }> = [];
 
-        const inPareto80 =
-          !totalRisk.isZero() &&
-          cumulativeRiskPercent <= 80 &&
-          row.riskBrl.gt(0);
-
-        const semaphore = computeSemaphore({
-          hasCriticalOrHigh: row.hasCriticalOrHigh,
-          hasMedium: row.hasMedium,
-          sumRiskBrl: row.riskBrl,
-          inPareto80WithRisk: inPareto80,
+      // Risco total 0.00 → linha(s) GREEN explícita(s) no summary (issue #28).
+      if (totalRisk.isZero()) {
+        const greenClients = await tx.client.findMany({
+          where: {
+            tenantId: user.tenantId,
+            active: true,
+            ...(clientFilter ? { id: clientFilter } : {}),
+          },
+          select: { id: true, cnpj: true, razaoSocial: true },
+          orderBy: { razaoSocial: 'asc' },
+          take: query.clientId ? 1 : 50,
         });
 
-        top80PercentClients.push({
-          clientId: row.clientId,
-          cnpj: row.cnpj,
-          razaoSocial: row.razaoSocial,
-          riskBrl: row.riskBrl.toFixed(2),
-          cumulativeRiskPercent,
-          semaphore,
-          openFindingsCount: row.openFindingsCount,
-        });
+        if (greenClients.length > 0) {
+          for (const scoped of greenClients) {
+            top80PercentClients.push({
+              clientId: scoped.id,
+              cnpj: scoped.cnpj,
+              razaoSocial: scoped.razaoSocial,
+              riskBrl: '0.00',
+              cumulativeRiskPercent: 0,
+              semaphore: 'GREEN',
+              openFindingsCount: 0,
+            });
+          }
+        } else {
+          // Sem estabelecimentos no escopo: ainda assim garante semáforo GREEN.
+          top80PercentClients.push({
+            clientId: '00000000-0000-4000-8000-000000000000',
+            cnpj: '00000000000000',
+            razaoSocial: 'Sem risco ativo na competência',
+            riskBrl: '0.00',
+            cumulativeRiskPercent: 0,
+            semaphore: 'GREEN',
+            openFindingsCount: 0,
+          });
+        }
+      } else {
+        for (const row of ranked) {
+          cumulative = cumulative.plus(row.riskBrl);
+          const cumulativeRiskPercent = Number(
+            cumulative.div(totalRisk).mul(100).toDecimalPlaces(2).toString(),
+          );
 
-        if (cumulativeRiskPercent >= 80 && totalRisk.gt(0)) {
-          // Inclui o cliente que cruza os 80% e para.
-          break;
+          const inPareto80 =
+            cumulativeRiskPercent <= 80 && row.riskBrl.gt(0);
+
+          const semaphore = computeSemaphore({
+            hasCriticalOrHigh: row.hasCriticalOrHigh,
+            hasMedium: row.hasMedium,
+            sumRiskBrl: row.riskBrl,
+            inPareto80WithRisk: inPareto80,
+          });
+
+          top80PercentClients.push({
+            clientId: row.clientId,
+            cnpj: row.cnpj,
+            razaoSocial: row.razaoSocial,
+            riskBrl: row.riskBrl.toFixed(2),
+            cumulativeRiskPercent,
+            semaphore,
+            openFindingsCount: row.openFindingsCount,
+          });
+
+          if (cumulativeRiskPercent >= 80) {
+            // Inclui o cliente que cruza os 80% e para.
+            break;
+          }
         }
       }
 
-      // Se risco zero, ainda lista clientes sem risco (GREEN) quando filtrados?
-      // Spec: ranking dos que representam 80% — com risco 0, lista vazia é ok.
       return {
         competence: query.competence,
         totalRiskBrl: totalRisk.toFixed(2),
