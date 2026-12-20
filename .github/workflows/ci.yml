@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: saas_fiscal
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d saas_fiscal"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      # PostgreSQL (roles app_user / platform_user criadas pela migration RLS)
+      DATABASE_MIGRATION_URL: postgresql://postgres:postgres@127.0.0.1:5432/saas_fiscal?schema=public
+      DATABASE_URL: postgresql://app_user:app_password@127.0.0.1:5432/saas_fiscal?schema=public
+      DATABASE_PLATFORM_URL: postgresql://platform_user:platform_password@127.0.0.1:5432/saas_fiscal?schema=public
+      REDIS_URL: redis://127.0.0.1:6379
+      # Segredos efêmeros apenas para CI/teste (não são credenciais reais)
+      JWT_TENANT_ACCESS_SECRET: ci_test_jwt_tenant_access_00000000000000000000000000000000
+      JWT_TENANT_REFRESH_SECRET: ci_test_jwt_tenant_refresh_0000000000000000000000000000000
+      JWT_PLATFORM_ACCESS_SECRET: ci_test_jwt_platform_access_000000000000000000000000000000
+      JWT_PLATFORM_REFRESH_SECRET: ci_test_jwt_platform_refresh_00000000000000000000000000000
+      ENCRYPTION_MASTER_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      TOTP_ISSUER: FiscoPulse-CI
+      # Motores / storage em modo de teste (sem sidecars RTC nem MinIO)
+      RTC_ENGINE_MODE: mock
+      STORAGE_MODE: local
+      LOCAL_STORAGE_ROOT: /tmp/saas-fiscal-ci-storage
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:3001
+      NEXT_PUBLIC_SHOW_PLACEHOLDER_SOCIAL_PROOF: 'false'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Build
+        run: pnpm build
+
+      - name: Apply Prisma migrations
+        run: pnpm --filter @saas-fiscal/database prisma:migrate:deploy
+
+      - name: Verify RLS roles (postgres / app_user / platform_user)
+        env:
+          PGPASSWORD: postgres
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client
+          psql -h 127.0.0.1 -U postgres -d saas_fiscal -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            app_bypass boolean;
+            platform_bypass boolean;
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'postgres') THEN
+              RAISE EXCEPTION 'role postgres ausente';
+            END IF;
+
+            SELECT rolbypassrls INTO app_bypass
+              FROM pg_roles WHERE rolname = 'app_user';
+            IF app_bypass IS NULL THEN
+              RAISE EXCEPTION 'role app_user ausente';
+            END IF;
+            IF app_bypass IS TRUE THEN
+              RAISE EXCEPTION 'app_user deve ser NOBYPASSRLS';
+            END IF;
+
+            SELECT rolbypassrls INTO platform_bypass
+              FROM pg_roles WHERE rolname = 'platform_user';
+            IF platform_bypass IS NULL THEN
+              RAISE EXCEPTION 'role platform_user ausente';
+            END IF;
+            IF platform_bypass IS NOT TRUE THEN
+              RAISE EXCEPTION 'platform_user deve ser BYPASSRLS';
+            END IF;
+          END $$;
+          SQL
+
+      - name: RLS isolation tests
+        run: pnpm --filter @saas-fiscal/database exec vitest run test/rls-isolation.spec.ts
+
+      - name: API tests
+        run: pnpm --filter @saas-fiscal/api test
+
+      - name: Web tests
+        run: pnpm --filter @saas-fiscal/web test
