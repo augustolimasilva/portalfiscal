@@ -1,6 +1,8 @@
 import { PlaceholderPage } from '@/components/app/placeholder-page';
+import { requireTenantOwnerPage } from '@/lib/api/server';
 
-export default function EquipePage() {
+export default async function EquipePage() {
+  await requireTenantOwnerPage();
   return (
     <PlaceholderPage
       title="Equipe e convites"

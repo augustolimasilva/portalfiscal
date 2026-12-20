@@ -1,6 +1,8 @@
 import { PlaceholderPage } from '@/components/app/placeholder-page';
+import { requireTenantOwnerPage } from '@/lib/api/server';
 
-export default function ApiWebhooksPage() {
+export default async function ApiWebhooksPage() {
+  await requireTenantOwnerPage();
   return (
     <PlaceholderPage
       title="API Keys e Webhooks"

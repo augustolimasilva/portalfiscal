@@ -75,7 +75,7 @@ export function LoginForm() {
         const options = details?.tenants ?? [];
         setTenants(options);
         setStep('tenant');
-        setError(err);
+        setError(null);
         return;
       }
       setError(err);

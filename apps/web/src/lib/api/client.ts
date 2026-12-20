@@ -13,6 +13,8 @@ type RequestOptions = {
   realm?: AuthRealm;
 };
 
+const refreshInFlight: Partial<Record<AuthRealm, Promise<boolean>>> = {};
+
 function toApiError(status: number, payload: unknown): ApiError {
   const parsed = errorEnvelopeSchema.safeParse(payload);
   if (parsed.success) {
@@ -39,7 +41,7 @@ async function parseJson(response: Response): Promise<unknown> {
   }
 }
 
-async function tryRefresh(realm: AuthRealm): Promise<boolean> {
+async function postRefresh(realm: AuthRealm): Promise<boolean> {
   const path =
     realm === 'platform' ? '/api/admin/auth/refresh' : '/api/auth/refresh';
   const response = await fetch(path, {
@@ -48,6 +50,20 @@ async function tryRefresh(realm: AuthRealm): Promise<boolean> {
     headers: { Accept: 'application/json' },
   });
   return response.ok;
+}
+
+/** Refresh silencioso com single-flight por realm (evita reuso concorrente). */
+export function refreshSession(realm: AuthRealm): Promise<boolean> {
+  const existing = refreshInFlight[realm];
+  if (existing) {
+    return existing;
+  }
+
+  const pending = postRefresh(realm).finally(() => {
+    delete refreshInFlight[realm];
+  });
+  refreshInFlight[realm] = pending;
+  return pending;
 }
 
 export async function apiRequest<T>(
@@ -78,7 +94,7 @@ export async function apiRequest<T>(
     !path.endsWith('/login') &&
     !path.includes('/2fa')
   ) {
-    const refreshed = await tryRefresh(realm);
+    const refreshed = await refreshSession(realm);
     if (refreshed) {
       return apiRequest<T>(path, { ...options, skipRefresh: true });
     }

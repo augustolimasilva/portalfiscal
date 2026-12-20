@@ -1,6 +1,8 @@
 import { PlaceholderPage } from '@/components/app/placeholder-page';
+import { requireTenantOwnerPage } from '@/lib/api/server';
 
-export default function PlanoPage() {
+export default async function PlanoPage() {
+  await requireTenantOwnerPage();
   return (
     <PlaceholderPage
       title="Plano e billing"

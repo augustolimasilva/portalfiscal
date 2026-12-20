@@ -1,9 +1,16 @@
-import { errorEnvelopeSchema } from '@saas-fiscal/shared';
-import { cookies } from 'next/headers';
+import { errorEnvelopeSchema, ErrorCodes } from '@saas-fiscal/shared';
+import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 
+import { sessionRefreshPath } from '@/lib/auth/safe-next';
+
 import type { AuthRealm } from './client';
-import type { ApiError, AuthMeResponse, PlatformMeResponse } from './types';
+import {
+  isApiError,
+  type ApiError,
+  type AuthMeResponse,
+  type PlatformMeResponse,
+} from './types';
 
 function apiBaseUrl(): string {
   return (
@@ -32,6 +39,11 @@ async function cookieHeader(): Promise<string> {
     .getAll()
     .map((item) => `${item.name}=${item.value}`)
     .join('; ');
+}
+
+async function currentPath(): Promise<string> {
+  const store = await headers();
+  return store.get('x-pathname') ?? '/';
 }
 
 async function parseJson(response: Response): Promise<unknown> {
@@ -71,24 +83,34 @@ async function serverApiGet<T>(path: string, _realm: AuthRealm): Promise<T> {
   return payload as T;
 }
 
-function shouldRedirectToLogin(error: unknown): boolean {
+function statusOf(error: unknown): number | null {
+  if (isApiError(error)) {
+    return error.status;
+  }
   if (
     typeof error === 'object' &&
     error !== null &&
     'status' in error &&
     typeof (error as { status: unknown }).status === 'number'
   ) {
-    const status = (error as { status: number }).status;
-    return status === 401 || status === 403 || status === 503;
+    return (error as { status: number }).status;
   }
-  return true;
+  return null;
 }
 
 export async function requireTenantSession(): Promise<AuthMeResponse> {
   try {
     return await serverApiGet<AuthMeResponse>('/api/auth/me', 'tenant');
   } catch (error) {
-    if (shouldRedirectToLogin(error)) {
+    if (isApiError(error) && error.code === ErrorCodes.IMPERSONATION_NOT_ACTIVE) {
+      redirect('/admin');
+    }
+
+    const status = statusOf(error);
+    if (status === 401) {
+      redirect(sessionRefreshPath('tenant', await currentPath()));
+    }
+    if (status === 403 || status === 503) {
       redirect('/login');
     }
     throw error;
@@ -102,9 +124,21 @@ export async function requirePlatformSession(): Promise<PlatformMeResponse> {
       'platform',
     );
   } catch (error) {
-    if (shouldRedirectToLogin(error)) {
+    const status = statusOf(error);
+    if (status === 401) {
+      redirect(sessionRefreshPath('platform', await currentPath()));
+    }
+    if (status === 403 || status === 503) {
       redirect('/admin-login');
     }
     throw error;
   }
+}
+
+export async function requireTenantOwnerPage(): Promise<AuthMeResponse> {
+  const me = await requireTenantSession();
+  if (me.user.role !== 'TENANT_OWNER') {
+    redirect('/app');
+  }
+  return me;
 }

@@ -48,6 +48,9 @@ export function AppShell({ me, children }: AppShellProps) {
   }, [drawerOpen]);
 
   async function logout() {
+    if (me.impersonation) {
+      return;
+    }
     setLoggingOut(true);
     try {
       await tenantAuthApi.logout();
@@ -105,14 +108,16 @@ export function AppShell({ me, children }: AppShellProps) {
             </div>
             <div className="flex items-center gap-2">
               <ThemeToggle />
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={loggingOut}
-                onClick={() => void logout()}
-              >
-                {loggingOut ? 'Saindo…' : 'Sair'}
-              </Button>
+              {me.impersonation ? null : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={loggingOut}
+                  onClick={() => void logout()}
+                >
+                  {loggingOut ? 'Saindo…' : 'Sair'}
+                </Button>
+              )}
             </div>
           </header>
 

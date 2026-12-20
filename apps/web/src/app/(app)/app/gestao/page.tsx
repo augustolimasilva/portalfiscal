@@ -1,6 +1,8 @@
 import { PlaceholderPage } from '@/components/app/placeholder-page';
+import { requireTenantOwnerPage } from '@/lib/api/server';
 
-export default function GestaoPage() {
+export default async function GestaoPage() {
+  await requireTenantOwnerPage();
   return (
     <PlaceholderPage
       title="Visão gerencial"
