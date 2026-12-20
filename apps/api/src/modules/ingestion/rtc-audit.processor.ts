@@ -4,7 +4,6 @@ import { Prisma } from '@saas-fiscal/database';
 import type { Job } from 'bullmq';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { FiscalCatalogSyncService } from '../fiscal-engine/fiscal-catalog-sync.service';
 import { FiscalEngineService } from '../fiscal-engine/fiscal-engine.service';
 import type { TaxRegimeKind } from '../fiscal-engine/fiscal-engine.types';
 import { BatchProgressService } from './batch-progress.service';
@@ -22,7 +21,6 @@ export class RtcAuditProcessor extends WorkerHost {
   constructor(
     private readonly prisma: PrismaService,
     private readonly engine: FiscalEngineService,
-    private readonly catalogSync: FiscalCatalogSyncService,
     private readonly storage: StorageService,
     private readonly progress: BatchProgressService,
   ) {
@@ -33,14 +31,19 @@ export class RtcAuditProcessor extends WorkerHost {
     const { tenantId, batchId, clientId, invoiceId, competence, taxRegime } =
       job.data;
 
-    const meta = await this.catalogSync.getActiveVersionMeta();
-    if (!meta) {
-      // Garante versão ativa (mock sync) antes de gravar findings.
-      await this.catalogSync.syncIfNeeded('manual');
-    }
-    const version =
-      (await this.catalogSync.getActiveVersionMeta()) ??
-      (await this.ensureFallbackVersion());
+    const version = await this.prisma.withTenant(tenantId, async (tx) => {
+      const active = await tx.fiscalRuleVersion.findFirst({
+        where: { isActive: true },
+        orderBy: { deployedAt: 'desc' },
+      });
+      if (!active) {
+        throw new Error('Nenhuma fiscal_rule_version ativa disponível');
+      }
+      return {
+        fiscalRuleVersionId: active.id,
+        rtcRegularVersion: active.rtcRegularVersion,
+      };
+    });
 
     const invoice = await this.prisma.withTenant(tenantId, async (tx) => {
       return tx.invoice.findFirst({
@@ -230,21 +233,5 @@ export class RtcAuditProcessor extends WorkerHost {
           ? 100
           : percent,
     });
-  }
-
-  private async ensureFallbackVersion(): Promise<{
-    fiscalRuleVersionId: string;
-    rtcRegularVersion: string;
-    cclasstribDate: string;
-    siscomexNcmDate: string;
-  }> {
-    const synced = await this.catalogSync.syncIfNeeded('manual');
-    const meta = await this.catalogSync.getActiveVersionMeta();
-    if (!meta) {
-      throw new Error(
-        `Sem fiscal_rule_version ativa após sync (synced=${synced.synced})`,
-      );
-    }
-    return meta;
   }
 }

@@ -15,7 +15,6 @@ import { ApiException } from '../../common/errors/api.exception';
 import { ClientScopeGuard } from '../../common/guards/client-scope.guard';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
-import { FiscalCatalogSyncService } from '../fiscal-engine/fiscal-catalog-sync.service';
 
 const ACTIVE_STATUSES: Array<'OPEN' | 'IN_REVIEW' | 'MANUAL_REVIEW'> = [
   'OPEN',
@@ -30,7 +29,6 @@ export class ParetoService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly clientScope: ClientScopeGuard,
-    private readonly catalogSync: FiscalCatalogSyncService,
     private readonly auditLog: AuditLogService,
   ) {}
 
@@ -39,7 +37,7 @@ export class ParetoService {
       await this.assertClientScope(user, query.clientId);
     }
 
-    const meta = await this.requireFiscalMeta();
+    const meta = await this.requireFiscalMeta(user.tenantId);
 
     return this.prisma.withTenant(user.tenantId, async (tx) => {
       const clientFilter = await this.resolveClientFilter(
@@ -192,7 +190,7 @@ export class ParetoService {
     if (query.clientId) {
       await this.assertClientScope(user, query.clientId);
     }
-    const meta = await this.requireFiscalMeta();
+    const meta = await this.requireFiscalMeta(user.tenantId);
 
     return this.prisma.withTenant(user.tenantId, async (tx) => {
       const clientFilter = await this.resolveClientFilter(
@@ -367,13 +365,14 @@ export class ParetoService {
     return { in: assignments.map((a) => a.clientId) };
   }
 
-  private async requireFiscalMeta() {
-    let meta = await this.catalogSync.getActiveVersionMeta();
-    if (!meta) {
-      await this.catalogSync.syncIfNeeded('manual');
-      meta = await this.catalogSync.getActiveVersionMeta();
-    }
-    if (!meta) {
+  private async requireFiscalMeta(tenantId: string) {
+    const active = await this.prisma.withTenant(tenantId, async (tx) => {
+      return tx.fiscalRuleVersion.findFirst({
+        where: { isActive: true },
+        orderBy: { deployedAt: 'desc' },
+      });
+    });
+    if (!active) {
       throw new ApiException(
         ErrorCodes.INTERNAL_ERROR,
         'Nenhuma versão fiscal ativa disponível',
@@ -381,10 +380,10 @@ export class ParetoService {
       );
     }
     return {
-      fiscalRuleVersionId: meta.fiscalRuleVersionId,
-      rtcRegularVersion: meta.rtcRegularVersion,
-      cclasstribDate: meta.cclasstribDate,
-      siscomexNcmDate: meta.siscomexNcmDate,
+      fiscalRuleVersionId: active.id,
+      rtcRegularVersion: active.rtcRegularVersion,
+      cclasstribDate: active.cclasstribDate.toISOString().slice(0, 10),
+      siscomexNcmDate: active.siscomexNcmDate.toISOString().slice(0, 10),
       disclaimer: CRC_DISCLAIMER,
     };
   }

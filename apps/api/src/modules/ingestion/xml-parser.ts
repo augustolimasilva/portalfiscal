@@ -35,7 +35,14 @@ const parser = new XMLParser({
   attributeNamePrefix: '@_',
   removeNSPrefix: true,
   trimValues: true,
+  processEntities: false,
 });
+
+function assertNoDoctypeOrEntity(xmlContent: string): void {
+  if (/<!DOCTYPE/i.test(xmlContent) || /<!ENTITY/i.test(xmlContent)) {
+    throw new Error('XML com DOCTYPE/ENTITY não é permitido');
+  }
+}
 
 function asArray<T>(value: T | T[] | undefined | null): T[] {
   if (value == null) return [];
@@ -72,6 +79,7 @@ function money(value: unknown): string {
  * Aceita XMLs de teste simplificados usados nos cenários mock.
  */
 export function parseFiscalXml(xmlContent: string): ParsedInvoice {
+  assertNoDoctypeOrEntity(xmlContent);
   const root = parser.parse(xmlContent) as Record<string, unknown>;
 
   // Formato simplificado de teste: <nfeSimulado>...</nfeSimulado>

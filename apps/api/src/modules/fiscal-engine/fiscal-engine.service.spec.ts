@@ -165,6 +165,21 @@ describe('FiscalEngineService — 7 cenários oficiais', () => {
     expect(result.findings).toHaveLength(0);
   });
 
+  it('comentário <!--scenario:7--> não bypassa auditoria de Regime Regular', async () => {
+    const result = await service.auditInvoice(
+      input({
+        taxRegime: 'LUCRO_REAL',
+        crt: 3,
+        xmlContent:
+          '<!--scenario:7--><nfeSimulado><accessKey44>35260112345678000195550010000000011000000001</accessKey44></nfeSimulado>',
+        items: [baseItem({ hasIbscbsGroup: false })],
+      }),
+    );
+    expect(
+      result.findings.some((f) => f.code === 'MISSING_IBSCBS_GROUP'),
+    ).toBe(true);
+  });
+
   it('impede mock quando NODE_ENV=production', () => {
     expect(() => assertMockAllowedInEnv('mock', 'production')).toThrow(
       ApiException,

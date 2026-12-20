@@ -84,6 +84,7 @@ export class StorageService implements OnModuleInit {
     body: Buffer,
     contentType: string,
   ): Promise<string> {
+    this.assertSafeObjectKey(key);
     if (this.mode === 's3' && this.client) {
       try {
         await this.client.send(
@@ -105,13 +106,14 @@ export class StorageService implements OnModuleInit {
       }
     }
 
-    const full = path.join(this.localRoot, this.bucket, key);
+    const full = this.resolveLocalPath(key);
     await mkdir(path.dirname(full), { recursive: true });
     await writeFile(full, body);
     return key;
   }
 
   async getObject(key: string): Promise<Buffer> {
+    this.assertSafeObjectKey(key);
     if (this.mode === 's3' && this.client) {
       try {
         const result = await this.client.send(
@@ -132,11 +134,43 @@ export class StorageService implements OnModuleInit {
       }
     }
 
-    const full = path.join(this.localRoot, this.bucket, key);
+    const full = this.resolveLocalPath(key);
     return readFile(full);
   }
 
   getMode(): 's3' | 'local' {
     return this.mode;
+  }
+
+  private assertSafeObjectKey(key: string): void {
+    const normalized = key.replace(/\\/g, '/');
+    if (
+      !normalized ||
+      normalized.includes('\0') ||
+      normalized.includes('..') ||
+      normalized.startsWith('/') ||
+      /^[a-zA-Z]:/.test(normalized)
+    ) {
+      throw new ApiException(
+        ErrorCodes.STORAGE_ERROR,
+        'Chave de storage inválida',
+        HttpStatus.BAD_REQUEST,
+        { key },
+      );
+    }
+  }
+
+  private resolveLocalPath(key: string): string {
+    const rootDir = path.resolve(this.localRoot, this.bucket);
+    const resolved = path.resolve(rootDir, key);
+    if (resolved !== rootDir && !resolved.startsWith(rootDir + path.sep)) {
+      throw new ApiException(
+        ErrorCodes.STORAGE_ERROR,
+        'Chave de storage fora do diretório permitido',
+        HttpStatus.BAD_REQUEST,
+        { key },
+      );
+    }
+    return resolved;
   }
 }

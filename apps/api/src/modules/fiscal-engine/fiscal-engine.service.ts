@@ -4,10 +4,7 @@ import { Decimal } from 'decimal.js';
 
 import { ApiException } from '../../common/errors/api.exception';
 import { HttpFiscalEngineAdapter } from './adapters/http-fiscal-engine.adapter';
-import {
-  detectScenarioFromXml,
-  MockFiscalEngineAdapter,
-} from './adapters/mock-fiscal-engine.adapter';
+import { MockFiscalEngineAdapter } from './adapters/mock-fiscal-engine.adapter';
 import type {
   AuditInvoiceInput,
   AuditInvoiceResult,
@@ -74,10 +71,9 @@ export class FiscalEngineService implements OnModuleInit {
    * A LLM nunca entra neste caminho.
    */
   async auditInvoice(input: AuditInvoiceInput): Promise<AuditInvoiceResult> {
-    const scenario = detectScenarioFromXml(input.xmlContent);
     const xsd = await this.adapter.validateXml(input.xmlContent);
 
-    if (!xsd.valid || scenario === 6) {
+    if (!xsd.valid) {
       return {
         xsdValid: false,
         calcCbsBrl: '0.00',
@@ -105,9 +101,7 @@ export class FiscalEngineService implements OnModuleInit {
 
     // Cenário 7: Simples Nacional / MEI 2026 sem IBSCBS → GREEN, 0 findings
     const isSimplesOrMei =
-      input.taxRegime === 'SIMPLES_NACIONAL' ||
-      input.taxRegime === 'MEI' ||
-      scenario === 7;
+      input.taxRegime === 'SIMPLES_NACIONAL' || input.taxRegime === 'MEI';
     const anyIbscbs = input.items.some((i) => i.hasIbscbsGroup);
     if (isSimplesOrMei && !anyIbscbs) {
       return {
@@ -176,9 +170,8 @@ export class FiscalEngineService implements OnModuleInit {
       const isRegular =
         input.taxRegime === 'LUCRO_PRESUMIDO' ||
         input.taxRegime === 'LUCRO_REAL' ||
-        input.crt === 3 ||
-        scenario === 4;
-      if ((isRegular || scenario === 4) && !item.hasIbscbsGroup) {
+        input.crt === 3;
+      if (isRegular && !item.hasIbscbsGroup) {
         const risk = calcCbs.plus(calcIbs);
         findings.push({
           code: 'MISSING_IBSCBS_GROUP',
@@ -204,11 +197,11 @@ export class FiscalEngineService implements OnModuleInit {
         };
       }
 
-      // Cenário 5: NCM sem mapeamento
+      // Cenário 5: NCM sem mapeamento (heurística determinística; catálogo no sync)
       if (
-        scenario === 5 ||
         item.ncm === '00000000' ||
-        item.ncm === '99999999'
+        item.ncm === '99999999' ||
+        !/^\d{8}$/.test(item.ncm)
       ) {
         findings.push({
           code: 'UNMAPPED_NCM',
@@ -238,7 +231,9 @@ export class FiscalEngineService implements OnModuleInit {
       // Cenário 3: CST inválido / incompatível com cClassTrib
       const cst = item.declaredCst?.trim() ?? '';
       const cClass = item.declaredCclasstrib?.trim() ?? '';
-      if (scenario === 3 || cst === '999' || cst === 'XXX') {
+      const cstInvalid =
+        !/^\d{3}$/.test(cst) || cst === '999' || cst === 'XXX';
+      if (cstInvalid) {
         findings.push({
           code: 'INVALID_CST',
           severity: 'HIGH',
@@ -254,30 +249,22 @@ export class FiscalEngineService implements OnModuleInit {
             rejectionCode: 'Rej. 1020 / UB13-10',
           },
         });
-      } else if (
-        cst &&
-        cClass &&
-        !cClass.startsWith(cst) &&
-        scenario !== 1
-      ) {
-        // CST_CCLASSTRIB_MISMATCH quando cClassTrib não deriva do CST
-        if (scenario === 3 || (cst === '000' && cClass === '010001')) {
-          findings.push({
-            code: 'CST_CCLASSTRIB_MISMATCH',
-            severity: 'HIGH',
-            status: 'OPEN',
+      } else if (cst && cClass && !cClass.startsWith(cst)) {
+        findings.push({
+          code: 'CST_CCLASSTRIB_MISMATCH',
+          severity: 'HIGH',
+          status: 'OPEN',
+          riskBrl: calcCbs.plus(calcIbs).toFixed(2),
+          title: 'CST incompatível com cClassTrib',
+          legalBasisRef: LEGAL.CST_MISMATCH,
+          legalBasisText: LEGAL.CST_MISMATCH,
+          itemNumber: item.itemNumber,
+          detailsJson: {
+            ...baseDetails,
             riskBrl: calcCbs.plus(calcIbs).toFixed(2),
-            title: 'CST incompatível com cClassTrib',
-            legalBasisRef: LEGAL.CST_MISMATCH,
-            legalBasisText: LEGAL.CST_MISMATCH,
-            itemNumber: item.itemNumber,
-            detailsJson: {
-              ...baseDetails,
-              riskBrl: calcCbs.plus(calcIbs).toFixed(2),
-              rejectionCode: 'Rej. 1024 / UB14-20',
-            },
-          });
-        }
+            rejectionCode: 'Rej. 1024 / UB14-20',
+          },
+        });
       }
 
       // Cenário 2: divergência de alíquotas/valores > R$ 0,01

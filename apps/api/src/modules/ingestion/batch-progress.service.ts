@@ -9,12 +9,15 @@ function channel(batchId: string): string {
 
 /**
  * Pub/Sub de progresso de lote (Redis) + EventEmitter local para o mesmo processo.
+ * Publica no Redis quando disponível; o listener Redis reemite localmente
+ * para evitar duplicata. Fallback: emit local se Redis estiver offline.
  */
 @Injectable()
 export class BatchProgressService implements OnModuleDestroy {
   private readonly local = new EventEmitter();
   private publisher: Redis | null = null;
   private subscriber: Redis | null = null;
+  private redisReady = false;
 
   constructor() {
     this.local.setMaxListeners(100);
@@ -32,6 +35,7 @@ export class BatchProgressService implements OnModuleDestroy {
       this.publisher.on('error', () => undefined);
       this.subscriber.on('error', () => undefined);
       void this.subscriber.connect().then(() => {
+        this.redisReady = true;
         this.subscriber?.on('message', (ch, message) => {
           try {
             const event = JSON.parse(message) as BatchProgressEvent;
@@ -49,17 +53,18 @@ export class BatchProgressService implements OnModuleDestroy {
 
   async publish(event: BatchProgressEvent): Promise<void> {
     const ch = channel(event.batchId);
-    this.local.emit(ch, event);
     if (this.publisher) {
       try {
         if (this.publisher.status !== 'ready') {
           await this.publisher.connect();
         }
         await this.publisher.publish(ch, JSON.stringify(event));
+        return;
       } catch {
-        /* local emit já cobriu o processo atual */
+        /* fallback local */
       }
     }
+    this.local.emit(ch, event);
   }
 
   async subscribe(
@@ -81,7 +86,9 @@ export class BatchProgressService implements OnModuleDestroy {
 
     return () => {
       this.local.off(ch, listener);
-      void this.subscriber?.unsubscribe(ch);
+      if (this.local.listenerCount(ch) === 0) {
+        void this.subscriber?.unsubscribe(ch);
+      }
     };
   }
 

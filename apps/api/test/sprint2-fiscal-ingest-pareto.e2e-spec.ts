@@ -342,6 +342,40 @@ describe('Sprint 2 — Auth hardening, ingestão e Pareto E2E', () => {
     });
   });
 
+  describe('review blockers', () => {
+    it('upload com competence inválida retorna 400 VALIDATION_FAILED', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/api/batches/upload')
+        .set('Cookie', cookieHeader(ownerCookies))
+        .field('clientId', assignedClientId)
+        .field('competence', 'INVALID_DATE')
+        .attach('file', Buffer.from('<a/>'), 'nota.xml')
+        .expect(400);
+      expect(res.body.code).toBe('VALIDATION_FAILED');
+    });
+
+    it('upload com filename path traversal não escapa do prefixo do lote', async () => {
+      const xml = buildXml({
+        accessKey44: '35260111222333000181550010000000991000000099',
+        scenario: 1,
+      });
+      const upload = await request(app.getHttpServer())
+        .post('/api/batches/upload')
+        .set('Cookie', cookieHeader(ownerCookies))
+        .field('clientId', assignedClientId)
+        .field('competence', '2026-01')
+        .attach(
+          'file',
+          Buffer.from(xml, 'utf8'),
+          '../../../../../../../../../tmp/pr24-path-traversal-proof.xml',
+        )
+        .expect(202);
+      expect(upload.body.batchId).toBeTruthy();
+      const { existsSync } = await import('node:fs');
+      expect(existsSync('/tmp/pr24-path-traversal-proof.xml')).toBe(false);
+    });
+  });
+
   describe('#19 ingestão XML + workers + SSE', () => {
     it('upload XML retorna 202 e processa com dedupe', async () => {
       accessKey = `3526011122233300018155001000000001${suffix.slice(0, 7)}`.slice(

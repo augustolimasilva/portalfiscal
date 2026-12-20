@@ -82,7 +82,7 @@ export class BatchesController {
       throw ApiException.validation('Arquivo multipart "file" é obrigatório');
     }
 
-    const fields = uploadBatchFieldsSchema.parse({
+    const parsed = uploadBatchFieldsSchema.safeParse({
       clientId:
         typeof req.body?.clientId === 'string' ? req.body.clientId : undefined,
       competence:
@@ -90,6 +90,15 @@ export class BatchesController {
           ? req.body.competence
           : undefined,
     });
+    if (!parsed.success) {
+      throw ApiException.validation('Dados de entrada inválidos', {
+        issues: parsed.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          message: issue.message,
+        })),
+      });
+    }
+    const fields = parsed.data;
 
     return this.ingestion.upload({
       user: tenant,
@@ -141,6 +150,20 @@ export class BatchesController {
       percent: snapshot.percent,
     };
 
+    const terminal = new Set([
+      'COMPLETED',
+      'PARTIAL_ERROR',
+      'FAILED',
+    ]);
+
+    if (terminal.has(initial.status)) {
+      return of({
+        data: initial,
+        type: 'batch-progress',
+        id: `${initial.batchId}-${initial.processedFiles}-${initial.status}`,
+      } satisfies MessageEvent);
+    }
+
     let unsubscribe: (() => void) | undefined;
 
     const live$ = fromEventPattern<BatchProgressEvent>(
@@ -153,12 +176,6 @@ export class BatchesController {
         unsubscribe?.();
       },
     );
-
-    const terminal = new Set([
-      'COMPLETED',
-      'PARTIAL_ERROR',
-      'FAILED',
-    ]);
 
     return merge(of(initial), live$).pipe(
       map(

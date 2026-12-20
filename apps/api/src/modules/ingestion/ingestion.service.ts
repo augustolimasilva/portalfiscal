@@ -76,7 +76,8 @@ export class IngestionService {
       );
     }
 
-    const lower = fileName.toLowerCase();
+    const safeName = sanitizeUploadFileName(fileName);
+    const lower = safeName.toLowerCase();
     const isZip = lower.endsWith('.zip');
     const isXml = lower.endsWith('.xml');
     if (!isZip && !isXml) {
@@ -90,17 +91,7 @@ export class IngestionService {
       );
     }
 
-    const source = isZip ? 'UPLOAD_ZIP' : 'UPLOAD_XML';
-    const batchId = randomUUID();
-    const archiveKey = `${user.tenantId}/${clientId}/${competence}/${batchId}/${fileName}`;
-
-    await this.storage.putObject(
-      archiveKey,
-      buffer,
-      isZip ? 'application/zip' : 'application/xml',
-    );
-
-    const batch = await this.prisma.withTenant(user.tenantId, async (tx) => {
+    await this.prisma.withTenant(user.tenantId, async (tx) => {
       const client = await tx.client.findFirst({
         where: { id: clientId, tenantId: user.tenantId },
         select: { id: true },
@@ -112,7 +103,20 @@ export class IngestionService {
           HttpStatus.NOT_FOUND,
         );
       }
+    });
 
+    const source = isZip ? 'UPLOAD_ZIP' : 'UPLOAD_XML';
+    const batchId = randomUUID();
+    const ext = isZip ? '.zip' : '.xml';
+    const archiveKey = `${user.tenantId}/${clientId}/${competence}/${batchId}/archive${ext}`;
+
+    await this.storage.putObject(
+      archiveKey,
+      buffer,
+      isZip ? 'application/zip' : 'application/xml',
+    );
+
+    const batch = await this.prisma.withTenant(user.tenantId, async (tx) => {
       return tx.xmlBatch.create({
         data: {
           id: batchId,
@@ -291,3 +295,12 @@ function serializeBatch(batch: {
 }
 
 export { MAX_XMLS_PER_BATCH };
+
+export function sanitizeUploadFileName(original: string): string {
+  const base = original.replace(/\\/g, '/').split('/').pop() ?? '';
+  const cleaned = base.replace(/[^a-zA-Z0-9._-]/g, '_');
+  if (!cleaned || cleaned === '.' || cleaned === '..') {
+    return 'upload.bin';
+  }
+  return cleaned.slice(0, 180);
+}
