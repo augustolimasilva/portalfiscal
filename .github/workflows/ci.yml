@@ -81,6 +81,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Garante o client Prisma antes do typecheck paralelo do turbo
+      - name: Generate Prisma client
+        run: pnpm --filter @saas-fiscal/database prisma:generate
+
       - name: Typecheck
         run: pnpm typecheck
 
