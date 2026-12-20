@@ -201,5 +201,47 @@ describe('RAG pipeline — 9 cenários determinísticos', () => {
       '35260112345678000195550010000000011000000001',
     );
     expect(prompt).not.toContain('ACME Comercio LTDA');
+
+    const cached = [...store.cache.values()];
+    expect(cached.length).toBeGreaterThan(0);
+    for (const row of cached) {
+      const serialized = `${row.normalizedDescription} ${JSON.stringify(row.responseJson)}`;
+      expect(serialized).not.toContain('12.345.678/0001-90');
+      expect(serialized).not.toContain('123.456.789-00');
+      expect(serialized).not.toContain('fiscal@acme.com.br');
+      expect(serialized).not.toContain('98888-7777');
+      expect(serialized).not.toContain(
+        '35260112345678000195550010000000011000000001',
+      );
+      expect(serialized).not.toContain('ACME Comercio LTDA');
+      expect(serialized).not.toContain('Rua das Flores 100');
+    }
+  });
+
+  it('não grava PII em normalizedDescription nem responseJson do cache global', async () => {
+    openai.queueResponses(
+      JSON.stringify({
+        ...VALID,
+        explanationPtBr:
+          'Classificar ACME Comercio LTDA CNPJ 12.345.678/0001-90 email fiscal@acme.com.br',
+      }),
+    );
+    await rag.classify({
+      ...classifyInput,
+      xProd:
+        'Cerveja ACME Comercio LTDA CNPJ 12.345.678/0001-90 CPF 123.456.789-00 fiscal@acme.com.br',
+      piiContext: {
+        companyNames: ['ACME Comercio LTDA'],
+      },
+    });
+    const cached = [...store.cache.values()];
+    expect(cached).toHaveLength(1);
+    const row = cached[0];
+    expect(row).toBeDefined();
+    const serialized = `${row?.normalizedDescription} ${JSON.stringify(row?.responseJson)}`;
+    expect(serialized).not.toContain('12.345.678/0001-90');
+    expect(serialized).not.toContain('123.456.789-00');
+    expect(serialized).not.toContain('fiscal@acme.com.br');
+    expect(serialized).not.toContain('ACME Comercio LTDA');
   });
 });

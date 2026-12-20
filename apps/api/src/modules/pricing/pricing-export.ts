@@ -25,10 +25,35 @@ export type PricingExportRow = Record<
   string
 >;
 
+const FORMULA_PREFIXES = new Set(['=', '+', '-', '@', '\t', '\r']);
+const FINITE_DECIMAL_RE = /^-?\d+(?:\.\d+)?$/;
+
+/**
+ * Neutraliza injeção de fórmula em planilhas (CSV/XLSX).
+ * Números decimais finitos (ex.: `-3.64`) permanecem numéricos.
+ */
+export function neutralizeSpreadsheetCell(value: string): string {
+  if (isFiniteDecimalNumber(value)) {
+    return value;
+  }
+  const firstNonSpace = value.replace(/^ +/, '')[0];
+  if (firstNonSpace !== undefined && FORMULA_PREFIXES.has(firstNonSpace)) {
+    return `'${value}`;
+  }
+  return value;
+}
+
+function isFiniteDecimalNumber(value: string): boolean {
+  const trimmed = value.trim();
+  return FINITE_DECIMAL_RE.test(trimmed) && Number.isFinite(Number(trimmed));
+}
+
 export function toCsv(rows: PricingExportRow[]): string {
   const header = PRICING_EXPORT_COLUMNS.join(';');
   const lines = rows.map((row) =>
-    PRICING_EXPORT_COLUMNS.map((col) => escapeCsv(row[col] ?? '')).join(';'),
+    PRICING_EXPORT_COLUMNS.map((col) =>
+      escapeCsv(neutralizeSpreadsheetCell(row[col] ?? '')),
+    ).join(';'),
   );
   return [header, ...lines].join('\n');
 }
@@ -38,14 +63,18 @@ export async function toXlsx(rows: PricingExportRow[]): Promise<Buffer> {
   const sheet = workbook.addWorksheet('precificacao_2027');
   sheet.addRow([...PRICING_EXPORT_COLUMNS]);
   for (const row of rows) {
-    sheet.addRow(PRICING_EXPORT_COLUMNS.map((col) => row[col] ?? ''));
+    sheet.addRow(
+      PRICING_EXPORT_COLUMNS.map((col) =>
+        neutralizeSpreadsheetCell(row[col] ?? ''),
+      ),
+    );
   }
   const buffer = await workbook.xlsx.writeBuffer();
   return Buffer.from(buffer);
 }
 
 function escapeCsv(value: string): string {
-  if (/[;"\n]/.test(value)) {
+  if (/[;"\n\r]/.test(value)) {
     return `"${value.replace(/"/g, '""')}"`;
   }
   return value;

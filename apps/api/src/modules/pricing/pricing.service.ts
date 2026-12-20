@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import {
   CRC_DISCLAIMER,
   ErrorCodes,
@@ -33,6 +33,8 @@ type StoredItemResult = PricingCalcResult & {
 
 @Injectable()
 export class PricingService {
+  private readonly logger = new Logger(PricingService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly clientScope: ClientScopeGuard,
@@ -308,7 +310,13 @@ export class PricingService {
       );
       engineCbs = recalc.items[0]?.calcCbsRate;
       engineIbs = recalc.items[0]?.calcIbsRate;
-    } catch {
+    } catch (error) {
+      this.logger.warn({
+        msg: 'fallback de alíquotas RTC na precificação 2027',
+        ncm: item.ncm ?? null,
+        cfop: item.cfop ?? null,
+        error: error instanceof Error ? error.message : 'erro desconhecido',
+      });
       engineCbs = undefined;
       engineIbs = undefined;
     }

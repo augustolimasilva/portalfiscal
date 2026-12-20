@@ -47,7 +47,9 @@ export class AiCreditsService {
    */
   async debitAndLog(input: UsageLogInput): Promise<void> {
     await this.prisma.withTenant(input.tenantId, async (tx) => {
-      await tx.$executeRaw`SELECT id FROM tenants WHERE id = CAST(${input.tenantId} AS uuid) FOR UPDATE`;
+      await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM tenants WHERE id = CAST(${input.tenantId} AS uuid) FOR UPDATE
+      `;
 
       const tenant = await tx.tenant.findUnique({
         where: { id: input.tenantId },

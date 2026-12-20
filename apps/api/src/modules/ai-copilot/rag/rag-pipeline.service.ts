@@ -16,6 +16,7 @@ import { ApiException } from '../../../common/errors/api.exception';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { AiGatewayService } from '../ai-gateway.service';
 import type { ClassificationCandidate, PiiContext } from '../ai.types';
+import { stripPiiFromText } from '../pii-stripper';
 import {
   buildClosedCandidates,
   competenceToDate,
@@ -156,6 +157,7 @@ export class RagPipelineService {
       fiscalRuleVersionId: meta.fiscalRuleVersionId,
     };
 
+    const cacheSafeXProd = stripPiiFromText(input.xProd, input.piiContext);
     const first = await this.gateway.completeStructured({
       tenantId: input.tenantId,
       clientId: input.clientId,
@@ -167,7 +169,7 @@ export class RagPipelineService {
       piiContext: input.piiContext,
       cacheKeyParts: {
         ncm: input.ncm,
-        xProd: input.xProd,
+        xProd: cacheSafeXProd,
         cfop: input.cfop,
         fiscalRuleVersionId: meta.fiscalRuleVersionId,
       },
@@ -200,12 +202,13 @@ export class RagPipelineService {
     if (firstValidation.ok) {
       await this.gateway.persistClassificationCache({
         ncm: input.ncm,
-        xProd: input.xProd,
+        xProd: cacheSafeXProd,
         cfop: input.cfop,
         fiscalRuleVersionId: meta.fiscalRuleVersionId,
         responseJson: firstValidation.output,
         provider: first.provider,
         model: first.model,
+        piiContext: input.piiContext,
       });
       return {
         status: 'AI_SUGGESTED',
@@ -252,12 +255,13 @@ export class RagPipelineService {
     if (retryValidation.ok) {
       await this.gateway.persistClassificationCache({
         ncm: input.ncm,
-        xProd: input.xProd,
+        xProd: cacheSafeXProd,
         cfop: input.cfop,
         fiscalRuleVersionId: meta.fiscalRuleVersionId,
         responseJson: retryValidation.output,
         provider: retry.provider,
         model: retry.model,
+        piiContext: input.piiContext,
       });
       return {
         status: 'AI_SUGGESTED',

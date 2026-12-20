@@ -152,10 +152,10 @@ export class AiGatewayService implements OnModuleInit {
     const systemPrompt = stripPiiFromText(input.systemPrompt, input.piiContext);
 
     if (input.cacheKeyParts && input.feature === 'CLASSIFY_CCLASSTRIB') {
-      const cached = await this.readClassificationCache(
-        input.tenantId,
-        input.cacheKeyParts,
-      );
+      const cached = await this.readClassificationCache(input.tenantId, {
+        ...input.cacheKeyParts,
+        xProd: stripPiiFromText(input.cacheKeyParts.xProd, input.piiContext),
+      });
       if (cached) {
         const parsed = input.schema.safeParse(cached.responseJson);
         if (parsed.success) {
@@ -325,15 +325,24 @@ export class AiGatewayService implements OnModuleInit {
     responseJson: unknown;
     provider: AiProviderName;
     model: string;
+    piiContext?: GatewayCallInput<unknown>['piiContext'];
   }): Promise<void> {
-    const cacheHash = buildClassificationCacheHash(input);
+    const safeXProd = stripPiiFromText(input.xProd, input.piiContext);
+    const cacheHash = buildClassificationCacheHash({
+      ...input,
+      xProd: safeXProd,
+    });
+    const safeResponse = stripPiiFromUnknown(
+      input.responseJson,
+      input.piiContext,
+    );
     await this.cacheWrite.upsertClassification({
       cacheHash,
       ncm: input.ncm,
-      normalizedDescription: normalizeText(input.xProd),
+      normalizedDescription: normalizeText(safeXProd),
       cfop: input.cfop,
       fiscalRuleVersionId: input.fiscalRuleVersionId,
-      responseJson: input.responseJson as Prisma.InputJsonValue,
+      responseJson: safeResponse as Prisma.InputJsonValue,
       provider: input.provider,
       model: input.model,
     });

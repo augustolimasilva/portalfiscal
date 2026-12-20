@@ -81,7 +81,7 @@ export class PricingController {
       parsed.format,
     );
     res.setHeader('X-Fiscal-Rule-Version-Id', file.meta.fiscalRuleVersionId);
-    res.setHeader('X-CRC-Disclaimer', file.meta.disclaimer);
+    res.setHeader('X-CRC-Disclaimer', encodeURIComponent(file.meta.disclaimer));
     return new StreamableFile(file.body, {
       type: file.contentType,
       disposition: `attachment; filename="${file.filename}"`,

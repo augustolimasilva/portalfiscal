@@ -34,7 +34,7 @@ export class AiCopilotService {
       );
     }
     await this.assertClientScope(user, finding.clientId);
-    const client = await this.loadClient(user.tenantId, finding.clientId);
+    const client = await this.requireClient(user.tenantId, finding.clientId);
     const explained = await this.rag.explainFinding({
       tenantId: user.tenantId,
       clientId: finding.clientId,
@@ -109,7 +109,7 @@ export class AiCopilotService {
       throw ApiException.validation('clientId é obrigatório');
     }
     await this.assertClientScope(user, clientId);
-    const client = await this.loadClient(user.tenantId, clientId);
+    const client = await this.requireClient(user.tenantId, clientId);
 
     const summary = await this.rag.executiveSummary({
       tenantId: user.tenantId,
@@ -170,7 +170,7 @@ export class AiCopilotService {
       throw ApiException.validation('clientId é obrigatório');
     }
     await this.assertClientScope(user, clientId);
-    const client = await this.loadClient(user.tenantId, clientId);
+    const client = await this.requireClient(user.tenantId, clientId);
 
     const explained = await this.rag.explainPricing({
       tenantId: user.tenantId,
@@ -218,25 +218,30 @@ export class AiCopilotService {
     }
   }
 
-  private async loadClient(tenantId: string, clientId: string) {
-    return this.prisma.withTenant(tenantId, async (tx) => {
+  private async requireClient(tenantId: string, clientId: string) {
+    const client = await this.prisma.withTenant(tenantId, async (tx) => {
       return tx.client.findFirst({
         where: { id: clientId, tenantId },
       });
     });
+    if (!client) {
+      throw new ApiException(
+        ErrorCodes.CLIENT_NOT_FOUND,
+        'Estabelecimento não encontrado',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    return client;
   }
 
-  private piiFromClient(
-    client: {
-      razaoSocial: string;
-      nomeFantasia: string | null;
-      contactName: string | null;
-      contactEmail: string | null;
-      contactWhatsapp: string | null;
-      cnpj: string;
-    } | null,
-  ) {
-    if (!client) return undefined;
+  private piiFromClient(client: {
+    razaoSocial: string;
+    nomeFantasia: string | null;
+    contactName: string | null;
+    contactEmail: string | null;
+    contactWhatsapp: string | null;
+    cnpj: string;
+  }) {
     return {
       companyNames: [client.razaoSocial, client.nomeFantasia ?? ''].filter(
         (value) => value.length > 0,
