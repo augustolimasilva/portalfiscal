@@ -29,6 +29,12 @@ describe('CryptoService', () => {
     expect(crypto.decrypt(payload)).toBe('segredo-totp-123');
   });
 
+  it('criptografa e descriptografa string vazia', () => {
+    const crypto = new CryptoService();
+    const payload = crypto.encrypt('');
+    expect(crypto.decrypt(payload)).toBe('');
+  });
+
   it('usa IV diferente a cada encrypt', () => {
     const crypto = new CryptoService();
     const a = crypto.encrypt('same');

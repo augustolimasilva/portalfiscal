@@ -14,6 +14,7 @@ import type {
 const ACCESS_TTL = '15m';
 const REFRESH_TTL = '30d';
 const CHALLENGE_TTL = '10m';
+const JWT_ALGORITHMS: jwt.Algorithm[] = ['HS256'];
 
 @Injectable()
 export class TokenService {
@@ -23,6 +24,23 @@ export class TokenService {
       throw new Error(`${name} is required`);
     }
     return value;
+  }
+
+  private verifyJwt(token: string, secret: string, invalidMessage: string): jwt.JwtPayload {
+    try {
+      const decoded = jwt.verify(token, secret, {
+        algorithms: JWT_ALGORITHMS,
+      });
+      if (typeof decoded !== 'object' || decoded === null) {
+        throw ApiException.unauthorized(invalidMessage);
+      }
+      return decoded as jwt.JwtPayload;
+    } catch (error) {
+      if (error instanceof ApiException) {
+        throw error;
+      }
+      throw ApiException.unauthorized(invalidMessage);
+    }
   }
 
   hashToken(raw: string): string {
@@ -36,6 +54,7 @@ export class TokenService {
   signTenantAccess(claims: Omit<TenantAccessClaims, 'typ'>): string {
     const payload: TenantAccessClaims = { ...claims, typ: 'tenant_access' };
     return jwt.sign(payload, this.requireSecret('JWT_TENANT_ACCESS_SECRET'), {
+      algorithm: 'HS256',
       expiresIn: ACCESS_TTL,
     });
   }
@@ -55,7 +74,7 @@ export class TokenService {
     const token = jwt.sign(
       payload,
       this.requireSecret('JWT_TENANT_REFRESH_SECRET'),
-      { expiresIn: REFRESH_TTL, jwtid: randomUUID() },
+      { algorithm: 'HS256', expiresIn: REFRESH_TTL, jwtid: randomUUID() },
     );
     return { token, familyId, hash: this.hashToken(token) };
   }
@@ -63,6 +82,7 @@ export class TokenService {
   signPlatformAccess(claims: Omit<PlatformAccessClaims, 'typ'>): string {
     const payload: PlatformAccessClaims = { ...claims, typ: 'platform_access' };
     return jwt.sign(payload, this.requireSecret('JWT_PLATFORM_ACCESS_SECRET'), {
+      algorithm: 'HS256',
       expiresIn: ACCESS_TTL,
     });
   }
@@ -80,7 +100,7 @@ export class TokenService {
     const token = jwt.sign(
       payload,
       this.requireSecret('JWT_PLATFORM_REFRESH_SECRET'),
-      { expiresIn: REFRESH_TTL, jwtid: randomUUID() },
+      { algorithm: 'HS256', expiresIn: REFRESH_TTL, jwtid: randomUUID() },
     );
     return { token, familyId, hash: this.hashToken(token) };
   }
@@ -91,6 +111,7 @@ export class TokenService {
         ? this.requireSecret('JWT_TENANT_ACCESS_SECRET')
         : this.requireSecret('JWT_PLATFORM_ACCESS_SECRET');
     return jwt.sign(claims, secret, {
+      algorithm: 'HS256',
       expiresIn: CHALLENGE_TTL,
       jwtid: claims.jti ?? randomUUID(),
     });
@@ -101,75 +122,51 @@ export class TokenService {
   }
 
   verifyTenantAccess(token: string): TenantAccessClaims {
-    const decoded = jwt.verify(
+    const decoded = this.verifyJwt(
       token,
       this.requireSecret('JWT_TENANT_ACCESS_SECRET'),
+      'Access token de escritório inválido ou expirado',
     );
-    if (
-      typeof decoded !== 'object' ||
-      decoded === null ||
-      decoded.typ !== 'tenant_access'
-    ) {
+    if (decoded.typ !== 'tenant_access') {
       throw ApiException.unauthorized('Access token de escritório inválido');
     }
-    return decoded as TenantAccessClaims;
+    return decoded as unknown as TenantAccessClaims;
   }
 
   verifyTenantRefresh(token: string): TenantRefreshClaims {
-    let decoded: unknown;
-    try {
-      decoded = jwt.verify(
-        token,
-        this.requireSecret('JWT_TENANT_REFRESH_SECRET'),
-      );
-    } catch {
-      throw ApiException.unauthorized('Refresh token de escritório inválido ou expirado');
-    }
-    if (
-      typeof decoded !== 'object' ||
-      decoded === null ||
-      (decoded as TenantRefreshClaims).typ !== 'tenant_refresh'
-    ) {
+    const decoded = this.verifyJwt(
+      token,
+      this.requireSecret('JWT_TENANT_REFRESH_SECRET'),
+      'Refresh token de escritório inválido ou expirado',
+    );
+    if (decoded.typ !== 'tenant_refresh') {
       throw ApiException.unauthorized('Refresh token de escritório inválido');
     }
-    return decoded as TenantRefreshClaims;
+    return decoded as unknown as TenantRefreshClaims;
   }
 
   verifyPlatformAccess(token: string): PlatformAccessClaims {
-    const decoded = jwt.verify(
+    const decoded = this.verifyJwt(
       token,
       this.requireSecret('JWT_PLATFORM_ACCESS_SECRET'),
+      'Access token de plataforma inválido ou expirado',
     );
-    if (
-      typeof decoded !== 'object' ||
-      decoded === null ||
-      decoded.typ !== 'platform_access'
-    ) {
+    if (decoded.typ !== 'platform_access') {
       throw ApiException.unauthorized('Access token de plataforma inválido');
     }
-    return decoded as PlatformAccessClaims;
+    return decoded as unknown as PlatformAccessClaims;
   }
 
   verifyPlatformRefresh(token: string): PlatformRefreshClaims {
-    let decoded: unknown;
-    try {
-      decoded = jwt.verify(
-        token,
-        this.requireSecret('JWT_PLATFORM_REFRESH_SECRET'),
-      );
-    } catch {
-      throw ApiException.unauthorized(
-        'Refresh token de plataforma inválido ou expirado',
-      );
-    }
-    if (
-      typeof decoded !== 'object' ||
-      decoded === null ||
-      (decoded as PlatformRefreshClaims).typ !== 'platform_refresh'
-    ) {
+    const decoded = this.verifyJwt(
+      token,
+      this.requireSecret('JWT_PLATFORM_REFRESH_SECRET'),
+      'Refresh token de plataforma inválido ou expirado',
+    );
+    if (decoded.typ !== 'platform_refresh') {
       throw ApiException.unauthorized('Refresh token de plataforma inválido');
     }
-    return decoded as PlatformRefreshClaims;
+    return decoded as unknown as PlatformRefreshClaims;
   }
 
   verifyChallenge<T extends ChallengeClaims['typ']>(
@@ -180,20 +177,15 @@ export class TokenService {
       expectedTyp === 'tenant_2fa_challenge'
         ? this.requireSecret('JWT_TENANT_ACCESS_SECRET')
         : this.requireSecret('JWT_PLATFORM_ACCESS_SECRET');
-    let decoded: unknown;
-    try {
-      decoded = jwt.verify(token, secret);
-    } catch {
-      throw ApiException.unauthorized('Challenge token inválido ou expirado');
-    }
-    if (
-      typeof decoded !== 'object' ||
-      decoded === null ||
-      (decoded as ChallengeClaims).typ !== expectedTyp
-    ) {
+    const decoded = this.verifyJwt(
+      token,
+      secret,
+      'Challenge token inválido ou expirado',
+    );
+    if (decoded.typ !== expectedTyp) {
       throw ApiException.unauthorized('Challenge token inválido');
     }
-    return decoded as ChallengeClaims & { typ: T };
+    return decoded as unknown as ChallengeClaims & { typ: T };
   }
 
   tryVerifyTenantRefresh(token: string): TenantRefreshClaims | null {

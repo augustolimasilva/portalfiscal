@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   Req,
@@ -67,7 +68,7 @@ export class ImpersonationController {
   @Roles('PLATFORM_SUPER_ADMIN', 'PLATFORM_SUPPORT')
   start(
     @CurrentUser() user: PlatformAuthContext,
-    @Param('tenantId') tenantId: string,
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
     @Body(new ZodValidationPipe(startImpersonationRequestSchema)) body: unknown,
     @Req() req: AuthedRequest,
   ) {

@@ -76,7 +76,14 @@ export class CryptoService {
     }
 
     const [ivB64, tagB64, dataB64] = parts;
-    if (!ivB64 || !tagB64 || !dataB64) {
+    // Ciphertext pode ser string vazia (plaintext ""), mas IV e AuthTag são obrigatórios.
+    if (
+      ivB64 === undefined ||
+      tagB64 === undefined ||
+      dataB64 === undefined ||
+      ivB64.length === 0 ||
+      tagB64.length === 0
+    ) {
       throw new ApiException(
         ErrorCodes.CRYPTO_DECRYPT_FAILED,
         'Payload criptografado inválido',

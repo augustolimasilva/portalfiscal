@@ -84,6 +84,13 @@ export class ImpersonationService {
 
     const expiresAt = new Date(Date.now() + IMPERSONATION_TTL_MS);
     const mode = input.mode ?? 'READ_ONLY';
+    if (mode !== 'READ_ONLY') {
+      throw new ApiException(
+        ErrorCodes.IMPERSONATION_FORBIDDEN,
+        'Nesta sprint apenas impersonação READ_ONLY é permitida',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
 
     const session = await this.platformPrisma.supportImpersonation.create({
       data: {

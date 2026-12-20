@@ -13,10 +13,8 @@ export const platformRoleSchema = z.enum([
   'PLATFORM_SALES_CS',
 ]);
 
-export const impersonationModeSchema = z.enum([
-  'READ_ONLY',
-  'DIAGNOSTIC_RETRY',
-]);
+/** Nesta sprint apenas READ_ONLY é aceito; DIAGNOSTIC_RETRY fica para sprint futura. */
+export const impersonationModeSchema = z.enum(['READ_ONLY']);
 
 export const registerTenantRequestSchema = z.object({
   officeName: z.string().trim().min(2).max(200),

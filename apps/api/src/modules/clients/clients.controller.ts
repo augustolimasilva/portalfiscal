@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -77,7 +78,7 @@ export class ClientsController {
   @UseGuards(ClientScopeGuard)
   getOne(
     @CurrentUser() user: TenantAuthContext,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.clients.getById(this.asTenant(user), id);
   }
@@ -86,7 +87,7 @@ export class ClientsController {
   @Roles('TENANT_OWNER', 'FISCAL_ADMIN')
   update(
     @CurrentUser() user: TenantAuthContext,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(updateClientRequestSchema)) body: unknown,
   ) {
     return this.clients.update(
@@ -100,7 +101,7 @@ export class ClientsController {
   @Roles('TENANT_OWNER')
   remove(
     @CurrentUser() user: TenantAuthContext,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Req() req: AuthedRequest,
   ) {
     return this.clients.remove(this.asTenant(user), id, {
@@ -113,7 +114,7 @@ export class ClientsController {
   @Roles('TENANT_OWNER', 'FISCAL_ADMIN')
   listAssignments(
     @CurrentUser() user: TenantAuthContext,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.clients.listAssignments(this.asTenant(user), id);
   }
@@ -122,7 +123,7 @@ export class ClientsController {
   @Roles('TENANT_OWNER', 'FISCAL_ADMIN')
   assign(
     @CurrentUser() user: TenantAuthContext,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(assignClientRequestSchema)) body: unknown,
     @Req() req: AuthedRequest,
   ) {
@@ -138,8 +139,8 @@ export class ClientsController {
   @Roles('TENANT_OWNER', 'FISCAL_ADMIN')
   unassign(
     @CurrentUser() user: TenantAuthContext,
-    @Param('id') id: string,
-    @Param('userId') userId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('userId', ParseUUIDPipe) userId: string,
     @Req() req: AuthedRequest,
   ) {
     return this.clients.unassign(this.asTenant(user), id, userId, {

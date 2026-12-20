@@ -118,22 +118,28 @@ export class TenantAuthGuard implements CanActivate {
     path: string,
     mode: ImpersonationMode,
   ): void {
-    if (mode !== 'READ_ONLY') {
-      // DIAGNOSTIC_RETRY fora do escopo obrigatório desta sprint; bloqueia escrita padrão.
-      if (!WRITE_METHODS.has(method)) return;
-    }
-
     const normalized = path.toLowerCase();
     const isSecretRoute =
       normalized.includes('/api-keys') ||
       normalized.includes('/webhooks') ||
       normalized.includes('/integrations') ||
-      normalized.includes('/billing');
+      normalized.includes('/billing') ||
+      normalized.includes('/credentials') ||
+      normalized.includes('/credenciais');
 
+    // Billing/segredos são bloqueados em QUALQUER modo de impersonação.
     if (isSecretRoute) {
       throw ApiException.forbidden(
-        'Impersonação READ_ONLY bloqueia billing e leitura de segredos/API keys',
+        'Impersonação bloqueia billing e leitura de segredos/API keys',
         ErrorCodes.IMPERSONATION_READ_ONLY,
+      );
+    }
+
+    if (mode !== 'READ_ONLY') {
+      // Nesta sprint o schema/service rejeitam DIAGNOSTIC_RETRY; defesa em profundidade.
+      throw ApiException.forbidden(
+        'Modo de impersonação não permitido nesta sprint',
+        ErrorCodes.IMPERSONATION_FORBIDDEN,
       );
     }
 

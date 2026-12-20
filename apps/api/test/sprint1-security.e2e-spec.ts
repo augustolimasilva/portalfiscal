@@ -617,4 +617,215 @@ describe('Sprint 1 security E2E', () => {
       .expect(403);
     expect(expired.body.code).toBe('AUTH_CROSS_REALM');
   });
+
+  it('B1: rejeita DIAGNOSTIC_RETRY na impersonação (schema)', async () => {
+    const login = await request(app.getHttpServer())
+      .post('/api/admin/auth/login')
+      .send({ email: platformEmail, password })
+      .expect(201);
+    const verify = await request(app.getHttpServer())
+      .post('/api/admin/auth/2fa')
+      .send({
+        challengeToken: login.body.challengeToken,
+        code: generateSync({ secret: totpSecret }),
+      })
+      .expect(201);
+    platformCookies = parseCookies(verify);
+
+    const rejected = await request(app.getHttpServer())
+      .post(`/api/admin/impersonate/${tenantId}`)
+      .set('Cookie', cookieHeader(platformCookies))
+      .send({
+        reason: 'Ticket #3001 - tentativa de DIAGNOSTIC_RETRY',
+        mode: 'DIAGNOSTIC_RETRY',
+      })
+      .expect(400);
+    expect(rejected.body.code).toBe('VALIDATION_FAILED');
+  });
+
+  it('B2: login multi-tenant não enumera escritórios sem senha válida', async () => {
+    const sharedEmail = `multi-${suffix}@example.com`;
+    const sharedPassword = 'SenhaForte10!';
+    const otherPassword = 'OutraSenha99!';
+    const passwordHash = await argon2.hash(sharedPassword, {
+      type: argon2.argon2id,
+    });
+    const otherHash = await argon2.hash(otherPassword, {
+      type: argon2.argon2id,
+    });
+
+    const plan = await admin.plan.findFirst({ where: { active: true } });
+    expect(plan).toBeTruthy();
+
+    const tenantA = await admin.tenant.create({
+      data: {
+        cnpj: `2${Date.now().toString().slice(-13)}`,
+        name: `Multi A ${suffix}`,
+        slug: `multi-a-${suffix}`,
+        planId: plan!.id,
+        status: 'TRIAL',
+        trialEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      },
+    });
+    const tenantB = await admin.tenant.create({
+      data: {
+        cnpj: `3${Date.now().toString().slice(-13)}`,
+        name: `Multi B ${suffix}`,
+        slug: `multi-b-${suffix}`,
+        planId: plan!.id,
+        status: 'ACTIVE',
+        trialEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      },
+    });
+
+    await admin.subscription.createMany({
+      data: [
+        { tenantId: tenantA.id, planId: plan!.id, status: 'TRIAL' },
+        { tenantId: tenantB.id, planId: plan!.id, status: 'ACTIVE' },
+      ],
+    });
+
+    await admin.tenantUser.create({
+      data: {
+        tenantId: tenantA.id,
+        email: sharedEmail,
+        name: 'Owner A',
+        passwordHash,
+        role: 'TENANT_OWNER',
+        emailVerifiedAt: new Date(),
+        active: true,
+      },
+    });
+    await admin.tenantUser.create({
+      data: {
+        tenantId: tenantB.id,
+        email: sharedEmail,
+        name: 'Owner B',
+        passwordHash: otherHash,
+        role: 'TENANT_OWNER',
+        emailVerifiedAt: new Date(),
+        active: true,
+      },
+    });
+
+    const wrong = await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({ email: sharedEmail, password: 'senha-errada-xyz' })
+      .expect(401);
+    expect(wrong.body.code).toBe('AUTH_INVALID_CREDENTIALS');
+    expect(wrong.body.details?.tenants).toBeUndefined();
+
+    // Senha confere em apenas 1 tenant → autentica direto (sem 409)
+    const single = await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({ email: sharedEmail, password: sharedPassword })
+      .expect(201);
+    expect(single.body.requires2fa).toBe(false);
+    expect(single.body.code).toBeUndefined();
+    const singleCookies = parseCookies(single);
+    expect(singleCookies.fp_access).toBeTruthy();
+    const me = await request(app.getHttpServer())
+      .get('/api/auth/me')
+      .set('Cookie', cookieHeader(singleCookies))
+      .expect(200);
+    expect(me.body.tenant.id).toBe(tenantA.id);
+
+    // Mesma senha nos dois → exige seleção
+    await admin.tenantUser.updateMany({
+      where: { tenantId: tenantB.id, email: sharedEmail },
+      data: { passwordHash },
+    });
+    const selection = await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({ email: sharedEmail, password: sharedPassword })
+      .expect(409);
+    expect(selection.body.code).toBe('AUTH_TENANT_SELECTION_REQUIRED');
+    expect(selection.body.details.tenants).toHaveLength(2);
+
+    await admin.tenantUser.deleteMany({
+      where: { email: sharedEmail },
+    });
+    await admin.subscription.deleteMany({
+      where: { tenantId: { in: [tenantA.id, tenantB.id] } },
+    });
+    await admin.tenant.deleteMany({
+      where: { id: { in: [tenantA.id, tenantB.id] } },
+    });
+  });
+
+  it('B3: reuso do challenge de setup antes de ativar TOTP é recusado', async () => {
+    const email = `setup-mid-${suffix}@fiscospulse.internal`;
+    const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
+    const created = await admin.platformUser.create({
+      data: {
+        email,
+        name: 'Setup Mid',
+        passwordHash,
+        role: 'PLATFORM_SUPPORT',
+      },
+    });
+
+    const login = await request(app.getHttpServer())
+      .post('/api/admin/auth/login')
+      .send({ email, password })
+      .expect(201);
+    const setupChallenge = login.body.challengeToken as string;
+
+    await request(app.getHttpServer())
+      .post('/api/admin/auth/2fa/setup')
+      .send({ challengeToken: setupChallenge })
+      .expect(201);
+
+    const reuse = await request(app.getHttpServer())
+      .post('/api/admin/auth/2fa/setup')
+      .send({ challengeToken: setupChallenge })
+      .expect(401);
+    expect(reuse.body.code).toBe('AUTH_CHALLENGE_REUSED');
+
+    await admin.platformUser.delete({ where: { id: created.id } });
+  });
+
+  it('B4: challenge 2FA expirado/inválido retorna 401 (não 500)', async () => {
+    const expiredChallenge = jwt.sign(
+      {
+        typ: 'platform_2fa_challenge',
+        sub: platformUserId,
+        totpBinding: 'x',
+      },
+      process.env.JWT_PLATFORM_ACCESS_SECRET!,
+      { expiresIn: -10 },
+    );
+
+    const expired = await request(app.getHttpServer())
+      .post('/api/admin/auth/2fa')
+      .send({ challengeToken: expiredChallenge, code: '123456' })
+      .expect(401);
+    expect(expired.body.code).toBe('AUTH_UNAUTHORIZED');
+    expect(expired.body.correlationId).toBeTruthy();
+
+    const invalid = await request(app.getHttpServer())
+      .post('/api/admin/auth/2fa')
+      .send({ challengeToken: 'token-invalido', code: '123456' })
+      .expect(401);
+    expect(invalid.body.code).toBe('AUTH_UNAUTHORIZED');
+  });
+
+  it('ParseUUIDPipe retorna 400 para :id inválido', async () => {
+    const bad = await request(app.getHttpServer())
+      .get('/api/clients/not-a-uuid')
+      .set('Cookie', cookieHeader(ownerCookies))
+      .expect(400);
+    expect(bad.body.code).toBe('VALIDATION_FAILED');
+
+    const badTenant = await request(app.getHttpServer())
+      .post('/api/admin/impersonate/not-a-uuid')
+      .set('Cookie', cookieHeader(platformCookies))
+      .send({ reason: 'Ticket #4001 - UUID inválido' })
+      .expect(400);
+    expect(badTenant.body.code).toBe('VALIDATION_FAILED');
+  });
+
+  it('CryptoService round-trip de string vazia', () => {
+    expect(crypto.decrypt(crypto.encrypt(''))).toBe('');
+  });
 });

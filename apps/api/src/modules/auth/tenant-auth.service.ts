@@ -205,22 +205,43 @@ export class TenantAuthService {
     const activeRows = rows.filter((row) => row.status === 'ACTIVE');
     if (activeRows.length === 0) {
       await fail();
+      return;
     }
 
-    let selected: AuthLookupRow | undefined = activeRows[0];
-    if (activeRows.length > 1) {
-      if (!input.tenantSlug) {
-        throw new ApiException(
-          ErrorCodes.AUTH_TENANT_SELECTION_REQUIRED,
-          'Selecione o escritório para continuar',
-          HttpStatus.CONFLICT,
-          {
-            tenants: await this.resolveTenantOptions(activeRows),
-          },
-        );
+    // Verifica a senha contra TODAS as linhas ativas antes de expor lista de tenants.
+    const passwordMatches: AuthLookupRow[] = [];
+    for (const row of activeRows) {
+      if (!row.password_hash) {
+        continue;
       }
+      const matches = await this.passwords.verify(
+        row.password_hash,
+        input.password,
+      );
+      if (matches) {
+        passwordMatches.push(row);
+      }
+    }
 
-      selected = await this.matchBySlug(activeRows, input.tenantSlug);
+    if (passwordMatches.length === 0) {
+      await fail();
+      return;
+    }
+
+    let selected: AuthLookupRow | undefined;
+    if (passwordMatches.length === 1) {
+      selected = passwordMatches[0];
+    } else if (!input.tenantSlug) {
+      throw new ApiException(
+        ErrorCodes.AUTH_TENANT_SELECTION_REQUIRED,
+        'Selecione o escritório para continuar',
+        HttpStatus.CONFLICT,
+        {
+          tenants: await this.resolveTenantOptions(passwordMatches),
+        },
+      );
+    } else {
+      selected = await this.matchBySlug(passwordMatches, input.tenantSlug);
       if (!selected) {
         await fail();
         return;
@@ -229,18 +250,6 @@ export class TenantAuthService {
 
     if (!selected) {
       await fail();
-      return;
-    }
-
-    const passwordHash = selected.password_hash;
-    if (!passwordHash) {
-      await fail(selected.tenant_id);
-      return;
-    }
-
-    const valid = await this.passwords.verify(passwordHash, input.password);
-    if (!valid) {
-      await fail(selected.tenant_id);
       return;
     }
 

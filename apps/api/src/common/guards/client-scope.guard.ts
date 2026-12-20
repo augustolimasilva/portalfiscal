@@ -86,8 +86,8 @@ export class ClientScopeGuard implements CanActivate {
         : {};
 
     return (
-      params.id ??
       params.clientId ??
+      params.id ??
       query.clientId ??
       (typeof body.clientId === 'string' ? body.clientId : undefined)
     );
