@@ -132,18 +132,55 @@ export type RegimeGeralResult = {
   latencyMs: number;
 };
 
+export type RegimeGeralOptions = {
+  /** 2026 usa alíquotas de teste (0,9% + 0,1%); 2027 usa 10,4% + 0,1%. */
+  referenceYear?: number;
+};
+
+export type SimplesNacionalInput = {
+  faturamentoBrl: string;
+  comprasComCreditoBrl: string;
+  outrosCustosBrl: string;
+  aliquotaEfetivaDas: string;
+  pCbsSn: string;
+  pIbsSn: string;
+  percentualClientesB2b: string;
+  referenceYear: number;
+};
+
+export type SimplesNacionalResult = {
+  dasBrl: string;
+  cbsSnBrl: string;
+  ibsSnBrl: string;
+  creditoB2bBrl: string;
+  custoB2bBrl: string;
+  resultadoBrl: string;
+  aliquotaEfetivaDas: string;
+  pCbsSn: string;
+  pIbsSn: string;
+  engineVersion: string;
+  latencyMs: number;
+};
+
 export interface FiscalEnginePort {
   validateXml(xmlContent: string): Promise<XsdValidationResult>;
   calculateRegimeGeral(
     items: RegimeGeralItemInput[],
+    options?: RegimeGeralOptions,
   ): Promise<RegimeGeralResult>;
+  calculateSimplesNacional(
+    input: SimplesNacionalInput,
+  ): Promise<SimplesNacionalResult>;
   getVersion(): Promise<RtcVersionInfo>;
+  getSimplesVersion(): Promise<RtcVersionInfo>;
   fetchCatalogTables(): Promise<CatalogTablesPayload>;
 }
 
 export const TOLERANCE_BRL = new Decimal('0.01');
 export const CBS_RATE_2026 = new Decimal('0.009'); // 0,9%
 export const IBS_RATE_2026 = new Decimal('0.001'); // 0,1%
+export const CBS_RATE_2027 = new Decimal('0.104'); // 10,4%
+export const IBS_RATE_2027 = new Decimal('0.001'); // 0,1%
 
 export const LEGAL = {
   RATE_DIVERGENCE:

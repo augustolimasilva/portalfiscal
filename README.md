@@ -98,6 +98,8 @@ RTC_TIMEOUT_MS=15000
 # ==============================================================================
 AI_PRIMARY_PROVIDER=openai
 AI_FALLBACK_PROVIDER=anthropic
+# mock | live — mock é bloqueado quando NODE_ENV=production
+AI_GATEWAY_MODE=mock
 OPENAI_API_KEY=sk-...
 OPENAI_MODEL=gpt-4.1-mini
 ANTHROPIC_API_KEY=sk-ant-...

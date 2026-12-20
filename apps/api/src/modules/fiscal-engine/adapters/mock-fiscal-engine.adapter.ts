@@ -5,13 +5,18 @@ import type {
   CatalogTablesPayload,
   FiscalEnginePort,
   RegimeGeralItemInput,
+  RegimeGeralOptions,
   RegimeGeralResult,
   RtcVersionInfo,
+  SimplesNacionalInput,
+  SimplesNacionalResult,
   XsdValidationResult,
 } from '../fiscal-engine.types';
 import {
   CBS_RATE_2026,
+  CBS_RATE_2027,
   IBS_RATE_2026,
+  IBS_RATE_2027,
 } from '../fiscal-engine.types';
 
 /**
@@ -49,8 +54,12 @@ export class MockFiscalEngineAdapter implements FiscalEnginePort {
 
   async calculateRegimeGeral(
     items: RegimeGeralItemInput[],
+    options?: RegimeGeralOptions,
   ): Promise<RegimeGeralResult> {
     const started = Date.now();
+    const year = options?.referenceYear ?? 2026;
+    const cbsRate = year >= 2027 ? CBS_RATE_2027 : CBS_RATE_2026;
+    const ibsRate = year >= 2027 ? IBS_RATE_2027 : IBS_RATE_2026;
     const resultItems = items.map((item) => {
       const base = new Decimal(item.baseCalculoBrl || '0');
       // Cenário 5: NCM sem mapeamento → sem cálculo de alíquota (0)
@@ -62,16 +71,51 @@ export class MockFiscalEngineAdapter implements FiscalEnginePort {
           calcIbsRate: '0',
         };
       }
-      const calcCbs = base.mul(CBS_RATE_2026).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
-      const calcIbs = base.mul(IBS_RATE_2026).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+      const calcCbs = base.mul(cbsRate).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+      const calcIbs = base.mul(ibsRate).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
       return {
         calcCbsBrl: calcCbs.toFixed(2),
         calcIbsBrl: calcIbs.toFixed(2),
-        calcCbsRate: CBS_RATE_2026.toFixed(4),
-        calcIbsRate: IBS_RATE_2026.toFixed(4),
+        calcCbsRate: cbsRate.toFixed(4),
+        calcIbsRate: ibsRate.toFixed(4),
       };
     });
     return { items: resultItems, latencyMs: Date.now() - started };
+  }
+
+  async calculateSimplesNacional(
+    input: SimplesNacionalInput,
+  ): Promise<SimplesNacionalResult> {
+    const started = Date.now();
+    const fat = new Decimal(input.faturamentoBrl || '0');
+    const compras = new Decimal(input.comprasComCreditoBrl || '0');
+    const outros = new Decimal(input.outrosCustosBrl || '0');
+    const dasRate = percentToFraction(input.aliquotaEfetivaDas);
+    const pCbs = percentToFraction(input.pCbsSn);
+    const pIbs = percentToFraction(input.pIbsSn);
+    const b2bShare = percentToFraction(input.percentualClientesB2b);
+
+    const dasBrl = fat.mul(dasRate);
+    const cbsSnBrl = fat.mul(pCbs);
+    const ibsSnBrl = fat.mul(pIbs);
+    const creditoB2b = fat.mul(b2bShare).mul(pCbs.plus(pIbs));
+    const fatB2b = fat.mul(b2bShare);
+    const custoB2b = fatB2b.minus(creditoB2b);
+    const resultado = fat.minus(dasBrl).minus(compras).minus(outros);
+
+    return {
+      dasBrl: money(dasBrl),
+      cbsSnBrl: money(cbsSnBrl),
+      ibsSnBrl: money(ibsSnBrl),
+      creditoB2bBrl: money(creditoB2b),
+      custoB2bBrl: money(custoB2b),
+      resultadoBrl: money(resultado),
+      aliquotaEfetivaDas: dasRate.toFixed(6),
+      pCbsSn: pCbs.toFixed(6),
+      pIbsSn: pIbs.toFixed(6),
+      engineVersion: 'mock-simples-1.0.0',
+      latencyMs: Date.now() - started,
+    };
   }
 
   async getVersion(): Promise<RtcVersionInfo> {
@@ -89,6 +133,20 @@ export class MockFiscalEngineAdapter implements FiscalEnginePort {
       versaoApp: 'mock-1.0.0',
       versaoDb: 'mock-db-2026.01',
       dataVersaoDb: '2026-01-01',
+      checksumSha256: createHash('sha256').update(payload).digest('hex'),
+    };
+  }
+
+  async getSimplesVersion(): Promise<RtcVersionInfo> {
+    const payload = JSON.stringify({
+      versaoApp: 'mock-simples-1.0.0',
+      versaoDb: 'mock-simples-db-2027.01',
+      dataVersaoDb: '2027-01-01',
+    });
+    return {
+      versaoApp: 'mock-simples-1.0.0',
+      versaoDb: 'mock-simples-db-2027.01',
+      dataVersaoDb: '2027-01-01',
       checksumSha256: createHash('sha256').update(payload).digest('hex'),
     };
   }
@@ -164,6 +222,27 @@ function buildOfficialMockCatalog(): CatalogTablesPayload {
       },
     ],
   };
+}
+
+function money(value: Decimal): string {
+  return value.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN).toFixed(2);
+}
+
+/**
+ * Premissas do Simples chegam em percentual (7.30, 2.20, 0.03, 100).
+ * Valores > 1 ou iguais a 0.03 típicos de IBS SN são sempre /100.
+ * Frações já normalizadas (<= 1 e com mais casas, ex. 0.073000) também são aceitas
+ * quando o valor absoluto é <= 1 e a parte percentual inequívoca não se aplica
+ * a alíquotas de DAS (>= 1). Para IBS 0.03%, 0.03 / 100 = 0.0003.
+ */
+export function percentToFraction(raw: string): Decimal {
+  return new Decimal(raw || '0').div(100);
+}
+
+/** Aceita fração (0.073) ou percentual (7.30). Valores > 1 são percentuais. */
+export function normalizeRate(raw: string): Decimal {
+  const value = new Decimal(raw || '0');
+  return value.abs().gt(1) ? value.div(100) : value;
 }
 
 export function detectScenarioFromXml(xml: string): number | null {

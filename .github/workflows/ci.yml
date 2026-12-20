@@ -58,8 +58,9 @@ jobs:
       JWT_PLATFORM_REFRESH_SECRET: ci_test_jwt_platform_refresh_00000000000000000000000000000
       ENCRYPTION_MASTER_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
       TOTP_ISSUER: FiscoPulse-CI
-      # Motores / storage em modo de teste (sem sidecars RTC nem MinIO)
+      # Motores / storage / IA em modo de teste (sem sidecars RTC nem chaves externas)
       RTC_ENGINE_MODE: mock
+      AI_GATEWAY_MODE: mock
       STORAGE_MODE: local
       LOCAL_STORAGE_ROOT: /tmp/saas-fiscal-ci-storage
       NEXT_PUBLIC_API_URL: http://127.0.0.1:3001
@@ -67,13 +68,15 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@a15d269cd4658e1107c09f1fabf4cbd7bd1f308a # v4.4.0
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -97,41 +100,8 @@ jobs:
       - name: Apply Prisma migrations
         run: pnpm --filter @saas-fiscal/database prisma:migrate:deploy
 
-      - name: Verify RLS roles (postgres / app_user / platform_user)
-        env:
-          PGPASSWORD: postgres
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq postgresql-client
-          psql -h 127.0.0.1 -U postgres -d saas_fiscal -v ON_ERROR_STOP=1 <<'SQL'
-          DO $$
-          DECLARE
-            app_bypass boolean;
-            platform_bypass boolean;
-          BEGIN
-            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'postgres') THEN
-              RAISE EXCEPTION 'role postgres ausente';
-            END IF;
-
-            SELECT rolbypassrls INTO app_bypass
-              FROM pg_roles WHERE rolname = 'app_user';
-            IF app_bypass IS NULL THEN
-              RAISE EXCEPTION 'role app_user ausente';
-            END IF;
-            IF app_bypass IS TRUE THEN
-              RAISE EXCEPTION 'app_user deve ser NOBYPASSRLS';
-            END IF;
-
-            SELECT rolbypassrls INTO platform_bypass
-              FROM pg_roles WHERE rolname = 'platform_user';
-            IF platform_bypass IS NULL THEN
-              RAISE EXCEPTION 'role platform_user ausente';
-            END IF;
-            IF platform_bypass IS NOT TRUE THEN
-              RAISE EXCEPTION 'platform_user deve ser BYPASSRLS';
-            END IF;
-          END $$;
-          SQL
+      - name: Verify RLS roles (app_user NOBYPASSRLS / platform_user BYPASSRLS)
+        run: node packages/database/scripts/verify-rls-roles.mjs
 
       - name: RLS isolation tests
         run: pnpm --filter @saas-fiscal/database exec vitest run test/rls-isolation.spec.ts
