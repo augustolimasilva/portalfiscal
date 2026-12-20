@@ -46,7 +46,15 @@ export class AiCreditsService {
    * na mesma transação RLS. Cache hit e 0 chamadas LLM usam credits=0.
    */
   async debitAndLog(input: UsageLogInput): Promise<void> {
-    await this.prisma.withTenant(input.tenantId, async (tx) => {
+    await this.reserveCredits(input);
+  }
+
+  /**
+   * Reserva créditos antes da chamada LLM, sob o mesmo lock do tenant.
+   * Retorna o id do log para settle/refund.
+   */
+  async reserveCredits(input: UsageLogInput): Promise<string> {
+    return this.prisma.withTenant(input.tenantId, async (tx) => {
       await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM tenants WHERE id = CAST(${input.tenantId} AS uuid) FOR UPDATE
       `;
@@ -83,7 +91,7 @@ export class AiCreditsService {
         }
       }
 
-      await tx.aiUsageLog.create({
+      const created = await tx.aiUsageLog.create({
         data: {
           tenantId: input.tenantId,
           clientId: input.clientId ?? null,
@@ -97,6 +105,41 @@ export class AiCreditsService {
           cacheHit: input.cacheHit,
           latencyMs: input.latencyMs,
         },
+      });
+      return created.id;
+    });
+  }
+
+  async settleReservation(
+    tenantId: string,
+    logId: string,
+    patch: {
+      provider: AiProviderName;
+      model: string;
+      tokensIn: number;
+      tokensOut: number;
+      latencyMs: number;
+    },
+  ): Promise<void> {
+    await this.prisma.withTenant(tenantId, async (tx) => {
+      await tx.aiUsageLog.update({
+        where: { id: logId },
+        data: {
+          provider: PROVIDER_ENUM[patch.provider],
+          model: patch.model,
+          tokensIn: patch.tokensIn,
+          tokensOut: patch.tokensOut,
+          latencyMs: patch.latencyMs,
+        },
+      });
+    });
+  }
+
+  async refundReservation(tenantId: string, logId: string): Promise<void> {
+    await this.prisma.withTenant(tenantId, async (tx) => {
+      await tx.aiUsageLog.update({
+        where: { id: logId },
+        data: { credits: 0 },
       });
     });
   }

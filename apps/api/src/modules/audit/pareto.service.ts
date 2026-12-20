@@ -134,87 +134,25 @@ export class ParetoService {
         }))
         .sort((a, b) => b.riskBrl.comparedTo(a.riskBrl));
 
-      let cumulative = new Decimal(0);
-      const top80PercentClients: Array<{
-        clientId: string;
-        cnpj: string;
-        razaoSocial: string;
-        riskBrl: string;
-        cumulativeRiskPercent: number;
-        semaphore: Semaphore;
-        openFindingsCount: number;
-      }> = [];
+      const greenFallbackClients =
+        ranked.length === 0
+          ? await tx.client.findMany({
+              where: {
+                tenantId: user.tenantId,
+                active: true,
+                ...(clientFilter ? { id: clientFilter } : {}),
+              },
+              select: { id: true, cnpj: true, razaoSocial: true },
+              orderBy: { razaoSocial: 'asc' },
+              take: query.clientId ? 1 : 50,
+            })
+          : [];
 
-      // Risco total 0.00 → linha(s) GREEN explícita(s) no summary (issue #28).
-      if (totalRisk.isZero()) {
-        const greenClients = await tx.client.findMany({
-          where: {
-            tenantId: user.tenantId,
-            active: true,
-            ...(clientFilter ? { id: clientFilter } : {}),
-          },
-          select: { id: true, cnpj: true, razaoSocial: true },
-          orderBy: { razaoSocial: 'asc' },
-          take: query.clientId ? 1 : 50,
-        });
-
-        if (greenClients.length > 0) {
-          for (const scoped of greenClients) {
-            top80PercentClients.push({
-              clientId: scoped.id,
-              cnpj: scoped.cnpj,
-              razaoSocial: scoped.razaoSocial,
-              riskBrl: '0.00',
-              cumulativeRiskPercent: 0,
-              semaphore: 'GREEN',
-              openFindingsCount: 0,
-            });
-          }
-        } else {
-          // Sem estabelecimentos no escopo: ainda assim garante semáforo GREEN.
-          top80PercentClients.push({
-            clientId: '00000000-0000-4000-8000-000000000000',
-            cnpj: '00000000000000',
-            razaoSocial: 'Sem risco ativo na competência',
-            riskBrl: '0.00',
-            cumulativeRiskPercent: 0,
-            semaphore: 'GREEN',
-            openFindingsCount: 0,
-          });
-        }
-      } else {
-        for (const row of ranked) {
-          cumulative = cumulative.plus(row.riskBrl);
-          const cumulativeRiskPercent = Number(
-            cumulative.div(totalRisk).mul(100).toDecimalPlaces(2).toString(),
-          );
-
-          const inPareto80 =
-            cumulativeRiskPercent <= 80 && row.riskBrl.gt(0);
-
-          const semaphore = computeSemaphore({
-            hasCriticalOrHigh: row.hasCriticalOrHigh,
-            hasMedium: row.hasMedium,
-            sumRiskBrl: row.riskBrl,
-            inPareto80WithRisk: inPareto80,
-          });
-
-          top80PercentClients.push({
-            clientId: row.clientId,
-            cnpj: row.cnpj,
-            razaoSocial: row.razaoSocial,
-            riskBrl: row.riskBrl.toFixed(2),
-            cumulativeRiskPercent,
-            semaphore,
-            openFindingsCount: row.openFindingsCount,
-          });
-
-          if (cumulativeRiskPercent >= 80) {
-            // Inclui o cliente que cruza os 80% e para.
-            break;
-          }
-        }
-      }
+      const top80PercentClients = buildTop80PercentClients({
+        ranked,
+        totalRisk,
+        greenFallbackClients,
+      });
 
       return {
         competence: query.competence,
@@ -428,6 +366,91 @@ export class ParetoService {
       disclaimer: CRC_DISCLAIMER,
     };
   }
+}
+
+export type RankedParetoClient = {
+  clientId: string;
+  cnpj: string;
+  razaoSocial: string;
+  riskBrl: Decimal;
+  openFindingsCount: number;
+  hasCriticalOrHigh: boolean;
+  hasMedium: boolean;
+};
+
+export type ParetoSummaryClientRow = {
+  clientId: string;
+  cnpj: string;
+  razaoSocial: string;
+  riskBrl: string;
+  cumulativeRiskPercent: number;
+  semaphore: Semaphore;
+  openFindingsCount: number;
+};
+
+/**
+ * Fallback GREEN só quando não há achado ativo.
+ * Achado CRITICAL com riskBrl 0.00 continua RED.
+ */
+export function buildTop80PercentClients(input: {
+  ranked: RankedParetoClient[];
+  totalRisk: Decimal;
+  greenFallbackClients: Array<{ id: string; cnpj: string; razaoSocial: string }>;
+}): ParetoSummaryClientRow[] {
+  if (input.ranked.length === 0) {
+    if (input.greenFallbackClients.length > 0) {
+      return input.greenFallbackClients.map((scoped) => ({
+        clientId: scoped.id,
+        cnpj: scoped.cnpj,
+        razaoSocial: scoped.razaoSocial,
+        riskBrl: '0.00',
+        cumulativeRiskPercent: 0,
+        semaphore: 'GREEN',
+        openFindingsCount: 0,
+      }));
+    }
+    return [
+      {
+        clientId: '00000000-0000-4000-8000-000000000000',
+        cnpj: '00000000000000',
+        razaoSocial: 'Sem risco ativo na competência',
+        riskBrl: '0.00',
+        cumulativeRiskPercent: 0,
+        semaphore: 'GREEN',
+        openFindingsCount: 0,
+      },
+    ];
+  }
+
+  const rows: ParetoSummaryClientRow[] = [];
+  let cumulative = new Decimal(0);
+  for (const row of input.ranked) {
+    cumulative = cumulative.plus(row.riskBrl);
+    const cumulativeRiskPercent = input.totalRisk.isZero()
+      ? 0
+      : Number(
+          cumulative.div(input.totalRisk).mul(100).toDecimalPlaces(2).toString(),
+        );
+    const inPareto80 = cumulativeRiskPercent <= 80 && row.riskBrl.gt(0);
+    rows.push({
+      clientId: row.clientId,
+      cnpj: row.cnpj,
+      razaoSocial: row.razaoSocial,
+      riskBrl: row.riskBrl.toFixed(2),
+      cumulativeRiskPercent,
+      semaphore: computeSemaphore({
+        hasCriticalOrHigh: row.hasCriticalOrHigh,
+        hasMedium: row.hasMedium,
+        sumRiskBrl: row.riskBrl,
+        inPareto80WithRisk: inPareto80,
+      }),
+      openFindingsCount: row.openFindingsCount,
+    });
+    if (!input.totalRisk.isZero() && cumulativeRiskPercent >= 80) {
+      break;
+    }
+  }
+  return rows;
 }
 
 /**

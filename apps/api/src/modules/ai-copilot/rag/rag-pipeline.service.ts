@@ -224,7 +224,7 @@ export class RagPipelineService {
     if (firstValidation.reason === 'needs_manual_review') {
       return {
         status: 'MANUAL_REVIEW',
-        suggestion: first.data,
+        suggestion: null,
         llmCalls: first.llmCalls,
         cacheHit: false,
         credits: first.credits,
@@ -276,7 +276,7 @@ export class RagPipelineService {
 
     return {
       status: 'MANUAL_REVIEW',
-      suggestion: retry.data ?? first.data,
+      suggestion: null,
       llmCalls: first.llmCalls + retry.llmCalls,
       cacheHit: false,
       credits: first.credits,

@@ -25,7 +25,7 @@ export type PricingExportRow = Record<
   string
 >;
 
-const FORMULA_PREFIXES = new Set(['=', '+', '-', '@', '\t', '\r']);
+const FORMULA_PREFIX_RE = /^[\s]*[=+\-@\t\r]/;
 const FINITE_DECIMAL_RE = /^-?\d+(?:\.\d+)?$/;
 
 /**
@@ -36,8 +36,7 @@ export function neutralizeSpreadsheetCell(value: string): string {
   if (isFiniteDecimalNumber(value)) {
     return value;
   }
-  const firstNonSpace = value.replace(/^ +/, '')[0];
-  if (firstNonSpace !== undefined && FORMULA_PREFIXES.has(firstNonSpace)) {
+  if (FORMULA_PREFIX_RE.test(value)) {
     return `'${value}`;
   }
   return value;

@@ -176,6 +176,22 @@ describe('AiGatewayService', () => {
     expect(store.usage.at(-1)?.credits).toBe(0);
   });
 
+  it('B6: estorna crédito reservado quando todos os provedores falham', async () => {
+    openai.alwaysFail = true;
+    anthropic.alwaysFail = true;
+    xai.alwaysFail = true;
+    await expect(
+      gateway.completeStructured({
+        tenantId: TENANT,
+        feature: 'CLASSIFY_CCLASSTRIB',
+        schema: aiClassifyOutputSchema,
+        systemPrompt: 'classifique',
+        userPayload: { ncm: '22030000', xProd: 'Cerveja' },
+      }),
+    ).rejects.toMatchObject({ code: ErrorCodes.AI_PROVIDER_UNAVAILABLE });
+    expect(store.creditsUsed).toBe(0);
+  });
+
   it('não chama LLM e não debita quando skipLlm', async () => {
     const result = await gateway.completeStructured({
       tenantId: TENANT,

@@ -7,11 +7,27 @@ const EMAIL_RE =
   /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 const PHONE_RE =
   /(?:\+55\s*)?(?:\(?\d{2}\)?\s+)(?:9\s*)?\d{4,5}[-\s]?\d{4}\b|(?:\+55\s*)?\(?\d{2}\)?\s*9\d{4}-\d{4}\b|\b\d{2}9\d{8}\b|\b\d{4,5}-\d{4}\b/g;
-const CEP_RE = /\b\d{5}-?\d{3}\b/g;
+/** CEP só com hífen ou prefixo explícito — 8 dígitos de NCM não são endereço. */
+const CEP_HYPHEN_RE = /\b\d{5}-\d{3}\b/g;
+const CEP_PREFIX_RE = /\bCEP[:\s-]*\d{5}-?\d{3}\b/gi;
 const STREET_RE =
-  /\b(?:rua|r\.|avenida|av\.|alameda|travessa|rodovia|estrada|pra[cç]a)\s+[^,;\n]{3,80}/gi;
+  /\b(?:rua|r\.|avenida|av\.|alameda|travessa|rodovia|estrada|pra[cç]a)\s+[^,;|\n\]}]{3,80}/gi;
+const COMPANY_SUFFIX_RE =
+  /\b(?:[\p{L}\p{N}][\p{L}\p{N}.'&/-]*\s+){0,6}[\p{L}\p{N}][\p{L}\p{N}.'&/-]*\s+(?:LTDA\.?|S\/A|S\.A\.?|MEI|EIRELI|EPP)\b/giu;
 const CNPJ_DIGITS_RE = /\b\d{14}\b/g;
 const CPF_DIGITS_RE = /\b\d{11}\b/g;
+
+const FISCAL_STRUCTURAL_KEYS = new Set([
+  'ncm',
+  'cfop',
+  'cst',
+  'cclasstrib',
+  'cClassTrib',
+  'chosenCst',
+  'chosenCclasstrib',
+  'declaredCst',
+  'declaredCclasstrib',
+]);
 
 const MASK = {
   accessKey: '[CHAVE_ACESSO]',
@@ -34,8 +50,10 @@ export function stripPiiFromText(input: string, context: PiiContext = {}): strin
   text = text.replace(CNPJ_DIGITS_RE, MASK.cnpj);
   text = text.replace(CPF_DIGITS_RE, MASK.cpf);
   text = text.replace(PHONE_RE, MASK.phone);
-  text = text.replace(CEP_RE, MASK.address);
+  text = text.replace(CEP_PREFIX_RE, MASK.address);
+  text = text.replace(CEP_HYPHEN_RE, MASK.address);
   text = text.replace(STREET_RE, MASK.address);
+  text = text.replace(COMPANY_SUFFIX_RE, MASK.company);
 
   for (const address of context.addresses ?? []) {
     text = replaceLiteral(text, address, MASK.address);
@@ -62,7 +80,12 @@ export function stripPiiFromUnknown(
   }
   if (value && typeof value === 'object') {
     const entries = Object.entries(value as Record<string, unknown>).map(
-      ([key, nested]) => [key, stripPiiFromUnknown(nested, context)],
+      ([key, nested]) => {
+        if (FISCAL_STRUCTURAL_KEYS.has(key) && typeof nested === 'string') {
+          return [key, nested];
+        }
+        return [key, stripPiiFromUnknown(nested, context)];
+      },
     );
     return Object.fromEntries(entries);
   }

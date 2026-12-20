@@ -171,15 +171,18 @@ export class CatalogService {
         : undefined,
     });
 
+    const persistSuggestion =
+      result.status === 'AI_SUGGESTED' ? result.suggestion : null;
+
     const updated = await this.prisma.withTenant(user.tenantId, async (tx) => {
       return tx.clientProductCatalog.update({
         where: { id: item.id },
         data: {
-          suggestedCst: result.suggestion?.chosenCst ?? null,
-          suggestedCclasstrib: result.suggestion?.chosenCclasstrib ?? null,
-          aiConfidence: result.suggestion?.confidence ?? null,
-          aiExplanation: result.suggestion?.explanationPtBr ?? null,
-          legalBasisRef: result.suggestion?.legalBasisRef ?? null,
+          suggestedCst: persistSuggestion?.chosenCst ?? null,
+          suggestedCclasstrib: persistSuggestion?.chosenCclasstrib ?? null,
+          aiConfidence: persistSuggestion?.confidence ?? null,
+          aiExplanation: persistSuggestion?.explanationPtBr ?? null,
+          legalBasisRef: persistSuggestion?.legalBasisRef ?? null,
           status: result.status,
           fiscalRuleVersionId: result.meta.fiscalRuleVersionId,
           cfopDefault: item.cfop,

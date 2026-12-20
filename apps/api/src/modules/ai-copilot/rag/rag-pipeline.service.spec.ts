@@ -3,6 +3,8 @@ import { ErrorCodes } from '@saas-fiscal/shared';
 
 import { AiCircuitBreaker } from '../circuit-breaker';
 import { AiGatewayService } from '../ai-gateway.service';
+import { buildClassificationCacheHash } from '../cache-key';
+import { stripPiiFromText } from '../pii-stripper';
 import { MockAiProvider } from '../providers/mock.provider';
 import { MemoryAiStore, seedOfficialCatalog } from '../test-fakes';
 import { RagPipelineService } from './rag-pipeline.service';
@@ -94,6 +96,7 @@ describe('RAG pipeline — 9 cenários determinísticos', () => {
     );
     const result = await rag.classify(classifyInput);
     expect(result.status).toBe('MANUAL_REVIEW');
+    expect(result.suggestion).toBeNull();
     expect(openai.recorded.length).toBe(2);
   });
 
@@ -104,6 +107,7 @@ describe('RAG pipeline — 9 cenários determinísticos', () => {
     );
     const result = await rag.classify(classifyInput);
     expect(result.status).toBe('MANUAL_REVIEW');
+    expect(result.suggestion).toBeNull();
     expect(openai.recorded.length).toBe(2);
   });
 
@@ -243,5 +247,42 @@ describe('RAG pipeline — 9 cenários determinísticos', () => {
     expect(serialized).not.toContain('123.456.789-00');
     expect(serialized).not.toContain('fiscal@acme.com.br');
     expect(serialized).not.toContain('ACME Comercio LTDA');
+    const rawXProd =
+      'Cerveja ACME Comercio LTDA CNPJ 12.345.678/0001-90 CPF 123.456.789-00 fiscal@acme.com.br';
+    const piiContext = { companyNames: ['ACME Comercio LTDA'] };
+    const safeHash = buildClassificationCacheHash({
+      ncm: classifyInput.ncm,
+      xProd: stripPiiFromText(rawXProd, piiContext),
+      cfop: classifyInput.cfop,
+      fiscalRuleVersionId: store.activeVersion.id,
+    });
+    const rawHash = buildClassificationCacheHash({
+      ncm: classifyInput.ncm,
+      xProd: rawXProd,
+      cfop: classifyInput.cfop,
+      fiscalRuleVersionId: store.activeVersion.id,
+    });
+    expect(row?.cacheHash).toBe(safeHash);
+    expect(row?.cacheHash).not.toBe(rawHash);
+  });
+
+  it('B3: duas alucinações não devolvem códigos inventados', async () => {
+    openai.queueResponses(
+      JSON.stringify({
+        ...VALID,
+        chosenCst: '999',
+        chosenCclasstrib: '999999',
+        legalBasisRef: 'ARTIGO INVENTADO',
+      }),
+      JSON.stringify({
+        ...VALID,
+        chosenCst: '999',
+        chosenCclasstrib: '999999',
+        legalBasisRef: 'OUTRO ARTIGO INVENTADO',
+      }),
+    );
+    const result = await rag.classify(classifyInput);
+    expect(result.status).toBe('MANUAL_REVIEW');
+    expect(result.suggestion).toBeNull();
   });
 });

@@ -162,4 +162,63 @@ describe('AiCreditsService — PostgreSQL real (app_user)', () => {
     await admin.tenant.deleteMany({ where: { id: raceTenantId } });
     await admin.plan.deleteMany({ where: { id: racePlanId } });
   });
+
+  it('B6: reserva crédito e estorna quando a chamada LLM falha', async () => {
+    const refundPlanId = randomUUID();
+    const refundTenantId = randomUUID();
+    const refundSuffix = refundTenantId.slice(0, 8);
+    await admin.plan.create({
+      data: {
+        id: refundPlanId,
+        code: `refund-${refundSuffix}`,
+        name: 'Refund Test',
+        priceCents: 1000,
+        maxClients: 5,
+        maxXmlsMonth: 100,
+        maxAiCredits: 1,
+      },
+    });
+    await admin.tenant.create({
+      data: {
+        id: refundTenantId,
+        cnpj: `7${refundSuffix.replace(/-/g, '').padEnd(13, '0')}`.slice(0, 14),
+        name: 'Escritorio Refund',
+        slug: `refund-${refundSuffix}`,
+        planId: refundPlanId,
+      },
+    });
+
+    const reservedId = await credits.reserveCredits({
+      ...usage,
+      tenantId: refundTenantId,
+      credits: 1,
+    });
+    await credits.refundReservation(refundTenantId, reservedId);
+
+    const used = await prisma.withTenant(refundTenantId, async (tx) => {
+      const agg = await tx.aiUsageLog.aggregate({
+        where: { tenantId: refundTenantId },
+        _sum: { credits: true },
+      });
+      return agg._sum.credits ?? 0;
+    });
+    expect(used).toBe(0);
+
+    await credits.debitAndLog({
+      ...usage,
+      tenantId: refundTenantId,
+      credits: 1,
+    });
+    await expect(
+      credits.debitAndLog({
+        ...usage,
+        tenantId: refundTenantId,
+        credits: 1,
+      }),
+    ).rejects.toMatchObject({ code: ErrorCodes.AI_CREDITS_INSUFFICIENT });
+
+    await admin.aiUsageLog.deleteMany({ where: { tenantId: refundTenantId } });
+    await admin.tenant.deleteMany({ where: { id: refundTenantId } });
+    await admin.plan.deleteMany({ where: { id: refundPlanId } });
+  });
 });

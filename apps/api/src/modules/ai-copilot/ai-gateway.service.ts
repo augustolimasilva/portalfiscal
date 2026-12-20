@@ -220,14 +220,32 @@ export class AiGatewayService implements OnModuleInit {
     }
 
     const featureCredits = AI_FEATURE_CREDITS[input.feature];
-    await this.credits.assertHasCredits(input.tenantId, featureCredits);
-
-    const invocation = await this.invokeWithFallback({
+    const reservationId = await this.credits.reserveCredits({
+      tenantId: input.tenantId,
+      clientId: input.clientId,
+      userId: input.userId,
       feature: input.feature,
-      systemPrompt,
-      userPrompt,
-      temperature: 0.1,
+      provider: 'openai',
+      model: 'reserved',
+      tokensIn: 0,
+      tokensOut: 0,
+      credits: featureCredits,
+      cacheHit: false,
+      latencyMs: 0,
     });
+
+    let invocation: Awaited<ReturnType<AiGatewayService['invokeWithFallback']>>;
+    try {
+      invocation = await this.invokeWithFallback({
+        feature: input.feature,
+        systemPrompt,
+        userPrompt,
+        temperature: 0.1,
+      });
+    } catch (error) {
+      await this.credits.refundReservation(input.tenantId, reservationId);
+      throw error;
+    }
 
     const parsedJson = parseJsonObject(invocation.rawText);
     const parsed = parsedJson.ok
@@ -235,17 +253,11 @@ export class AiGatewayService implements OnModuleInit {
       : { success: false as const };
 
     const latencyMs = Date.now() - started;
-    await this.credits.debitAndLog({
-      tenantId: input.tenantId,
-      clientId: input.clientId,
-      userId: input.userId,
-      feature: input.feature,
+    await this.credits.settleReservation(input.tenantId, reservationId, {
       provider: invocation.provider,
       model: invocation.model,
       tokensIn: invocation.tokensIn,
       tokensOut: invocation.tokensOut,
-      credits: featureCredits,
-      cacheHit: false,
       latencyMs,
     });
 

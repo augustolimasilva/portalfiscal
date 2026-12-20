@@ -17,6 +17,7 @@ export type MemoryCacheRow = {
 export class MemoryAiStore {
   cache = new Map<string, MemoryCacheRow>();
   usage: UsageLogInput[] = [];
+  reservations = new Map<string, number>();
   creditsUsed = 0;
   maxAiCredits = 100;
   catalogRows: Array<{
@@ -48,6 +49,9 @@ export class MemoryAiStore {
 
   credits = {
     debitAndLog: async (input: UsageLogInput): Promise<void> => {
+      await this.credits.reserveCredits(input);
+    },
+    reserveCredits: async (input: UsageLogInput): Promise<string> => {
       if (input.credits > 0 && this.creditsUsed + input.credits > this.maxAiCredits) {
         const { ApiException } = await import('../../common/errors/api.exception');
         const { ErrorCodes } = await import('@saas-fiscal/shared');
@@ -60,6 +64,39 @@ export class MemoryAiStore {
       }
       this.creditsUsed += input.credits;
       this.usage.push(input);
+      const id = `log-${this.usage.length}`;
+      this.reservations.set(id, input.credits);
+      return id;
+    },
+    settleReservation: async (
+      _tenantId: string,
+      logId: string,
+      patch: {
+        provider: UsageLogInput['provider'];
+        model: string;
+        tokensIn: number;
+        tokensOut: number;
+        latencyMs: number;
+      },
+    ): Promise<void> => {
+      const reserved = this.reservations.get(logId);
+      const last = this.usage.at(-1);
+      if (last && reserved !== undefined) {
+        last.provider = patch.provider;
+        last.model = patch.model;
+        last.tokensIn = patch.tokensIn;
+        last.tokensOut = patch.tokensOut;
+        last.latencyMs = patch.latencyMs;
+      }
+    },
+    refundReservation: async (_tenantId: string, logId: string): Promise<void> => {
+      const reserved = this.reservations.get(logId) ?? 0;
+      this.creditsUsed = Math.max(0, this.creditsUsed - reserved);
+      this.reservations.delete(logId);
+      const last = this.usage.at(-1);
+      if (last) {
+        last.credits = 0;
+      }
     },
     assertHasCredits: async (_tenantId: string, credits: number): Promise<void> => {
       if (credits > 0 && this.creditsUsed + credits > this.maxAiCredits) {

@@ -1,7 +1,10 @@
 import { Decimal } from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 
-import { computeSemaphore } from './pareto.service';
+import {
+  buildTop80PercentClients,
+  computeSemaphore,
+} from './pareto.service';
 
 describe('computeSemaphore', () => {
   it('RED quando há CRITICAL/HIGH', () => {
@@ -137,5 +140,51 @@ describe('Pareto summary GREEN explícito (risco 0.00)', () => {
     expect(top80PercentClients.some((r) => r.semaphore === 'GREEN')).toBe(
       false,
     );
+  });
+
+  it('B5: CRITICAL com riskBrl 0.00 permanece RED com openFindingsCount 1', () => {
+    const rows = buildTop80PercentClients({
+      ranked: [
+        {
+          clientId: 'client-critical',
+          cnpj: '12345678000199',
+          razaoSocial: 'Empresa Critica LTDA',
+          riskBrl: new Decimal('0.00'),
+          openFindingsCount: 1,
+          hasCriticalOrHigh: true,
+          hasMedium: false,
+        },
+      ],
+      totalRisk: new Decimal('0.00'),
+      greenFallbackClients: [
+        {
+          id: 'client-critical',
+          cnpj: '12345678000199',
+          razaoSocial: 'Empresa Critica LTDA',
+        },
+      ],
+    });
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.semaphore).toBe('RED');
+    expect(rows[0]?.openFindingsCount).toBe(1);
+    expect(rows[0]?.riskBrl).toBe('0.00');
+  });
+
+  it('B5: estabelecimento sem achados ativos continua GREEN', () => {
+    const rows = buildTop80PercentClients({
+      ranked: [],
+      totalRisk: new Decimal('0.00'),
+      greenFallbackClients: [
+        {
+          id: 'client-green',
+          cnpj: '12345678000199',
+          razaoSocial: 'Empresa Verde LTDA',
+        },
+      ],
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.semaphore).toBe('GREEN');
+    expect(rows[0]?.openFindingsCount).toBe(0);
   });
 });

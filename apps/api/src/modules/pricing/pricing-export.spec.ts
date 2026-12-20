@@ -41,6 +41,11 @@ describe('pricing export formula injection', () => {
     expect(neutralizeSpreadsheetCell('\t=1+1')).toBe("'\t=1+1");
     expect(neutralizeSpreadsheetCell('\r=1+1')).toBe("'\r=1+1");
     expect(neutralizeSpreadsheetCell('-1+1')).toBe("'-1+1");
+    expect(neutralizeSpreadsheetCell('=CMD|calc')).toBe("'=CMD|calc");
+    expect(neutralizeSpreadsheetCell('-2+3')).toBe("'-2+3");
+    expect(neutralizeSpreadsheetCell('@SUM(A1:A2)')).toBe("'@SUM(A1:A2)");
+    expect(neutralizeSpreadsheetCell(' =1+1')).toBe("' =1+1");
+    expect(neutralizeSpreadsheetCell('\t=1')).toBe("'\t=1");
   });
 
   it('CSV neutraliza descricao/codigo maliciosos e escapa CR', () => {
@@ -53,10 +58,18 @@ describe('pricing export formula injection', () => {
       baseRow({
         descricao: 'linha\rquebrada',
       }),
+      baseRow({ codigo_produto: '=CMD|calc', descricao: '-2+3' }),
+      baseRow({ codigo_produto: ' =1+1', descricao: '\t=1' }),
+      baseRow({ descricao: '@SUM(A1:A2)' }),
     ]);
 
     expect(csv).toContain(`;"'=HYPERLINK(""http://evil"")";`);
     expect(csv).toContain("'+cmd|/c calc");
+    expect(csv).toContain(";'=CMD|calc;");
+    expect(csv).toContain("'-2+3");
+    expect(csv).toContain("' =1+1");
+    expect(csv).toContain("'\t=1");
+    expect(csv).toContain("'@SUM(A1:A2)");
     expect(csv).toContain(';-3.64;');
     expect(csv).toContain('"linha\rquebrada"');
     expect(csv).not.toContain(';=HYPERLINK');
@@ -66,18 +79,29 @@ describe('pricing export formula injection', () => {
   it('XLSX grava células neutralizadas e mantém -3.64', async () => {
     const buffer = await toXlsx([
       baseRow({
-        descricao: '=1+1',
-        codigo_produto: '@SUM(A1)',
+        descricao: '=CMD|calc',
+        codigo_produto: '+1+1',
         variacao_preco_pct: '-3.64',
+      }),
+      baseRow({
+        descricao: '-2+3',
+        codigo_produto: '@SUM(A1:A2)',
+      }),
+      baseRow({
+        descricao: ' =1+1',
+        codigo_produto: '\t=1',
       }),
     ]);
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(Uint8Array.from(buffer).buffer);
     const sheet = workbook.getWorksheet('precificacao_2027');
     expect(sheet).toBeDefined();
-    const data = sheet?.getRow(2);
-    expect(String(data?.getCell(2).value)).toBe("'@SUM(A1)");
-    expect(String(data?.getCell(3).value)).toBe("'=1+1");
-    expect(String(data?.getCell(15).value)).toBe('-3.64');
+    expect(String(sheet?.getRow(2).getCell(2).value)).toBe("'+1+1");
+    expect(String(sheet?.getRow(2).getCell(3).value)).toBe("'=CMD|calc");
+    expect(String(sheet?.getRow(2).getCell(15).value)).toBe('-3.64');
+    expect(String(sheet?.getRow(3).getCell(2).value)).toBe("'@SUM(A1:A2)");
+    expect(String(sheet?.getRow(3).getCell(3).value)).toBe("'-2+3");
+    expect(String(sheet?.getRow(4).getCell(2).value)).toBe("'\t=1");
+    expect(String(sheet?.getRow(4).getCell(3).value)).toBe("' =1+1");
   });
 });
