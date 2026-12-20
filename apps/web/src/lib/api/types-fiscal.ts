@@ -221,3 +221,250 @@ export type UpdateFindingStatusResponse = {
   resolvedBy: string | null;
   resolvedAt: string | null;
 };
+
+export type CatalogApprovalStatus =
+  | 'PENDING_AI'
+  | 'AI_SUGGESTED'
+  | 'APPROVED'
+  | 'MANUAL_REVIEW';
+
+export type CatalogItem = {
+  id: string;
+  clientId: string;
+  ncm: string;
+  cfopDefault: string | null;
+  sampleDescription: string;
+  suggestedCst: string | null;
+  suggestedCclasstrib: string | null;
+  aiConfidence: number | null;
+  aiExplanation: string | null;
+  legalBasisRef: string | null;
+  approvedCst: string | null;
+  approvedCclasstrib: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  status: CatalogApprovalStatus;
+  fiscalRuleVersionId: string | null;
+  occurrencesCount: number;
+  totalVolumeBrl: string;
+};
+
+export type CatalogListResponse = {
+  data: CatalogItem[];
+  meta: PaginatedMeta & {
+    fiscalRuleVersionId: string;
+    rtcRegularVersion: string;
+    disclaimer: string;
+  };
+};
+
+export type AiClassifySuggestion = {
+  chosenCst: string;
+  chosenCclasstrib: string;
+  confidence: number;
+  legalBasisRef: string;
+  explanationPtBr: string;
+  needsManualReview: boolean;
+};
+
+export type ClassifyUnitResponse = {
+  catalogId: string;
+  status: CatalogApprovalStatus;
+  suggestion: AiClassifySuggestion | null;
+  cacheHit: boolean;
+  credits: number;
+  llmCalls: number;
+  candidates: Array<{
+    cst: string;
+    cclasstrib: string;
+    legalBasisRef?: string;
+  }>;
+  meta: {
+    fiscalRuleVersionId: string;
+    rtcRegularVersion: string;
+    disclaimer: string;
+  };
+};
+
+export type ClassifyBatchAcceptedResponse = {
+  accepted: true;
+  jobId: string;
+  catalogCount: number;
+  meta: {
+    fiscalRuleVersionId: string;
+    rtcRegularVersion: string;
+    disclaimer: string;
+  };
+};
+
+export type ClassifyResponse =
+  | ClassifyUnitResponse
+  | ClassifyBatchAcceptedResponse;
+
+export type ApproveCatalogResponse = {
+  id: string;
+  status: 'APPROVED';
+  approvedCst: string | null;
+  approvedCclasstrib: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  meta: {
+    fiscalRuleVersionId: string;
+    rtcRegularVersion: string;
+    disclaimer: string;
+  };
+};
+
+export type AiExplainFindingDraft = {
+  plainExplanationPtBr: string;
+  actionChecklist: string[];
+  whatsappDraftPtBr: string;
+  emailSubjectPtBr: string;
+};
+
+export type ExplainFindingResponse = {
+  findingId: string;
+  draft: AiExplainFindingDraft;
+  sent: false;
+  meta: {
+    fiscalRuleVersionId: string;
+    rtcRegularVersion: string;
+    disclaimer: string;
+  };
+};
+
+export type AiPricingExplanation = {
+  categorySummaryPtBr: string;
+  bulletPoints: string[];
+};
+
+export type ExplainPricingResponse = {
+  simulationId: string;
+  explanation: AiPricingExplanation;
+  persisted: boolean;
+  meta: {
+    fiscalRuleVersionId: string;
+    rtcRegularVersion: string;
+    disclaimer: string;
+  };
+};
+
+export type PricingKeepPriceResult = {
+  pFinal2027: string;
+  pBase2027: string;
+  cbs2027: string;
+  ibs2027: string;
+  margemResultante: string;
+};
+
+export type PricingItemResult = {
+  codigoProduto: string;
+  descricao: string;
+  ncm: string;
+  cClassTrib: string;
+  pAtual: string;
+  rlAtual: string;
+  cLiqAtual: string;
+  mAlvo: string;
+  cf: string;
+  rlNec: string;
+  pBase2027: string;
+  baseIva: string;
+  cbs2027: string;
+  ibs2027: string;
+  pFinal2027: string;
+  variacaoPrecoPct: string;
+  margemPreservada: string;
+  tributosAtuaisPorDentroPct: string;
+  keepPrice: PricingKeepPriceResult;
+  tCbs2027: string;
+  tIbs2027: string;
+  tIcms2027: string;
+};
+
+export type PricingSimulateResponse = {
+  id: string;
+  clientId: string;
+  competence: string;
+  title: string;
+  scenario: 'PRESERVE_MARGIN' | 'KEEP_PRICE';
+  items: PricingItemResult[];
+  createdAt: string;
+  meta: {
+    fiscalRuleVersionId: string;
+    rtcRegularVersion: string;
+    disclaimer: string;
+  };
+};
+
+export type PricingSimulationsListResponse = {
+  data: Array<{
+    id: string;
+    clientId: string;
+    competence: string;
+    title: string;
+    fiscalRuleVersionId: string;
+    createdAt: string;
+    resultJson: unknown;
+  }>;
+  meta: PaginatedMeta & {
+    fiscalRuleVersionId: string;
+    rtcRegularVersion: string;
+    disclaimer: string;
+  };
+};
+
+export type SimplesSideResult = {
+  resultadoBrl: string;
+  dasBrl: string;
+  cbsSnBrl: string;
+  ibsSnBrl: string;
+  creditoB2bBrl: string;
+  custoB2bBrl: string;
+};
+
+export type RegularSideResult = {
+  resultadoBrl: string;
+  deltaResultadoBrl: string;
+  dasResidualBrl: string;
+  cbsDebitoBrl: string;
+  ibsDebitoBrl: string;
+  cbsCreditoBrl: string;
+  ibsCreditoBrl: string;
+  creditoB2bBrl: string;
+  custoB2bBrl: string;
+  deltaCustoB2bBrl: string;
+};
+
+export type SimplesCompareResponse = {
+  id: string;
+  clientId: string;
+  referenceYear: number;
+  premises: {
+    faturamentoBrl: string;
+    comprasComCreditoBrl: string;
+    outrosCustosBrl: string;
+    aliquotaEfetivaDas: string;
+    pCbsSn: string;
+    pIbsSn: string;
+    percentualClientesB2b: string;
+    tCbsRegular: string;
+    tIbsRegular: string;
+  };
+  simples: SimplesSideResult;
+  regular: RegularSideResult;
+  versions: {
+    fiscalRuleVersionId: string;
+    simplesEngineVersion: string;
+    regularEngineVersion: string;
+  };
+  createdAt: string;
+  meta: {
+    fiscalRuleVersionId: string;
+    rtcRegularVersion: string;
+    rtcSimplesVersion: string;
+    disclaimer: string;
+    simplesEngineVersion: string;
+    regularEngineVersion: string;
+  };
+};

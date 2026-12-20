@@ -4,7 +4,9 @@ import type { AuthMeResponse } from '@/lib/api/types';
 
 import {
   canMutateBatches,
+  canRunSimulations,
   canUpdateFindingStatus,
+  canUseAiMutations,
   isReadOnlySession,
 } from './impersonation';
 
@@ -72,5 +74,24 @@ describe('isReadOnlySession (#21)', () => {
     expect(canMutateBatches(viewer)).toBe(false);
     expect(canUpdateFindingStatus(viewer)).toBe(false);
     expect(canMutateBatches(me())).toBe(true);
+  });
+
+  it('bloqueia IA e simulações para VIEWER e READ_ONLY', () => {
+    const viewer = me();
+    viewer.user.role = 'VIEWER';
+    expect(canUseAiMutations(viewer)).toBe(false);
+    expect(canRunSimulations(viewer)).toBe(false);
+
+    const readOnly = me({
+      id: 'i1',
+      platformUserName: 'Suporte',
+      mode: 'READ_ONLY',
+      expiresAt: new Date().toISOString(),
+      reason: 'ticket-12345',
+    });
+    expect(canUseAiMutations(readOnly)).toBe(false);
+    expect(canRunSimulations(readOnly)).toBe(false);
+    expect(canUseAiMutations(me())).toBe(true);
+    expect(canRunSimulations(me())).toBe(true);
   });
 });

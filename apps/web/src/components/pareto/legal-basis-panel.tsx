@@ -1,12 +1,20 @@
 'use client';
 
 import { CRC_DISCLAIMER } from '@saas-fiscal/shared';
-import { useId } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useId, useState } from 'react';
 
+import { AuthErrorBanner } from '@/components/auth/auth-error';
 import { CrcDisclaimerBlock } from '@/components/fiscal/crc-disclaimer-block';
 import { SemaphoreBadge } from '@/components/fiscal/semaphore-badge';
 import { Button } from '@/components/ui/button';
+import {
+  AI_CREDITS_INSUFFICIENT_MESSAGE,
+  isAiCreditsInsufficient,
+} from '@/lib/ai-credits-ui';
+import { aiApi } from '@/lib/api/ai';
 import type {
+  AiExplainFindingDraft,
   FiscalDisclaimerMeta,
   FiscalFinding,
   FindingStatus,
@@ -23,11 +31,9 @@ import {
   isInPareto80Band,
 } from '@/lib/pareto-ui';
 
-const STATUS_OPTIONS: Array<Extract<FindingStatus, 'IN_REVIEW' | 'RESOLVED' | 'IGNORED'>> = [
-  'IN_REVIEW',
-  'RESOLVED',
-  'IGNORED',
-];
+const STATUS_OPTIONS: Array<
+  Extract<FindingStatus, 'IN_REVIEW' | 'RESOLVED' | 'IGNORED'>
+> = ['IN_REVIEW', 'RESOLVED', 'IGNORED'];
 
 type LegalBasisPanelProps = {
   finding: FiscalFinding | null;
@@ -36,6 +42,7 @@ type LegalBasisPanelProps = {
   open: boolean;
   onClose: () => void;
   readOnly: boolean;
+  aiLocked?: boolean;
   statusUpdating?: boolean;
   onStatusChange: (status: 'IN_REVIEW' | 'RESOLVED' | 'IGNORED') => void;
 };
@@ -47,16 +54,32 @@ export function LegalBasisPanel({
   open,
   onClose,
   readOnly,
+  aiLocked = false,
   statusUpdating = false,
   onStatusChange,
 }: LegalBasisPanelProps) {
   const titleId = useId();
+  const [draft, setDraft] = useState<AiExplainFindingDraft | null>(null);
+  const [creditsAlert, setCreditsAlert] = useState<string | null>(null);
+
+  const explainMutation = useMutation({
+    mutationFn: (findingId: string) => aiApi.explainFinding(findingId),
+    onSuccess: (result) => {
+      setCreditsAlert(null);
+      setDraft(result.draft);
+    },
+    onError: (error) => {
+      if (isAiCreditsInsufficient(error)) {
+        setCreditsAlert(AI_CREDITS_INSUFFICIENT_MESSAGE);
+      }
+    },
+  });
+
   if (!open || !finding) return null;
 
   const details = parseFindingDetails(finding.detailsJson);
   const rows = buildComparativeRows(details);
-  const inPareto =
-    clientRow != null ? isInPareto80Band(clientRow) : false;
+  const inPareto = clientRow != null ? isInPareto80Band(clientRow) : false;
 
   return (
     <>
@@ -205,7 +228,7 @@ export function LegalBasisPanel({
             {readOnly ? (
               <p className="text-xs text-amber">
                 Alteração de status bloqueada: perfil sem permissão de escrita ou
-            sessão somente leitura.
+                sessão somente leitura.
               </p>
             ) : null}
             <div className="flex flex-wrap gap-2">
@@ -225,15 +248,42 @@ export function LegalBasisPanel({
           </section>
 
           <section className="space-y-2">
+            {aiLocked ? (
+              <p className="text-xs text-amber" data-testid="explain-ai-locked">
+                Explicar com IA bloqueado: perfil visualizador ou sessão somente
+                leitura.
+              </p>
+            ) : null}
+            {creditsAlert ? (
+              <div
+                role="alert"
+                data-testid="explain-ai-credits-insufficient"
+                className="rounded-md border border-amber bg-[color:var(--amber-soft)] px-3 py-2 text-xs text-amber"
+              >
+                {creditsAlert}
+              </div>
+            ) : null}
+            <AuthErrorBanner
+              error={
+                isAiCreditsInsufficient(explainMutation.error)
+                  ? null
+                  : explainMutation.error
+              }
+            />
             <Button
               type="button"
               variant="secondary"
               fullWidth
-              disabled
-              title="Em breve — Sprint 3"
-              data-testid="explain-ai-soon"
+              disabled={aiLocked || explainMutation.isPending}
+              data-testid="explain-ai"
+              onClick={() => {
+                setDraft(null);
+                explainMutation.mutate(finding.id);
+              }}
             >
-              Explicar com IA · Em breve
+              {explainMutation.isPending
+                ? 'Gerando explicação…'
+                : 'Explicar com IA'}
             </Button>
             <Button
               type="button"
@@ -246,6 +296,48 @@ export function LegalBasisPanel({
               Enviar Alerta WhatsApp/E-mail · Em breve
             </Button>
           </section>
+
+          {draft ? (
+            <section
+              data-testid="explain-ai-result"
+              className="space-y-3 rounded-md border border-indigo bg-[color:var(--indigo-soft)]/40 p-3"
+            >
+              <h3 className="text-sm font-semibold text-indigo">
+                Explicação assistida (rascunho)
+              </h3>
+              <p className="text-sm leading-relaxed text-text">
+                {draft.plainExplanationPtBr}
+              </p>
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-text3">
+                  Checklist de ação
+                </p>
+                <ol className="mt-1 list-decimal space-y-1 pl-4 text-sm text-text2">
+                  {draft.actionChecklist.map((step) => (
+                    <li key={step}>{step}</li>
+                  ))}
+                </ol>
+              </div>
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-text3">
+                  Assunto do e-mail
+                </p>
+                <p className="mt-1 text-sm text-text">{draft.emailSubjectPtBr}</p>
+              </div>
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-text3">
+                  Rascunho WhatsApp
+                </p>
+                <p className="mt-1 whitespace-pre-wrap text-sm text-text2">
+                  {draft.whatsappDraftPtBr}
+                </p>
+              </div>
+              <p className="text-xs text-text3">
+                Nenhum envio automático é disparado — apenas rascunho para
+                revisão humana.
+              </p>
+            </section>
+          ) : null}
 
           <CrcDisclaimerBlock
             disclaimer={meta?.disclaimer ?? CRC_DISCLAIMER}

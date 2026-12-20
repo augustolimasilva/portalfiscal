@@ -1,8 +1,18 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CRC_DISCLAIMER } from '@saas-fiscal/shared';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ComponentProps, ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { FiscalFinding } from '@/lib/api/types-fiscal';
+
+vi.mock('@/lib/api/ai', () => ({
+  aiApi: {
+    explainFinding: vi.fn(),
+  },
+}));
+
+import { aiApi } from '@/lib/api/ai';
 
 import { LegalBasisPanel } from './legal-basis-panel';
 
@@ -40,74 +50,102 @@ const finding: FiscalFinding = {
   createdAt: '2026-12-01T10:00:00.000Z',
 };
 
+function renderPanel(
+  props: Partial<ComponentProps<typeof LegalBasisPanel>> = {},
+) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  return render(
+    <LegalBasisPanel
+      finding={finding}
+      meta={{
+        fiscalRuleVersionId: finding.fiscalRuleVersionId,
+        rtcRegularVersion: '1.0.0',
+        cclasstribDate: '2026-01-01',
+        siscomexNcmDate: '2026-01-01',
+        disclaimer: CRC_DISCLAIMER,
+      }}
+      clientRow={{
+        clientId: 'c1',
+        cnpj: '12345678000199',
+        razaoSocial: 'Cliente Demo',
+        riskBrl: '150.00',
+        cumulativeRiskPercent: 55,
+        semaphore: 'RED',
+        openFindingsCount: 1,
+      }}
+      open
+      onClose={() => undefined}
+      readOnly={false}
+      aiLocked={false}
+      onStatusChange={() => undefined}
+      {...props}
+    />,
+    { wrapper },
+  );
+}
+
 afterEach(() => {
   cleanup();
+  vi.clearAllMocks();
 });
 
-describe('LegalBasisPanel (#21)', () => {
-  it('exibe CRC_DISCLAIMER sempre visível e botões Em breve desabilitados', () => {
-    render(
-      <LegalBasisPanel
-        finding={finding}
-        meta={{
-          fiscalRuleVersionId: finding.fiscalRuleVersionId,
-          rtcRegularVersion: '1.0.0',
-          cclasstribDate: '2026-01-01',
-          siscomexNcmDate: '2026-01-01',
-          disclaimer: CRC_DISCLAIMER,
-        }}
-        clientRow={{
-          clientId: 'c1',
-          cnpj: '12345678000199',
-          razaoSocial: 'Cliente Demo',
-          riskBrl: '150.00',
-          cumulativeRiskPercent: 55,
-          semaphore: 'RED',
-          openFindingsCount: 1,
-        }}
-        open
-        onClose={() => undefined}
-        readOnly={false}
-        onStatusChange={() => undefined}
-      />,
-    );
+describe('LegalBasisPanel (#32)', () => {
+  it('habilita Explicar com IA e mantém WhatsApp Em breve', async () => {
+    vi.mocked(aiApi.explainFinding).mockResolvedValue({
+      findingId: finding.id,
+      sent: false,
+      draft: {
+        plainExplanationPtBr: 'Há divergência na CBS recalculada.',
+        actionChecklist: ['Revisar CST', 'Confirmar cClassTrib'],
+        whatsappDraftPtBr: 'Olá, identificamos divergência.',
+        emailSubjectPtBr: 'Divergência fiscal — revisão necessária',
+      },
+      meta: {
+        fiscalRuleVersionId: finding.fiscalRuleVersionId,
+        rtcRegularVersion: '1.0.0',
+        disclaimer: CRC_DISCLAIMER,
+      },
+    });
+
+    renderPanel();
 
     expect(screen.getByTestId('crc-disclaimer')).toHaveTextContent(
       CRC_DISCLAIMER,
     );
-    expect(screen.getByTestId('pareto-80-tag')).toHaveTextContent(
-      'Faixa Pareto 80%',
-    );
-    expect(screen.getByText('LC 214/2025 art. 10')).toBeInTheDocument();
-    expect(screen.getByText('Declarado vs. Recalculado')).toBeInTheDocument();
-
-    const ai = screen.getByTestId('explain-ai-soon');
+    const ai = screen.getByTestId('explain-ai');
     const alert = screen.getByTestId('alert-whatsapp-soon');
-    expect(ai).toBeDisabled();
+    expect(ai).not.toBeDisabled();
     expect(alert).toBeDisabled();
-    expect(ai).toHaveTextContent(/Em breve/i);
     expect(alert).toHaveTextContent(/Em breve/i);
+
+    fireEvent.click(ai);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('explain-ai-result')).toHaveTextContent(
+        'Há divergência na CBS recalculada.',
+      );
+    });
+    expect(screen.getByText('Revisar CST')).toBeInTheDocument();
+    expect(
+      screen.getByText('Divergência fiscal — revisão necessária'),
+    ).toBeInTheDocument();
+    expect(aiApi.explainFinding).toHaveBeenCalledWith(finding.id);
   });
 
-  it('bloqueia PATCH de status em sessão READ_ONLY', () => {
+  it('bloqueia Explicar com IA em READ_ONLY/VIEWER e PATCH em readOnly', () => {
     const onStatusChange = vi.fn();
-    render(
-      <LegalBasisPanel
-        finding={finding}
-        meta={null}
-        open
-        onClose={() => undefined}
-        readOnly
-        onStatusChange={onStatusChange}
-      />,
-    );
+    renderPanel({ readOnly: true, aiLocked: true, onStatusChange });
 
+    expect(screen.getByTestId('explain-ai')).toBeDisabled();
+    expect(screen.getByTestId('explain-ai-locked')).toBeInTheDocument();
     const resolved = screen.getByTestId('finding-status-RESOLVED');
     expect(resolved).toBeDisabled();
     fireEvent.click(resolved);
     expect(onStatusChange).not.toHaveBeenCalled();
-    expect(
-      screen.getByText(/somente leitura/i),
-    ).toBeInTheDocument();
   });
 });

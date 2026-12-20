@@ -17,6 +17,21 @@ export function canUpdateFindingStatus(me: AuthMeResponse): boolean {
   return me.user.role !== 'VIEWER';
 }
 
+/**
+ * Classificar/aprovar catálogo, explicar achado/precificação com IA.
+ * VIEWER e impersonação READ_ONLY bloqueados (débito de crédito / mutação).
+ */
+export function canUseAiMutations(me: AuthMeResponse): boolean {
+  if (isReadOnlySession(me)) return false;
+  return me.user.role !== 'VIEWER';
+}
+
+/** Simulações de precificação e Simples vs Regular. */
+export function canRunSimulations(me: AuthMeResponse): boolean {
+  if (isReadOnlySession(me)) return false;
+  return me.user.role !== 'VIEWER';
+}
+
 export function impersonationModeLabel(
   mode: ImpersonationMode | undefined,
 ): string {
