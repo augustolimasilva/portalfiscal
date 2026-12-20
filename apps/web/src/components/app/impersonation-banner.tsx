@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { impersonationApi } from '@/lib/api/auth';
+import { isApiError } from '@/lib/api/types';
 import { formatCountdown } from '@/lib/format';
 
 type ImpersonationBannerProps = {
@@ -54,8 +55,17 @@ export function ImpersonationBanner({
       await impersonationApi.end();
       router.replace('/admin');
       router.refresh();
-    } catch {
-      setError('Não foi possível encerrar a sessão de impersonação.');
+    } catch (err) {
+      if (isApiError(err) && err.code === 'IMPERSONATION_NOT_ACTIVE') {
+        router.replace('/admin');
+        router.refresh();
+        return;
+      }
+      setError(
+        isApiError(err)
+          ? err.message
+          : 'Não foi possível encerrar a sessão de impersonação.',
+      );
       setEnding(false);
     }
   }

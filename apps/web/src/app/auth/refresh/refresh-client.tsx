@@ -1,22 +1,17 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
 import type { AuthRealm } from '@/lib/api/client';
 import { refreshSession } from '@/lib/api/client';
-import {
-  loginPathForRealm,
-  sanitizeNextPath,
-} from '@/lib/auth/safe-next';
+import { loginPathForRealm, sanitizeNextPath } from '@/lib/auth/safe-next';
 
-type SessionRefreshProps = {
+type RefreshClientProps = {
   realm: AuthRealm;
   nextPath: string;
 };
 
-export function SessionRefresh({ realm, nextPath }: SessionRefreshProps) {
-  const router = useRouter();
+export function RefreshClient({ realm, nextPath }: RefreshClientProps) {
   const [message, setMessage] = useState('Renovando sessão…');
 
   useEffect(() => {
@@ -25,8 +20,8 @@ export function SessionRefresh({ realm, nextPath }: SessionRefreshProps) {
 
     async function run() {
       let refreshed = await refreshSession(realm);
-      // Impersonação usa cookies de plataforma nas rotas /app; se o refresh
-      // do escritório falhar, tenta o realm da plataforma antes de desistir.
+      // Impersonação em /app usa cookies de plataforma; se o refresh do
+      // escritório falhar, tenta o realm da plataforma antes de desistir.
       if (!refreshed && realm === 'tenant') {
         refreshed = await refreshSession('platform');
       }
@@ -34,20 +29,18 @@ export function SessionRefresh({ realm, nextPath }: SessionRefreshProps) {
         return;
       }
       if (refreshed) {
-        router.replace(next);
-        router.refresh();
+        window.location.replace(next);
         return;
       }
       setMessage('Sessão expirada. Redirecionando para o login…');
-      router.replace(loginPathForRealm(realm));
-      router.refresh();
+      window.location.replace(loginPathForRealm(realm));
     }
 
     void run();
     return () => {
       cancelled = true;
     };
-  }, [nextPath, realm, router]);
+  }, [nextPath, realm]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-bg px-4">

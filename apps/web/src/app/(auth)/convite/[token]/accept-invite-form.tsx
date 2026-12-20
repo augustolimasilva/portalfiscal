@@ -20,6 +20,7 @@ export function AcceptInviteForm({ token }: { token: string }) {
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
   const [terminal, setTerminal] = useState<'invalid' | 'expired' | null>(null);
+  const tokenLooksInvalid = token.trim().length < 20;
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -65,17 +66,35 @@ export function AcceptInviteForm({ token }: { token: string }) {
     }
   }
 
-  if (terminal) {
+  if (tokenLooksInvalid || terminal === 'invalid') {
     return (
       <div className="space-y-5">
         <div className="space-y-1">
-          <h1 className="text-2xl font-semibold text-text">
-            {terminal === 'expired' ? 'Convite expirado' : 'Convite inválido'}
-          </h1>
+          <h1 className="text-2xl font-semibold text-text">Convite inválido</h1>
           <p className="text-sm text-text2">
-            {terminal === 'expired'
-              ? 'Este convite ultrapassou o prazo de 48 horas. Peça um novo convite ao administrador do escritório.'
-              : 'Este convite é inválido ou já foi utilizado. Solicite um novo link ao administrador.'}
+            O link do convite está incompleto, inválido ou já foi utilizado.
+            Solicite um novo convite ao administrador do escritório.
+          </p>
+        </div>
+        <AuthErrorBanner error={error} />
+        <Link
+          href="/login"
+          className="inline-flex min-h-touch w-full items-center justify-center rounded-md bg-emerald px-4 text-sm font-semibold text-bg"
+        >
+          Ir para o login
+        </Link>
+      </div>
+    );
+  }
+
+  if (terminal === 'expired') {
+    return (
+      <div className="space-y-5">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-semibold text-text">Convite expirado</h1>
+          <p className="text-sm text-text2">
+            Este convite ultrapassou o prazo de 48 horas. Peça um novo convite ao
+            administrador do escritório.
           </p>
         </div>
         <AuthErrorBanner error={error} />
@@ -98,6 +117,15 @@ export function AcceptInviteForm({ token }: { token: string }) {
         </p>
       </div>
       <AuthErrorBanner error={error} />
+      {fieldErrors.token ? (
+        <div
+          role="alert"
+          className="rounded-md border border-[color:var(--red)] bg-[color:var(--red-soft)] px-3 py-2 text-sm text-text"
+        >
+          O link do convite está incompleto ou inválido. Peça um novo convite ao
+          administrador do escritório.
+        </div>
+      ) : null}
       <FormField label="Nome (opcional)" htmlFor="name" error={fieldErrors.name}>
         <TextInput
           id="name"

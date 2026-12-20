@@ -169,6 +169,13 @@ export function LoginForm() {
             acessar.
           </p>
         </div>
+        <div
+          role="status"
+          className="rounded-md border border-indigo bg-[color:var(--indigo-soft)] px-3 py-2 text-sm text-text"
+        >
+          Este e-mail está vinculado a mais de um escritório. Selecione qual
+          deseja acessar para continuar.
+        </div>
         <AuthErrorBanner error={error} />
         <ul className="space-y-2">
           {tenants.map((tenant) => (
