@@ -6,7 +6,6 @@ import { useMemo, useState } from 'react';
 import { AuthErrorBanner } from '@/components/auth/auth-error';
 import { BatchUpload } from '@/components/clientes/batch-upload';
 import { CompetenceSelector } from '@/components/fiscal/competence-selector';
-import { CrcDisclaimerBlock } from '@/components/fiscal/crc-disclaimer-block';
 import { EmptyBlock, LoadingBlock } from '@/components/fiscal/loading-block';
 import { ReadOnlyNotice } from '@/components/fiscal/read-only-notice';
 import { batchesApi } from '@/lib/api/batches';
@@ -173,6 +172,11 @@ export function ClientesView({
                 queryKey: ['batches', tenantId],
               });
             }}
+            onBatchSettled={() => {
+              void queryClient.invalidateQueries({
+                queryKey: ['batches', tenantId],
+              });
+            }}
           />
 
           <section aria-label="Lotes recentes" className="space-y-2">
@@ -213,8 +217,6 @@ export function ClientesView({
           </section>
         </div>
       </div>
-
-      <CrcDisclaimerBlock />
     </div>
   );
 }

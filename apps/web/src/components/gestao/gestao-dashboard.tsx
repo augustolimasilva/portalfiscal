@@ -7,7 +7,6 @@ import { useMemo, useState } from 'react';
 import { AuthErrorBanner } from '@/components/auth/auth-error';
 import { AssignmentsModal } from '@/components/gestao/assignments-modal';
 import { CompetenceSelector } from '@/components/fiscal/competence-selector';
-import { CrcDisclaimerBlock } from '@/components/fiscal/crc-disclaimer-block';
 import { EmptyBlock, LoadingBlock } from '@/components/fiscal/loading-block';
 import { KpiCard } from '@/components/fiscal/kpi-card';
 import { ReadOnlyNotice } from '@/components/fiscal/read-only-notice';
@@ -164,7 +163,7 @@ export function GestaoDashboard({ me }: GestaoDashboardProps) {
               <p className="text-sm font-medium text-text">Fila aberta</p>
               <p className="mt-1 text-xs text-text3">
                 Quando ativa, analistas enxergam todos os CNPJs do escritório
-                (sem restrição de `client_assignments`).
+                (sem restrição de atribuições da carteira).
               </p>
             </div>
             <Button
@@ -293,9 +292,6 @@ export function GestaoDashboard({ me }: GestaoDashboardProps) {
             )}
           </section>
 
-          <CrcDisclaimerBlock
-            disclaimer={summaryQuery.data?.meta.disclaimer}
-          />
         </>
       ) : null}
 

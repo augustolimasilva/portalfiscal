@@ -5,7 +5,6 @@ import { useMemo, useState } from 'react';
 
 import { AuthErrorBanner } from '@/components/auth/auth-error';
 import { CompetenceSelector } from '@/components/fiscal/competence-selector';
-import { CrcDisclaimerBlock } from '@/components/fiscal/crc-disclaimer-block';
 import { EmptyBlock, LoadingBlock } from '@/components/fiscal/loading-block';
 import { KpiCard } from '@/components/fiscal/kpi-card';
 import { ReadOnlyNotice } from '@/components/fiscal/read-only-notice';
@@ -442,13 +441,6 @@ export function ParetoView({
                 </ul>
               )}
             </section>
-
-            <CrcDisclaimerBlock
-              disclaimer={
-                findingsQuery.data?.meta.disclaimer ??
-                summaryQuery.data?.meta.disclaimer
-              }
-            />
           </div>
 
           {panelOpen && selectedFinding ? (

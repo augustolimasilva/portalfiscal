@@ -17,6 +17,8 @@ type BatchUploadProps = {
   competence: string;
   readOnly: boolean;
   onUploaded?: (batchId: string) => void;
+  /** Disparado quando o SSE/polling chega a status terminal (concluído ou falha). */
+  onBatchSettled?: (event: BatchProgressEvent) => void;
 };
 
 function isAcceptedFile(file: File): boolean {
@@ -29,8 +31,10 @@ export function BatchUpload({
   competence,
   readOnly,
   onUploaded,
+  onBatchSettled,
 }: BatchUploadProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const onBatchSettledRef = useRef(onBatchSettled);
   const [dragOver, setDragOver] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -40,11 +44,18 @@ export function BatchUpload({
   const [activeClientId, setActiveClientId] = useState<string | null>(null);
 
   useEffect(() => {
+    onBatchSettledRef.current = onBatchSettled;
+  }, [onBatchSettled]);
+
+  useEffect(() => {
     if (!activeBatchId) return;
     const sub = subscribeBatchProgress(activeBatchId, {
       onProgress: (event) => setProgress(event),
       onError: (message) => setSseWarning(message),
-      onComplete: (event) => setProgress(event),
+      onComplete: (event) => {
+        setProgress(event);
+        onBatchSettledRef.current?.(event);
+      },
     });
     return () => sub.close();
   }, [activeBatchId]);
@@ -57,8 +68,8 @@ export function BatchUpload({
       if (readOnly) {
         setError({
           code: 'IMPERSONATION_READ_ONLY',
-            message:
-              'Upload bloqueado: perfil sem permissão de escrita ou sessão em modo somente leitura.',
+          message:
+            'Upload bloqueado: perfil sem permissão de escrita ou sessão em modo somente leitura.',
           correlationId: 'ui-read-only',
           status: 403,
         });
@@ -125,8 +136,8 @@ export function BatchUpload({
             Upload de lote
           </h2>
           <p className="mt-1 text-xs text-text3">
-            Aceita `.xml` ou `.zip` (até 5.000 XMLs). Resposta `202` com
-            progresso via SSE.
+            Aceita arquivos .xml ou .zip (até 5.000 XMLs). O envio responde 202
+            e o progresso atualiza em tempo real.
           </p>
         </div>
       </div>
