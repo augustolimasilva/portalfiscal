@@ -564,6 +564,31 @@ describe('PostgreSQL RLS isolation', () => {
     }
   });
 
+  it('rejeita client RLS de outro tenant dentro da mesma AsyncLocalStorage', async () => {
+    const rlsA = createRlsPrismaClient(app, {
+      mode: 'TENANT',
+      tenantId: tenantAId,
+    });
+    const rlsB = createRlsPrismaClient(app, {
+      mode: 'TENANT',
+      tenantId: tenantBId,
+    });
+
+    await expect(
+      rlsA.$transaction(async () => {
+        await rlsB.client.findMany();
+      }),
+    ).rejects.toThrow(/RLS tenant mismatch/);
+
+    await expect(
+      withTenantTransaction(app, tenantAId, async () => {
+        return withTenantTransaction(app, tenantBId, async (tx) => {
+          return tx.client.findMany();
+        });
+      }),
+    ).rejects.toThrow(/RLS tenant mismatch/);
+  });
+
   it('UPDATE e DELETE em audit_logs são bloqueados para app_user; INSERT continua permitido', async () => {
     await expect(
       withTenantTransaction(app, tenantAId, async (tx) => {

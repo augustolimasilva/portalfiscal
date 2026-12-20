@@ -4,18 +4,35 @@ import { Prisma, PrismaClient } from '@prisma/client';
 
 export type RlsContext = { mode: 'TENANT'; tenantId: string };
 
+export type RlsTransactionStore = {
+  tx: Prisma.TransactionClient;
+  tenantId: string;
+};
+
 type ModelDelegate = Record<
   string,
   (operationArgs: unknown) => Promise<unknown>
 >;
 
-const txStorage = new AsyncLocalStorage<Prisma.TransactionClient>();
+const txStorage = new AsyncLocalStorage<RlsTransactionStore>();
+
+export function getActiveRlsTransaction(): RlsTransactionStore | undefined {
+  return txStorage.getStore();
+}
 
 async function applyRlsConfig(
   tx: Prisma.TransactionClient,
   tenantId: string,
 ): Promise<void> {
   await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantId}, true)`;
+}
+
+function assertSameTenant(activeTenantId: string, requestedTenantId: string): void {
+  if (activeTenantId !== requestedTenantId) {
+    throw new Error(
+      `RLS tenant mismatch: transação ativa pertence ao tenant ${activeTenantId}, mas foi solicitado ${requestedTenantId}`,
+    );
+  }
 }
 
 function resolveModelOperation(
@@ -37,7 +54,8 @@ function resolveModelOperation(
 
 /**
  * Transação com contexto RLS (`SET LOCAL` via set_config(..., true)).
- * Propaga o client transacional em AsyncLocalStorage para reuso aninhado.
+ * Propaga `{ tx, tenantId }` em AsyncLocalStorage para reuso aninhado e
+ * rejeita misturar tenants distintos na mesma transação ativa.
  */
 type InteractiveTransactionOptions = {
   maxWait?: number;
@@ -51,14 +69,15 @@ export async function withTenantTransaction<T>(
   fn: (tx: Prisma.TransactionClient) => Promise<T>,
   options?: InteractiveTransactionOptions,
 ): Promise<T> {
-  const activeTx = txStorage.getStore();
-  if (activeTx) {
-    return fn(activeTx);
+  const active = txStorage.getStore();
+  if (active) {
+    assertSameTenant(active.tenantId, tenantId);
+    return fn(active.tx);
   }
 
   return prisma.$transaction(async (tx) => {
     await applyRlsConfig(tx, tenantId);
-    return txStorage.run(tx, () => fn(tx));
+    return txStorage.run({ tx, tenantId }, () => fn(tx));
   }, options);
 }
 
@@ -68,6 +87,7 @@ export async function withTenantTransaction<T>(
  * - `$allModels.$allOperations` reaproveita a transação ativa (ALS) ou abre
  *   `withTenantTransaction` (set_config + query na mesma conexão).
  * - `$transaction` interativo aplica RLS e rejeita batch em array.
+ * - Rejeita invocação de client RLS de outro tenant dentro de ALS ativo.
  *
  * O `tenantId` deve vir exclusivamente do contexto autenticado do backend
  * (JWT / sessão de impersonação), nunca de body/query/header arbitrário.
@@ -108,7 +128,7 @@ export function createRlsPrismaClient(prisma: PrismaClient, ctx: RlsContext) {
         return withTenantTransaction(
           prisma,
           tenantId,
-          async (rawTx) => txStorage.run(rawTx, () => callback(rawTx)),
+          async (rawTx) => callback(rawTx),
           options,
         );
       },
@@ -116,9 +136,10 @@ export function createRlsPrismaClient(prisma: PrismaClient, ctx: RlsContext) {
     query: {
       $allModels: {
         async $allOperations({ model, operation, args }) {
-          const activeTx = txStorage.getStore();
-          if (activeTx) {
-            return resolveModelOperation(activeTx, model, operation)(args);
+          const active = txStorage.getStore();
+          if (active) {
+            assertSameTenant(active.tenantId, tenantId);
+            return resolveModelOperation(active.tx, model, operation)(args);
           }
 
           return withTenantTransaction(prisma, tenantId, async (tx) => {

@@ -4,12 +4,22 @@ import {
   Module,
   NestModule,
 } from '@nestjs/common';
+import { APP_FILTER } from '@nestjs/core';
 import { LoggerModule } from 'nestjs-pino';
 import { randomUUID } from 'node:crypto';
 
+import { AuthCommonModule } from './common/auth/auth-common.module';
 import { CorrelationIdMiddleware } from './common/correlation-id.middleware';
+import { CryptoModule } from './common/crypto/crypto.module';
+import { ApiExceptionFilter } from './common/errors/api-exception.filter';
 import { HealthController } from './common/health.controller';
 import { PrismaModule } from './common/prisma/prisma.module';
+import { AuditLogModule } from './modules/audit-log/audit-log.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { ClientsModule } from './modules/clients/clients.module';
+import { ImpersonationModule } from './modules/impersonation/impersonation.module';
+import { SecurityPlaceholdersModule } from './modules/security-placeholders/security-placeholders.module';
+import { TenantsModule } from './modules/tenants/tenants.module';
 
 @Module({
   imports: [
@@ -54,8 +64,22 @@ import { PrismaModule } from './common/prisma/prisma.module';
     }),
     BullModule.registerQueue({ name: 'xml-ingest' }),
     PrismaModule,
+    CryptoModule,
+    AuthCommonModule,
+    AuditLogModule,
+    AuthModule,
+    TenantsModule,
+    ClientsModule,
+    ImpersonationModule,
+    SecurityPlaceholdersModule,
   ],
   controllers: [HealthController],
+  providers: [
+    {
+      provide: APP_FILTER,
+      useClass: ApiExceptionFilter,
+    },
+  ],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
