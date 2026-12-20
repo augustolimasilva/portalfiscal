@@ -112,6 +112,7 @@ describe('Sprint 2 — Auth hardening, ingestão e Pareto E2E', () => {
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
     process.env.RTC_ENGINE_MODE = 'mock';
+    process.env.AI_GATEWAY_MODE = 'mock';
     process.env.STORAGE_MODE = 'local';
     process.env.ENCRYPTION_MASTER_KEY =
       process.env.ENCRYPTION_MASTER_KEY ??

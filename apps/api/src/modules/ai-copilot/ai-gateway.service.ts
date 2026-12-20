@@ -31,7 +31,15 @@ export function resolveAiGatewayMode(): 'mock' | 'live' {
   const raw = (process.env.AI_GATEWAY_MODE ?? '').toLowerCase().trim();
   if (raw === 'mock') return 'mock';
   if (raw === 'live') return 'live';
-  if (process.env.NODE_ENV === 'test') return 'mock';
+  // Sem chaves externas e fora de produção: mock seguro (testes/CI/dev).
+  if (process.env.NODE_ENV !== 'production') {
+    const hasAnyKey = Boolean(
+      process.env.OPENAI_API_KEY ||
+        process.env.ANTHROPIC_API_KEY ||
+        process.env.XAI_API_KEY,
+    );
+    if (!hasAnyKey) return 'mock';
+  }
   return 'live';
 }
 

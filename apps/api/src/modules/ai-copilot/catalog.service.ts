@@ -1,6 +1,5 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import {
-  CRC_DISCLAIMER,
   ErrorCodes,
   type ApproveCatalogSuggestionRequest,
   type ClassifyCclasstribRequest,
@@ -120,13 +119,12 @@ export class CatalogService {
           backoff: { type: 'exponential', delay: 2_000 },
         },
       );
+      const fiscal = await this.rag.requireFiscalMeta(user.tenantId);
       return {
         accepted: true,
         jobId: String(job.id),
         catalogCount: catalogIds.length,
-        meta: {
-          disclaimer: CRC_DISCLAIMER,
-        },
+        meta: fiscal,
       };
     }
 

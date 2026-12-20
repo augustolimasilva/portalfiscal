@@ -51,6 +51,14 @@ export class AiCopilotService {
       piiContext: this.piiFromClient(client),
     });
 
+    this.rag.assertNoMonetaryDivergence(
+      {
+        riskBrl: finding.riskBrl.toFixed(2),
+        detailsJson: finding.detailsJson,
+      },
+      explained.data,
+    );
+
     await this.prisma.withTenant(user.tenantId, async (tx) => {
       await tx.fiscalFinding.update({
         where: { id: finding.id },

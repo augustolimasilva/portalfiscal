@@ -387,7 +387,7 @@ export class RagPipelineService {
     return { data: result.data, meta };
   }
 
-  private assertNoMonetaryDivergence(source: unknown, llmOutput: unknown): void {
+  assertNoMonetaryDivergence(source: unknown, llmOutput: unknown): void {
     const allowed = extractDeterministicNumbers(source);
     const text = collectLlmOutputText(llmOutput);
     const divergences = findDivergentMoneyOrPercent(text, allowed);
