@@ -28,7 +28,7 @@ export const clientsApi = {
   },
 
   listAssignments(clientId: string, signal?: AbortSignal) {
-    return apiRequest<{ data: ClientAssignment[] }>(
+    return apiRequest<ClientAssignment[]>(
       `/api/clients/${clientId}/assignments`,
       { signal },
     );

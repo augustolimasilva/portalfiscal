@@ -10,6 +10,7 @@ export function CrcDisclaimerBlock({
   disclaimer = CRC_DISCLAIMER,
   className = '',
 }: CrcDisclaimerBlockProps) {
+  const text = disclaimer.trim() ? disclaimer : CRC_DISCLAIMER;
   return (
     <p
       data-testid="crc-disclaimer"
@@ -20,7 +21,7 @@ export function CrcDisclaimerBlock({
         .filter(Boolean)
         .join(' ')}
     >
-      {disclaimer}
+      {text}
     </p>
   );
 }

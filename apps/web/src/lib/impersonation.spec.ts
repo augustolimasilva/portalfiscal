@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import type { AuthMeResponse } from '@/lib/api/types';
 
-import { isReadOnlySession } from './impersonation';
+import {
+  canMutateBatches,
+  canUpdateFindingStatus,
+  isReadOnlySession,
+} from './impersonation';
 
 function me(
   impersonation?: AuthMeResponse['impersonation'],
@@ -60,5 +64,13 @@ describe('isReadOnlySession (#21)', () => {
         }),
       ),
     ).toBe(true);
+  });
+
+  it('bloqueia upload e PATCH de status para VIEWER', () => {
+    const viewer = me();
+    viewer.user.role = 'VIEWER';
+    expect(canMutateBatches(viewer)).toBe(false);
+    expect(canUpdateFindingStatus(viewer)).toBe(false);
+    expect(canMutateBatches(me())).toBe(true);
   });
 });

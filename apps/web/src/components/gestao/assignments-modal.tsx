@@ -29,31 +29,33 @@ export function AssignmentsModal({
 }: AssignmentsModalProps) {
   const titleId = useId();
   const queryClient = useQueryClient();
-  const [clientId, setClientId] = useState(clients[0]?.id ?? '');
+  const [clientId, setClientId] = useState('');
+  const activeClientId = clientId || clients[0]?.id || '';
   const analysts = users.filter(
     (user) => user.role === 'FISCAL_ANALYST' && user.active,
   );
 
   const assignmentsQuery = useQuery({
-    queryKey: queryKeys.clientAssignments(tenantId, clientId),
-    queryFn: ({ signal }) => clientsApi.listAssignments(clientId, signal),
-    enabled: open && Boolean(clientId),
+    queryKey: queryKeys.clientAssignments(tenantId, activeClientId),
+    queryFn: ({ signal }) => clientsApi.listAssignments(activeClientId, signal),
+    enabled: open && Boolean(activeClientId),
   });
 
   const assignMutation = useMutation({
-    mutationFn: (userId: string) => clientsApi.assign(clientId, userId),
+    mutationFn: (userId: string) => clientsApi.assign(activeClientId, userId),
     onSuccess: async () => {
       await queryClient.invalidateQueries({
-        queryKey: queryKeys.clientAssignments(tenantId, clientId),
+        queryKey: queryKeys.clientAssignments(tenantId, activeClientId),
       });
     },
   });
 
   const unassignMutation = useMutation({
-    mutationFn: (userId: string) => clientsApi.unassign(clientId, userId),
+    mutationFn: (userId: string) =>
+      clientsApi.unassign(activeClientId, userId),
     onSuccess: async () => {
       await queryClient.invalidateQueries({
-        queryKey: queryKeys.clientAssignments(tenantId, clientId),
+        queryKey: queryKeys.clientAssignments(tenantId, activeClientId),
       });
     },
   });
@@ -61,7 +63,7 @@ export function AssignmentsModal({
   if (!open) return null;
 
   const assignedIds = new Set(
-    (assignmentsQuery.data?.data ?? []).map((row) => row.userId),
+    (assignmentsQuery.data ?? []).map((row) => row.userId),
   );
   const mutationError =
     assignMutation.error ?? unassignMutation.error ?? null;
@@ -100,7 +102,7 @@ export function AssignmentsModal({
             Estabelecimento
             <select
               className="mt-1 min-h-touch w-full rounded-md border border-border2 bg-surface2 px-3 text-sm text-text"
-              value={clientId}
+              value={activeClientId}
               onChange={(event) => setClientId(event.target.value)}
             >
               {clients.map((client) => (
@@ -145,7 +147,7 @@ export function AssignmentsModal({
                           readOnly ||
                           assignMutation.isPending ||
                           unassignMutation.isPending ||
-                          !clientId
+                          !activeClientId
                         }
                         onClick={() => {
                           if (assigned) {

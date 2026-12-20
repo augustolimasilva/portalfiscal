@@ -83,7 +83,7 @@ export function LegalBasisPanel({
           <Button
             type="button"
             variant="ghost"
-            className="px-3 desktop:hidden"
+            className="px-3"
             onClick={onClose}
           >
             Fechar
@@ -204,7 +204,8 @@ export function LegalBasisPanel({
             <h3 className="text-sm font-semibold text-text">Status do achado</h3>
             {readOnly ? (
               <p className="text-xs text-amber">
-                Alteração de status bloqueada em sessão somente leitura.
+                Alteração de status bloqueada: perfil sem permissão de escrita ou
+            sessão somente leitura.
               </p>
             ) : null}
             <div className="flex flex-wrap gap-2">

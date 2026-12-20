@@ -18,7 +18,7 @@ import {
   formatCnpj,
   isValidCompetence,
 } from '@/lib/format';
-import { isReadOnlySession } from '@/lib/impersonation';
+import { canMutateBatches, isReadOnlySession } from '@/lib/impersonation';
 import { batchStatusLabel } from '@/lib/pareto-ui';
 
 type ClientesViewProps = {
@@ -32,6 +32,7 @@ export function ClientesView({
 }: ClientesViewProps) {
   const tenantId = me.tenant.id;
   const readOnly = isReadOnlySession(me);
+  const uploadLocked = !canMutateBatches(me);
   const queryClient = useQueryClient();
   const [competence, setCompetence] = useState(
     initialCompetence && isValidCompetence(initialCompetence)
@@ -166,7 +167,7 @@ export function ClientesView({
           <BatchUpload
             clientId={effectiveClientId}
             competence={competence}
-            readOnly={readOnly}
+            readOnly={uploadLocked}
             onUploaded={() => {
               void queryClient.invalidateQueries({
                 queryKey: ['batches', tenantId],

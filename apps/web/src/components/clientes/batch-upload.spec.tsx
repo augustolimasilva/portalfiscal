@@ -32,7 +32,9 @@ describe('BatchUpload (#21)', () => {
       />,
     );
 
-    expect(screen.getByTestId('upload-read-only')).toBeInTheDocument();
+    expect(screen.getByTestId('upload-read-only')).toHaveTextContent(
+      /Upload desabilitado/,
+    );
     expect(
       screen.getByRole('button', { name: /Selecionar arquivo/i }),
     ).toBeDisabled();

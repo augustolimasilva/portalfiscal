@@ -57,8 +57,8 @@ export function BatchUpload({
       if (readOnly) {
         setError({
           code: 'IMPERSONATION_READ_ONLY',
-          message:
-            'Upload bloqueado: sessão de impersonação em modo somente leitura.',
+            message:
+              'Upload bloqueado: perfil sem permissão de escrita ou sessão em modo somente leitura.',
           correlationId: 'ui-read-only',
           status: 403,
         });
@@ -136,7 +136,8 @@ export function BatchUpload({
           data-testid="upload-read-only"
           className="rounded-md border border-amber bg-[color:var(--amber-soft)] px-3 py-2 text-sm text-amber"
         >
-          Upload desabilitado em sessão somente leitura.
+          Upload desabilitado: perfil sem permissão de escrita ou sessão
+          somente leitura.
         </p>
       ) : null}
 

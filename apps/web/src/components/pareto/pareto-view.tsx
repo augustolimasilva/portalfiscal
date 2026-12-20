@@ -23,7 +23,10 @@ import {
   formatPercent,
   isValidCompetence,
 } from '@/lib/format';
-import { isReadOnlySession } from '@/lib/impersonation';
+import {
+  canUpdateFindingStatus,
+  isReadOnlySession,
+} from '@/lib/impersonation';
 import {
   countSemaphores,
   findingSeverityLabel,
@@ -45,6 +48,7 @@ export function ParetoView({
 }: ParetoViewProps) {
   const tenantId = me.tenant.id;
   const readOnly = isReadOnlySession(me);
+  const statusLocked = !canUpdateFindingStatus(me);
   const queryClient = useQueryClient();
 
   const [competence, setCompetence] = useState(
@@ -456,10 +460,10 @@ export function ParetoView({
               clientRow={selectedClientRow}
               open={panelOpen}
               onClose={() => setPanelOpen(false)}
-              readOnly={readOnly}
+              readOnly={statusLocked}
               statusUpdating={statusMutation.isPending}
               onStatusChange={(nextStatus) => {
-                if (readOnly || !selectedFinding) return;
+                if (statusLocked || !selectedFinding) return;
                 statusMutation.mutate({
                   findingId: selectedFinding.id,
                   status: nextStatus,
