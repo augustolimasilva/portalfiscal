@@ -499,6 +499,111 @@ describe('Sprint 2 — Auth hardening, ingestão e Pareto E2E', () => {
       }
     }, 90_000);
 
+    it('enviNFe com 2 NFe heterogêneas audita cada nota isoladamente (GREEN vs MISSING_IBSCBS)', async () => {
+      const keyGreen = '35260111222333000181550010000000021000000001';
+      const keyCritical = '35260111222333000181550010000000021000000002';
+      expect(keyGreen).toHaveLength(44);
+      expect(keyCritical).toHaveLength(44);
+
+      const nfeGreen = `
+  <NFe>
+    <infNFe Id="NFe${keyGreen}" versao="4.00">
+      <ide><cUF>35</cUF><cNF>00000001</cNF><mod>55</mod><serie>1</serie><nNF>1</nNF><dhEmi>2026-01-15T10:00:00-03:00</dhEmi><tpNF>1</tpNF></ide>
+      <emit><CNPJ>11222333000181</CNPJ><xNome>Emitente</xNome><CRT>3</CRT></emit>
+      <det nItem="1">
+        <prod><cProd>1</cProd><xProd>Conforme</xProd><NCM>22030000</NCM><CFOP>5102</CFOP><qCom>1.0000</qCom><vUnCom>1000.00</vUnCom><vProd>1000.00</vProd></prod>
+        <imposto>
+          <IBSCBS>
+            <CST>000</CST>
+            <cClassTrib>000001</cClassTrib>
+            <gIBSCBS>
+              <gIBSUF><vIBSUF>0.60</vIBSUF></gIBSUF>
+              <gIBSMun><vIBSMun>0.40</vIBSMun></gIBSMun>
+              <gCBS><vCBS>9.00</vCBS></gCBS>
+            </gIBSCBS>
+          </IBSCBS>
+        </imposto>
+      </det>
+      <total><ICMSTot><vNF>1000.00</vNF></ICMSTot></total>
+    </infNFe>
+  </NFe>`;
+
+      const nfeCritical = `
+  <NFe>
+    <infNFe Id="NFe${keyCritical}" versao="4.00">
+      <ide><cUF>35</cUF><cNF>00000002</cNF><mod>55</mod><serie>1</serie><nNF>2</nNF><dhEmi>2026-01-15T11:00:00-03:00</dhEmi><tpNF>1</tpNF></ide>
+      <emit><CNPJ>11222333000181</CNPJ><xNome>Emitente</xNome><CRT>3</CRT></emit>
+      <det nItem="1">
+        <prod><cProd>2</cProd><xProd>Sem IBSCBS</xProd><NCM>22030000</NCM><CFOP>5102</CFOP><qCom>1.0000</qCom><vUnCom>1000.00</vUnCom><vProd>1000.00</vProd></prod>
+        <imposto></imposto>
+      </det>
+      <total><ICMSTot><vNF>1000.00</vNF></ICMSTot></total>
+    </infNFe>
+  </NFe>`;
+
+      const envi = `<?xml version="1.0" encoding="UTF-8"?>
+<enviNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+  <idLote>1</idLote>
+  ${nfeGreen}
+  ${nfeCritical}
+</enviNFe>`;
+
+      const upload = await request(app.getHttpServer())
+        .post('/api/batches/upload')
+        .set('Cookie', cookieHeader(ownerCookies))
+        .field('clientId', assignedClientId)
+        .field('competence', '2026-02')
+        .attach('file', Buffer.from(envi, 'utf8'), 'lote-envi.xml')
+        .expect(202);
+
+      const done = await waitForBatch(app, ownerCookies, upload.body.batchId);
+      expect(['COMPLETED', 'PARTIAL_ERROR']).toContain(done.status);
+
+      const invoices = await admin.invoice.findMany({
+        where: { tenantId, accessKey44: { in: [keyGreen, keyCritical] } },
+        include: { items: true, findings: true },
+      });
+      expect(invoices).toHaveLength(2);
+
+      const green = invoices.find((i) => i.accessKey44 === keyGreen);
+      const critical = invoices.find((i) => i.accessKey44 === keyCritical);
+      expect(green).toBeTruthy();
+      expect(critical).toBeTruthy();
+
+      expect(green!.items[0]?.declaredCbsBrl.toFixed(2)).toBe('9.00');
+      expect(green!.items[0]?.declaredIbsBrl.toFixed(2)).toBe('1.00');
+      expect(
+        green!.findings.filter((f) =>
+          ['OPEN', 'IN_REVIEW', 'MANUAL_REVIEW'].includes(f.status),
+        ),
+      ).toHaveLength(0);
+
+      const missing = critical!.findings.filter(
+        (f) =>
+          f.code === 'MISSING_IBSCBS_GROUP' &&
+          ['OPEN', 'IN_REVIEW', 'MANUAL_REVIEW'].includes(f.status),
+      );
+      expect(missing.length).toBeGreaterThan(0);
+      expect(missing[0]?.severity).toBe('CRITICAL');
+
+      const findingsApi = await request(app.getHttpServer())
+        .get('/api/pareto/findings')
+        .query({ competence: '2026-02', pageSize: 100 })
+        .set('Cookie', cookieHeader(ownerCookies))
+        .expect(200);
+
+      const paretoCritical = findingsApi.body.data.filter(
+        (f: { invoiceId: string; code: string }) =>
+          f.invoiceId === critical!.id && f.code === 'MISSING_IBSCBS_GROUP',
+      );
+      expect(paretoCritical.length).toBeGreaterThan(0);
+
+      const paretoGreenNoise = findingsApi.body.data.filter(
+        (f: { invoiceId: string }) => f.invoiceId === green!.id,
+      );
+      expect(paretoGreenNoise).toHaveLength(0);
+    }, 90_000);
+
     it('VIEWER não faz upload; analista fora da carteira recebe CLIENT_NOT_ASSIGNED', async () => {
       viewerEmail = `s2-viewer-${suffix}@example.com`;
       const invite = await request(app.getHttpServer())

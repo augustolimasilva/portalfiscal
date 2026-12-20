@@ -9,7 +9,7 @@ import type { TaxRegimeKind } from '../fiscal-engine/fiscal-engine.types';
 import { BatchProgressService } from './batch-progress.service';
 import type { RtcAuditJobData } from './ingestion.service';
 import { StorageService } from './storage.service';
-import { parseFiscalXml } from './xml-parser';
+import { parseFiscalXmlDocuments } from './xml-parser';
 
 @Processor('rtc-audit', {
   concurrency: 8,
@@ -59,7 +59,15 @@ export class RtcAuditProcessor extends WorkerHost {
 
     const xmlBuffer = await this.storage.getObject(invoice.r2XmlKey);
     const xmlText = xmlBuffer.toString('utf8');
-    const parsed = parseFiscalXml(xmlText);
+    const documents = parseFiscalXmlDocuments(xmlText);
+    const parsed = documents.find(
+      (doc) => doc.accessKey44 === invoice.accessKey44,
+    );
+    if (!parsed) {
+      throw new Error(
+        `Documento fiscal ${invoice.accessKey44} não encontrado no XML armazenado (${documents.length} NFe(s) no envelope)`,
+      );
+    }
 
     const audit = await this.engine.auditInvoice({
       accessKey44: invoice.accessKey44,
