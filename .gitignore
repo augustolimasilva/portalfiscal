@@ -14,3 +14,6 @@ uploads/
 *.log
 *.tsbuildinfo
 .DS_Store
+packages/database/src/generated/
+apps/web/.next/
+apps/api/dist/

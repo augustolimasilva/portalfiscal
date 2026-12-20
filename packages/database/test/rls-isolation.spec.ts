@@ -1,0 +1,385 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import {
+  PrismaClient,
+  createRlsPrismaClient,
+  withTenantTransaction,
+} from '../src/index';
+
+const databaseUrl = process.env.DATABASE_URL;
+const migrationUrl = process.env.DATABASE_MIGRATION_URL;
+
+if (!databaseUrl) {
+  throw new Error('DATABASE_URL (app_user) is required for RLS isolation tests');
+}
+
+if (!migrationUrl) {
+  throw new Error(
+    'DATABASE_MIGRATION_URL (postgres) is required for RLS isolation tests',
+  );
+}
+
+function sha256(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+describe('PostgreSQL RLS isolation', () => {
+  const admin = new PrismaClient({
+    datasources: { db: { url: migrationUrl } },
+  });
+  const app = new PrismaClient({
+    datasources: { db: { url: databaseUrl } },
+  });
+
+  const planId = randomUUID();
+  const tenantAId = randomUUID();
+  const tenantBId = randomUUID();
+  const clientAId = randomUUID();
+  const clientBId = randomUUID();
+  const invoiceAId = randomUUID();
+  const invoiceBId = randomUUID();
+  const userAId = randomUUID();
+  const userBId = randomUUID();
+  const auditAId = randomUUID();
+  const auditBId = randomUUID();
+  const auditGlobalId = randomUUID();
+
+  const emailA = `owner-a-${tenantAId.slice(0, 8)}@example.com`;
+  const emailB = `owner-b-${tenantBId.slice(0, 8)}@example.com`;
+  const refreshHashA = sha256(`refresh-a-${tenantAId}`);
+  const inviteHashB = sha256(`invite-b-${tenantBId}`);
+
+  beforeAll(async () => {
+    await admin.$connect();
+    await app.$connect();
+
+    await admin.plan.create({
+      data: {
+        id: planId,
+        code: `starter-${planId.slice(0, 8)}`,
+        name: 'Starter Test',
+        priceCents: 9900,
+        maxClients: 10,
+        maxXmlsMonth: 1000,
+        maxAiCredits: 100,
+      },
+    });
+
+    await admin.tenant.createMany({
+      data: [
+        {
+          id: tenantAId,
+          cnpj: '11111111000191',
+          name: 'Escritorio A',
+          slug: `escritorio-a-${tenantAId.slice(0, 8)}`,
+          planId,
+        },
+        {
+          id: tenantBId,
+          cnpj: '22222222000172',
+          name: 'Escritorio B',
+          slug: `escritorio-b-${tenantBId.slice(0, 8)}`,
+          planId,
+        },
+      ],
+    });
+
+    await admin.tenantUser.createMany({
+      data: [
+        {
+          id: userAId,
+          tenantId: tenantAId,
+          email: emailA,
+          name: 'Owner A',
+          role: 'TENANT_OWNER',
+          passwordHash: 'argon2-hash-a',
+          refreshTokenHash: refreshHashA,
+        },
+        {
+          id: userBId,
+          tenantId: tenantBId,
+          email: emailB,
+          name: 'Owner B',
+          role: 'TENANT_OWNER',
+          passwordHash: 'argon2-hash-b',
+          inviteTokenHash: inviteHashB,
+          inviteExpiresAt: new Date(Date.now() + 48 * 60 * 60 * 1000),
+        },
+      ],
+    });
+
+    await admin.client.createMany({
+      data: [
+        {
+          id: clientAId,
+          tenantId: tenantAId,
+          cnpj: '33333333000153',
+          razaoSocial: 'Cliente A LTDA',
+          taxRegime: 'LUCRO_PRESUMIDO',
+        },
+        {
+          id: clientBId,
+          tenantId: tenantBId,
+          cnpj: '44444444000134',
+          razaoSocial: 'Cliente B LTDA',
+          taxRegime: 'SIMPLES_NACIONAL',
+        },
+      ],
+    });
+
+    await admin.invoice.createMany({
+      data: [
+        {
+          id: invoiceAId,
+          tenantId: tenantAId,
+          clientId: clientAId,
+          accessKey44: '1'.repeat(44),
+          docType: 'NFE',
+          direction: 'OUTBOUND',
+          competence: '2026-01',
+          issuedAt: new Date('2026-01-15T12:00:00.000Z'),
+          issuerCnpj: '33333333000153',
+          totalAmountBrl: '100.00',
+          r2XmlKey: 'xmls/a.xml',
+        },
+        {
+          id: invoiceBId,
+          tenantId: tenantBId,
+          clientId: clientBId,
+          accessKey44: '2'.repeat(44),
+          docType: 'NFE',
+          direction: 'OUTBOUND',
+          competence: '2026-01',
+          issuedAt: new Date('2026-01-16T12:00:00.000Z'),
+          issuerCnpj: '44444444000134',
+          totalAmountBrl: '200.00',
+          r2XmlKey: 'xmls/b.xml',
+        },
+      ],
+    });
+
+    await admin.auditLog.createMany({
+      data: [
+        {
+          id: auditAId,
+          actorType: 'TENANT_USER',
+          actorId: userAId,
+          tenantId: tenantAId,
+          action: 'LOGIN_SUCCESS',
+        },
+        {
+          id: auditBId,
+          actorType: 'TENANT_USER',
+          actorId: userBId,
+          tenantId: tenantBId,
+          action: 'LOGIN_SUCCESS',
+        },
+        {
+          id: auditGlobalId,
+          actorType: 'SYSTEM',
+          actorId: 'system',
+          tenantId: null,
+          action: 'PLATFORM_BOOT',
+        },
+      ],
+    });
+  });
+
+  afterAll(async () => {
+    await admin.auditLog.deleteMany({
+      where: { id: { in: [auditAId, auditBId, auditGlobalId] } },
+    });
+    await admin.invoice.deleteMany({
+      where: { id: { in: [invoiceAId, invoiceBId] } },
+    });
+    await admin.client.deleteMany({
+      where: { id: { in: [clientAId, clientBId] } },
+    });
+    await admin.tenantUser.deleteMany({
+      where: { id: { in: [userAId, userBId] } },
+    });
+    await admin.tenant.deleteMany({
+      where: { id: { in: [tenantAId, tenantBId] } },
+    });
+    await admin.plan.deleteMany({ where: { id: planId } });
+
+    await app.$disconnect();
+    await admin.$disconnect();
+  });
+
+  it('app_user não é SUPERUSER nem possui BYPASSRLS', async () => {
+    const rows = await app.$queryRaw<
+      Array<{ rolname: string; rolsuper: boolean; rolbypassrls: boolean }>
+    >`
+      SELECT rolname, rolsuper, rolbypassrls
+      FROM pg_roles
+      WHERE rolname = 'app_user'
+    `;
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.rolsuper).toBe(false);
+    expect(rows[0]?.rolbypassrls).toBe(false);
+  });
+
+  it('Tenant A nunca lê registros do Tenant B sem filtro where', async () => {
+    const rlsA = createRlsPrismaClient(app, {
+      mode: 'TENANT',
+      tenantId: tenantAId,
+    });
+
+    const [clients, invoices, audits, users] = await Promise.all([
+      rlsA.client.findMany(),
+      rlsA.invoice.findMany(),
+      rlsA.auditLog.findMany(),
+      rlsA.tenantUser.findMany(),
+    ]);
+
+    expect(clients.map((row) => row.id)).toEqual([clientAId]);
+    expect(invoices.map((row) => row.id)).toEqual([invoiceAId]);
+    expect(audits.map((row) => row.id)).toEqual([auditAId]);
+    expect(users.map((row) => row.id)).toEqual([userAId]);
+    expect(audits.some((row) => row.id === auditGlobalId)).toBe(false);
+  });
+
+  it('Tenant B nunca lê registros do Tenant A sem filtro where', async () => {
+    const rlsB = createRlsPrismaClient(app, {
+      mode: 'TENANT',
+      tenantId: tenantBId,
+    });
+
+    const [clients, invoices, audits] = await Promise.all([
+      rlsB.client.findMany(),
+      rlsB.invoice.findMany(),
+      rlsB.auditLog.findMany(),
+    ]);
+
+    expect(clients.map((row) => row.id)).toEqual([clientBId]);
+    expect(invoices.map((row) => row.id)).toEqual([invoiceBId]);
+    expect(audits.map((row) => row.id)).toEqual([auditBId]);
+  });
+
+  it('sem contexto de tenant, nenhuma linha operacional é retornada', async () => {
+    const clients = await app.client.findMany();
+    const invoices = await app.invoice.findMany();
+    const audits = await app.auditLog.findMany();
+    const usersByEmail = await app.tenantUser.findMany({
+      where: { email: emailA },
+    });
+
+    expect(clients).toHaveLength(0);
+    expect(invoices).toHaveLength(0);
+    expect(audits).toHaveLength(0);
+    expect(usersByEmail).toHaveLength(0);
+  });
+
+  it('WITH CHECK rejeita insert com tenant_id de outro tenant', async () => {
+    await expect(
+      withTenantTransaction(app, tenantAId, async (tx) => {
+        await tx.client.create({
+          data: {
+            tenantId: tenantBId,
+            cnpj: '55555555000115',
+            razaoSocial: 'Intruso',
+            taxRegime: 'MEI',
+          },
+        });
+      }),
+    ).rejects.toThrow();
+  });
+
+  it('PLATFORM_ADMIN lê logs dos dois tenants e o log global', async () => {
+    const adminClient = createRlsPrismaClient(app, { mode: 'PLATFORM_ADMIN' });
+    const audits = await adminClient.auditLog.findMany({
+      where: { id: { in: [auditAId, auditBId, auditGlobalId] } },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    expect(audits.map((row) => row.id).sort()).toEqual(
+      [auditAId, auditBId, auditGlobalId].sort(),
+    );
+  });
+
+  it('UPDATE e DELETE em audit_logs são bloqueados para app_user; INSERT continua permitido', async () => {
+    await expect(
+      withTenantTransaction(app, tenantAId, async (tx) => {
+        await tx.auditLog.update({
+          where: { id: auditAId },
+          data: { action: 'TAMPERED' },
+        });
+      }),
+    ).rejects.toThrow(/permission denied|denied for table audit_logs/i);
+
+    await expect(
+      withTenantTransaction(app, tenantAId, async (tx) => {
+        await tx.auditLog.delete({
+          where: { id: auditAId },
+        });
+      }),
+    ).rejects.toThrow(/permission denied|denied for table audit_logs/i);
+
+    const inserted = await withTenantTransaction(app, tenantAId, async (tx) => {
+      return tx.auditLog.create({
+        data: {
+          actorType: 'TENANT_USER',
+          actorId: userAId,
+          tenantId: tenantAId,
+          action: 'LOGIN_SUCCESS',
+        },
+      });
+    });
+
+    expect(inserted.tenantId).toBe(tenantAId);
+
+    // Limpeza com o usuário de migration (postgres); app_user nunca pode DELETE.
+    await admin.auditLog.deleteMany({ where: { id: inserted.id } });
+  });
+
+  it('funções SECURITY DEFINER de login/refresh/invite funcionam com app_user', async () => {
+    const byEmail = await app.$queryRaw<
+      Array<{
+        id: string;
+        tenant_id: string;
+        password_hash: string | null;
+        role: string;
+        status: string;
+      }>
+    >`SELECT * FROM auth_lookup_tenant_user_by_email(${emailA})`;
+
+    expect(byEmail).toHaveLength(1);
+    expect(byEmail[0]?.id).toBe(userAId);
+    expect(byEmail[0]?.tenant_id).toBe(tenantAId);
+    expect(byEmail[0]?.role).toBe('TENANT_OWNER');
+    expect(byEmail[0]?.status).toBe('ACTIVE');
+
+    const byRefresh = await app.$queryRaw<
+      Array<{
+        id: string;
+        tenant_id: string;
+        email: string;
+        role: string;
+        status: string;
+      }>
+    >`SELECT * FROM auth_lookup_tenant_user_by_refresh_token_hash(${refreshHashA})`;
+
+    expect(byRefresh).toHaveLength(1);
+    expect(byRefresh[0]?.id).toBe(userAId);
+    expect(byRefresh[0]?.email).toBe(emailA);
+
+    const byInvite = await app.$queryRaw<
+      Array<{
+        id: string;
+        tenant_id: string;
+        email: string;
+        role: string;
+        invite_expires_at: Date | null;
+        status: string;
+      }>
+    >`SELECT * FROM auth_lookup_tenant_user_by_invite_token_hash(${inviteHashB})`;
+
+    expect(byInvite).toHaveLength(1);
+    expect(byInvite[0]?.id).toBe(userBId);
+    expect(byInvite[0]?.tenant_id).toBe(tenantBId);
+    expect(byInvite[0]?.email).toBe(emailB);
+  });
+});

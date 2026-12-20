@@ -1,0 +1,129 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: fp_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: saas_fiscal
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d saas_fiscal"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: fp_redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Nota (2026): as imagens oficiais `minio/minio` e `minio/mc` foram removidas do
+  # Docker Hub (edição community agora é source-only). Usamos o mirror drop-in
+  # `pgsty/minio` + `pgsty/mc`, mantendo API S3-compatível, portas e buckets.
+  minio:
+    image: pgsty/minio:latest
+    container_name: fp_minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  minio-init:
+    image: pgsty/mc:latest
+    depends_on:
+      minio:
+        condition: service_started
+    # Usa network_mode: host para criar buckets via porta publicada no loopback.
+    # Isso evita falhas quando a bridge Docker do ambiente bloqueia tráfego
+    # container→container (comum em VMs/cloud agents).
+    network_mode: host
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+          if mc alias set local http://127.0.0.1:9000 minioadmin minioadmin; then
+            break
+          fi
+          sleep 2
+        done
+        mc mb --ignore-existing local/fiscal-xmls
+        mc mb --ignore-existing local/fiscal-reports
+        mc ls local/
+        exit 0
+
+  # Sidecar 1: Calculadora RTC Oficial — Regime Regular (Java 25 + SQLite)
+  # Exposto apenas em loopback (127.0.0.1). JARs oficiais ainda não versionados —
+  # use o profile `rtc` quando os artefatos estiverem em infra/docker/rtc-*/.
+  # Sprint 0 não depende dos sidecars (usados a partir da Sprint 2).
+  rtc-regular:
+    profiles: ["rtc"]
+    build:
+      context: ./docker/rtc-regular
+      dockerfile: Dockerfile
+    container_name: fp_rtc_regular
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8081
+      JAVA_OPTS: "-Xms256m -Xmx1024m"
+    ports:
+      - "127.0.0.1:8081:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+
+  # Sidecar 2: Calculadora RTC Oficial — Simples Nacional
+  # Exposto apenas em loopback (127.0.0.1).
+  rtc-simples:
+    profiles: ["rtc"]
+    build:
+      context: ./docker/rtc-simples
+      dockerfile: Dockerfile
+    container_name: fp_rtc_simples
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8082
+      JAVA_OPTS: "-Xms256m -Xmx768m"
+    ports:
+      - "127.0.0.1:8082:8082"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8082/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+
+volumes:
+  pg_data:
+  redis_data:
+  minio_data:
