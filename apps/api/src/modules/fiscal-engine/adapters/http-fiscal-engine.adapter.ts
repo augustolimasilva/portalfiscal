@@ -8,8 +8,11 @@ import type {
   CatalogTablesPayload,
   FiscalEnginePort,
   RegimeGeralItemInput,
+  RegimeGeralOptions,
   RegimeGeralResult,
   RtcVersionInfo,
+  SimplesNacionalInput,
+  SimplesNacionalResult,
   XsdValidationResult,
 } from '../fiscal-engine.types';
 
@@ -25,10 +28,25 @@ const PATHS = {
   fundamentacoes: '/fundamentacoes-legais',
 } as const;
 
+/** Docs oficiais: POST /api/calculadora/simples-nacional no sidecar rtc-simples. */
+const SIMPLES_PATHS = {
+  calcular: [
+    '/api/calculadora/simples-nacional',
+    '/calculadora/simples-nacional',
+  ],
+  versao: [
+    '/api/calculadora/dados-abertos/versao',
+    '/calculadora/dados-abertos/versao',
+    '/dados-abertos/versao',
+  ],
+} as const;
+
 export class HttpFiscalEngineAdapter implements FiscalEnginePort {
   constructor(
     private readonly regularBaseUrl: string,
     private readonly timeoutMs: number,
+    private readonly simplesBaseUrl: string = process.env.RTC_SIMPLES_BASE_URL ??
+      'http://127.0.0.1:8082',
   ) {}
 
   async validateXml(xmlContent: string): Promise<XsdValidationResult> {
@@ -62,6 +80,7 @@ export class HttpFiscalEngineAdapter implements FiscalEnginePort {
 
   async calculateRegimeGeral(
     items: RegimeGeralItemInput[],
+    options?: RegimeGeralOptions,
   ): Promise<RegimeGeralResult> {
     const started = Date.now();
     const payload = await this.requestJson<{
@@ -76,7 +95,12 @@ export class HttpFiscalEngineAdapter implements FiscalEnginePort {
         aliquotaIbs?: string | number;
       }>;
       itens?: Array<Record<string, string | number>>;
-    }>('POST', PATHS.regimeGeral, { items });
+    }>('POST', PATHS.regimeGeral, {
+      items,
+      ...(options?.referenceYear != null
+        ? { referenceYear: options.referenceYear, ano: options.referenceYear }
+        : {}),
+    });
 
     const rawItems = payload.items ?? payload.itens ?? [];
     return {
@@ -94,6 +118,49 @@ export class HttpFiscalEngineAdapter implements FiscalEnginePort {
           item.calcIbsRate ?? item.aliquotaIbs ?? '0',
         ),
       })),
+      latencyMs: Date.now() - started,
+    };
+  }
+
+  async calculateSimplesNacional(
+    input: SimplesNacionalInput,
+  ): Promise<SimplesNacionalResult> {
+    const started = Date.now();
+    const payload = await this.requestJsonWithFallback<{
+      dasBrl?: string | number;
+      das?: string | number;
+      valorDas?: string | number;
+      cbsSnBrl?: string | number;
+      ibsSnBrl?: string | number;
+      creditoB2bBrl?: string | number;
+      custoB2bBrl?: string | number;
+      resultadoBrl?: string | number;
+      resultado?: string | number;
+      aliquotaEfetivaDas?: string | number;
+      pCbsSn?: string | number;
+      pIbsSn?: string | number;
+      versaoApp?: string;
+      engineVersion?: string;
+    }>(this.simplesBaseUrl, 'POST', SIMPLES_PATHS.calcular, input);
+
+    const version =
+      payload.engineVersion ??
+      payload.versaoApp ??
+      (await this.getSimplesVersion()).versaoApp;
+
+    return {
+      dasBrl: toMoney(payload.dasBrl ?? payload.das ?? payload.valorDas ?? '0'),
+      cbsSnBrl: toMoney(payload.cbsSnBrl ?? '0'),
+      ibsSnBrl: toMoney(payload.ibsSnBrl ?? '0'),
+      creditoB2bBrl: toMoney(payload.creditoB2bBrl ?? '0'),
+      custoB2bBrl: toMoney(payload.custoB2bBrl ?? '0'),
+      resultadoBrl: toMoney(payload.resultadoBrl ?? payload.resultado ?? '0'),
+      aliquotaEfetivaDas: String(
+        payload.aliquotaEfetivaDas ?? input.aliquotaEfetivaDas,
+      ),
+      pCbsSn: String(payload.pCbsSn ?? input.pCbsSn),
+      pIbsSn: String(payload.pIbsSn ?? input.pIbsSn),
+      engineVersion: version,
       latencyMs: Date.now() - started,
     };
   }
@@ -122,6 +189,34 @@ export class HttpFiscalEngineAdapter implements FiscalEnginePort {
       dataVersaoDb: (version.dataVersaoDb ?? '1970-01-01').slice(0, 10),
       checksumSha256: createHash('sha256').update(consolidated).digest('hex'),
     };
+  }
+
+  async getSimplesVersion(): Promise<RtcVersionInfo> {
+    try {
+      const version = await this.requestJsonWithFallback<{
+        versaoApp?: string;
+        versaoDb?: string;
+        dataVersaoDb?: string;
+      }>(this.simplesBaseUrl, 'GET', SIMPLES_PATHS.versao);
+      const consolidated = JSON.stringify({
+        versaoApp: version.versaoApp ?? '',
+        versaoDb: version.versaoDb ?? '',
+        dataVersaoDb: version.dataVersaoDb ?? '',
+      });
+      return {
+        versaoApp: version.versaoApp ?? 'unknown',
+        versaoDb: version.versaoDb ?? 'unknown',
+        dataVersaoDb: (version.dataVersaoDb ?? '1970-01-01').slice(0, 10),
+        checksumSha256: createHash('sha256').update(consolidated).digest('hex'),
+      };
+    } catch {
+      return {
+        versaoApp: 'unknown',
+        versaoDb: 'unknown',
+        dataVersaoDb: '1970-01-01',
+        checksumSha256: '0'.repeat(64),
+      };
+    }
   }
 
   async fetchCatalogTables(): Promise<CatalogTablesPayload> {
@@ -158,15 +253,49 @@ export class HttpFiscalEngineAdapter implements FiscalEnginePort {
     };
   }
 
+  private async requestJsonWithFallback<T>(
+    baseUrl: string,
+    method: 'GET' | 'POST',
+    paths: readonly string[],
+    body?: unknown,
+  ): Promise<T> {
+    let lastError: unknown;
+    for (const path of paths) {
+      try {
+        return await this.requestJson<T>(method, path, body, baseUrl);
+      } catch (error) {
+        lastError = error;
+        const status =
+          error instanceof ApiException &&
+          error.details &&
+          typeof error.details === 'object' &&
+          'status' in error.details
+            ? Number((error.details as { status?: number }).status)
+            : undefined;
+        if (status !== 404) {
+          throw error;
+        }
+      }
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new ApiException(
+          ErrorCodes.RTC_ENGINE_UNAVAILABLE,
+          'Sidecar RTC Simples indisponível',
+          HttpStatus.BAD_GATEWAY,
+        );
+  }
+
   private async requestJson<T>(
     method: 'GET' | 'POST',
     path: string,
     body?: unknown,
+    baseUrl: string = this.regularBaseUrl,
   ): Promise<T> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
-      const response = await fetch(`${this.regularBaseUrl}${path}`, {
+      const response = await fetch(`${baseUrl}${path}`, {
         method,
         headers: {
           Accept: 'application/json',

@@ -27,6 +27,7 @@
     "bullmq": "^5.53.2",
     "cookie-parser": "^1.4.7",
     "decimal.js": "^10.6.0",
+    "exceljs": "^4.4.0",
     "fast-xml-parser": "^5.12.1",
     "ioredis": "^6.2.0",
     "jsonwebtoken": "^9.0.3",

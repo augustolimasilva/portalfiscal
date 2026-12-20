@@ -11,7 +11,12 @@ import type {
   CatalogTablesPayload,
   EngineFinding,
   FiscalEnginePort,
+  RegimeGeralItemInput,
+  RegimeGeralOptions,
+  RegimeGeralResult,
   RtcVersionInfo,
+  SimplesNacionalInput,
+  SimplesNacionalResult,
   XsdValidationResult,
 } from './fiscal-engine.types';
 import {
@@ -40,8 +45,10 @@ export class FiscalEngineService implements OnModuleInit {
 
     const baseUrl =
       process.env.RTC_REGULAR_BASE_URL ?? 'http://127.0.0.1:8081';
+    const simplesUrl =
+      process.env.RTC_SIMPLES_BASE_URL ?? 'http://127.0.0.1:8082';
     const timeoutMs = Number(process.env.RTC_TIMEOUT_MS ?? 15_000);
-    this.adapter = new HttpFiscalEngineAdapter(baseUrl, timeoutMs);
+    this.adapter = new HttpFiscalEngineAdapter(baseUrl, timeoutMs, simplesUrl);
   }
 
   /** Exposto para testes unitários. */
@@ -62,8 +69,25 @@ export class FiscalEngineService implements OnModuleInit {
     return this.adapter.getVersion();
   }
 
+  getSimplesVersion(): Promise<RtcVersionInfo> {
+    return this.adapter.getSimplesVersion();
+  }
+
   fetchCatalogTables(): Promise<CatalogTablesPayload> {
     return this.adapter.fetchCatalogTables();
+  }
+
+  calculateRegimeGeral(
+    items: RegimeGeralItemInput[],
+    options?: RegimeGeralOptions,
+  ): Promise<RegimeGeralResult> {
+    return this.adapter.calculateRegimeGeral(items, options);
+  }
+
+  calculateSimplesNacional(
+    input: SimplesNacionalInput,
+  ): Promise<SimplesNacionalResult> {
+    return this.adapter.calculateSimplesNacional(input);
   }
 
   /**

@@ -21,7 +21,9 @@ import { ClientsModule } from './modules/clients/clients.module';
 import { FiscalEngineModule } from './modules/fiscal-engine/fiscal-engine.module';
 import { ImpersonationModule } from './modules/impersonation/impersonation.module';
 import { IngestionModule } from './modules/ingestion/ingestion.module';
+import { PricingModule } from './modules/pricing/pricing.module';
 import { SecurityPlaceholdersModule } from './modules/security-placeholders/security-placeholders.module';
+import { SimplesSimModule } from './modules/simples-sim/simples-sim.module';
 import { TenantsModule } from './modules/tenants/tenants.module';
 
 @Module({
@@ -76,6 +78,8 @@ import { TenantsModule } from './modules/tenants/tenants.module';
     TenantsModule,
     ClientsModule,
     ImpersonationModule,
+    PricingModule,
+    SimplesSimModule,
     SecurityPlaceholdersModule,
   ],
   controllers: [HealthController],

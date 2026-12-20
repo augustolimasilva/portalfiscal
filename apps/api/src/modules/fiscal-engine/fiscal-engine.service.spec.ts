@@ -12,6 +12,8 @@ import type {
   RegimeGeralItemInput,
   RegimeGeralResult,
   RtcVersionInfo,
+  SimplesNacionalInput,
+  SimplesNacionalResult,
   XsdValidationResult,
 } from './fiscal-engine.types';
 import { ApiException } from '../../common/errors/api.exception';
@@ -242,9 +244,36 @@ class HttpStubAdapter implements FiscalEnginePort {
     };
   }
 
+  async calculateSimplesNacional(
+    _input: SimplesNacionalInput,
+  ): Promise<SimplesNacionalResult> {
+    return {
+      dasBrl: '0.00',
+      cbsSnBrl: '0.00',
+      ibsSnBrl: '0.00',
+      creditoB2bBrl: '0.00',
+      custoB2bBrl: '0.00',
+      resultadoBrl: '0.00',
+      aliquotaEfetivaDas: '0',
+      pCbsSn: '0',
+      pIbsSn: '0',
+      engineVersion: 'stub',
+      latencyMs: 1,
+    };
+  }
+
   async getVersion(): Promise<RtcVersionInfo> {
     return {
       versaoApp: 'stub',
+      versaoDb: 'stub',
+      dataVersaoDb: '2026-01-01',
+      checksumSha256: '0'.repeat(64),
+    };
+  }
+
+  async getSimplesVersion(): Promise<RtcVersionInfo> {
+    return {
+      versaoApp: 'stub-simples',
       versaoDb: 'stub',
       dataVersaoDb: '2026-01-01',
       checksumSha256: '0'.repeat(64),
