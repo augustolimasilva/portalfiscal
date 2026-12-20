@@ -378,10 +378,13 @@ describe('Sprint 2 — Auth hardening, ingestão e Pareto E2E', () => {
 
   describe('#19 ingestão XML + workers + SSE', () => {
     it('upload XML retorna 202 e processa com dedupe', async () => {
-      accessKey = `3526011122233300018155001000000001${suffix.slice(0, 7)}`.slice(
-        0,
+      // Chave 100% numérica (44 dígitos) — letras do UUID quebrariam a chave fiscal.
+      const numericSuffix = suffix.replace(/\D/g, '').padEnd(8, '0').slice(0, 8);
+      accessKey = `35260111222333000181550010000000${numericSuffix}`.padEnd(
         44,
-      ).padEnd(44, '0');
+        '0',
+      );
+      expect(accessKey).toMatch(/^\d{44}$/);
 
       const xml = buildXml({
         accessKey44: accessKey,
@@ -431,6 +434,69 @@ describe('Sprint 2 — Auth hardening, ingestão e Pareto E2E', () => {
       });
       expect(findings.length).toBeGreaterThan(0);
       expect(findings.every((f) => f.fiscalRuleVersionId)).toBe(true);
+    }, 90_000);
+
+    it('duas chaves com mesmo prefixo não colidem na deduplicação e preservam zeros fiscais', async () => {
+      const prefix = '35260111222333000181';
+      const keyA = `${prefix}550010000000011000000001`;
+      const keyB = `${prefix}550010000000011000000002`;
+      expect(keyA).toHaveLength(44);
+      expect(keyB).toHaveLength(44);
+      expect(keyA.slice(0, 20)).toBe(keyB.slice(0, 20));
+
+      const buildReal = (accessKey44: string) => `<?xml version="1.0" encoding="UTF-8"?>
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+  <NFe>
+    <infNFe Id="NFe${accessKey44}" versao="4.00">
+      <ide><cUF>35</cUF><cNF>00000001</cNF><mod>55</mod><serie>1</serie><nNF>1</nNF><dhEmi>2026-01-15T10:00:00-03:00</dhEmi><tpNF>1</tpNF></ide>
+      <emit><CNPJ>01234567000189</CNPJ><xNome>Emitente</xNome><CRT>3</CRT></emit>
+      <det nItem="1">
+        <prod><cProd>1</cProd><xProd>Item</xProd><NCM>01012100</NCM><CFOP>5102</CFOP><qCom>1.0000</qCom><vUnCom>1000.00</vUnCom><vProd>1000.00</vProd></prod>
+        <imposto><IBSCBS><CST>000</CST><cClassTrib>000001</cClassTrib><gIBSCBS><vCBS>9.00</vCBS><vIBS>1.00</vIBS></gIBSCBS></IBSCBS></imposto>
+      </det>
+      <total><ICMSTot><vNF>1000.00</vNF></ICMSTot></total>
+    </infNFe>
+  </NFe>
+  <protNFe><infProt><chNFe>${accessKey44}</chNFe><cStat>100</cStat></infProt></protNFe>
+</nfeProc>`;
+
+      const uploadA = await request(app.getHttpServer())
+        .post('/api/batches/upload')
+        .set('Cookie', cookieHeader(ownerCookies))
+        .field('clientId', assignedClientId)
+        .field('competence', '2026-01')
+        .attach('file', Buffer.from(buildReal(keyA), 'utf8'), 'nfe-a.xml')
+        .expect(202);
+      const doneA = await waitForBatch(app, ownerCookies, uploadA.body.batchId);
+      expect(['COMPLETED', 'PARTIAL_ERROR']).toContain(doneA.status);
+
+      const uploadB = await request(app.getHttpServer())
+        .post('/api/batches/upload')
+        .set('Cookie', cookieHeader(ownerCookies))
+        .field('clientId', assignedClientId)
+        .field('competence', '2026-01')
+        .attach('file', Buffer.from(buildReal(keyB), 'utf8'), 'nfe-b.xml')
+        .expect(202);
+      const doneB = await waitForBatch(app, ownerCookies, uploadB.body.batchId);
+      expect(['COMPLETED', 'PARTIAL_ERROR']).toContain(doneB.status);
+
+      const invoices = await admin.invoice.findMany({
+        where: { tenantId, accessKey44: { in: [keyA, keyB] } },
+        include: { items: true },
+        orderBy: { accessKey44: 'asc' },
+      });
+      expect(invoices).toHaveLength(2);
+      expect(invoices.map((i) => i.accessKey44).sort()).toEqual(
+        [keyA, keyB].sort(),
+      );
+      for (const invoice of invoices) {
+        expect(invoice.accessKey44).toMatch(/^\d{44}$/);
+        expect(invoice.accessKey44.includes('e')).toBe(false);
+        expect(invoice.issuerCnpj).toBe('01234567000189');
+        expect(invoice.items[0]?.ncm).toBe('01012100');
+        expect(invoice.items[0]?.declaredCst).toBe('000');
+        expect(invoice.items[0]?.declaredCclasstrib).toBe('000001');
+      }
     }, 90_000);
 
     it('VIEWER não faz upload; analista fora da carteira recebe CLIENT_NOT_ASSIGNED', async () => {

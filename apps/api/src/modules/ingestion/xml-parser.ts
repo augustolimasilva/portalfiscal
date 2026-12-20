@@ -30,12 +30,19 @@ export type ParsedInvoice = {
   items: ParsedInvoiceItem[];
 };
 
+/**
+ * parseTagValue/parseAttributeValue = false evita que chaves de 44 dígitos
+ * (e códigos com zeros à esquerda: CST, cClassTrib, NCM, CNPJ) virem Number
+ * e percam precisão / zeros (ex.: 3.526e+43, CST "000" → "0").
+ */
 const parser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: '@_',
   removeNSPrefix: true,
   trimValues: true,
   processEntities: false,
+  parseTagValue: false,
+  parseAttributeValue: false,
 });
 
 function assertNoDoctypeOrEntity(xmlContent: string): void {
@@ -58,20 +65,39 @@ function dig(obj: unknown, ...keys: string[]): unknown {
   return current;
 }
 
+/** Preserva literal textual (nunca Number → notação científica). */
 function text(value: unknown, fallback = ''): string {
   if (value == null) return fallback;
-  if (typeof value === 'string' || typeof value === 'number') {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'bigint') return value.toString();
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (typeof value === 'number') {
+    // Defesa: se algo ainda chegar como number, evita 3.52e+43
+    if (!Number.isFinite(value)) return fallback;
+    if (Number.isInteger(value) && Math.abs(value) >= 1e15) {
+      return value.toLocaleString('fullwide', { useGrouping: false });
+    }
     return String(value);
   }
   if (typeof value === 'object' && '#text' in (value as object)) {
-    return String((value as { '#text': unknown })['#text']);
+    return text((value as { '#text': unknown })['#text'], fallback);
   }
   return fallback;
 }
 
 function money(value: unknown): string {
-  const n = Number(text(value, '0').replace(',', '.'));
+  const raw = text(value, '0').replace(',', '.');
+  const n = Number(raw);
   return Number.isFinite(n) ? n.toFixed(2) : '0.00';
+}
+
+function finiteNumber(value: unknown, fallback: number): number {
+  const n = Number(text(value, String(fallback)));
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function digitsOnly(value: unknown): string {
+  return text(value).replace(/\D/g, '');
 }
 
 /**
@@ -105,9 +131,9 @@ export function parseFiscalXml(xmlContent: string): ParsedInvoice {
   const prot = dig(root, 'nfeProc', 'protNFe', 'infProt') ?? {};
 
   const accessKey44 =
-    text(dig(prot, 'chNFe')) ||
-    text(dig(infNFe, '@_Id')).replace(/^NFe/i, '') ||
-    text(dig(ide, 'cNF')).padStart(44, '0').slice(0, 44);
+    digitsOnly(dig(prot, 'chNFe')) ||
+    digitsOnly(text(dig(infNFe, '@_Id')).replace(/^NFe/i, '')) ||
+    digitsOnly(dig(ide, 'cNF')).padStart(44, '0').slice(0, 44);
 
   if (!/^\d{44}$/.test(accessKey44)) {
     throw new Error(`Chave de acesso inválida: ${accessKey44}`);
@@ -148,7 +174,7 @@ export function parseFiscalXml(xmlContent: string): ParsedInvoice {
     );
 
     return {
-      itemNumber: Number(text(dig(det, '@_nItem'), String(index + 1))),
+      itemNumber: finiteNumber(dig(det, '@_nItem'), index + 1),
       productCode: text(dig(prod, 'cProd')) || undefined,
       xProd: text(dig(prod, 'xProd'), 'ITEM'),
       ncm: text(dig(prod, 'NCM'), '00000000').padStart(8, '0').slice(0, 8),
@@ -165,24 +191,33 @@ export function parseFiscalXml(xmlContent: string): ParsedInvoice {
   });
 
   const declaredCbs = items
-    .reduce((acc, item) => acc + Number(item.declaredCbsBrl), 0)
+    .reduce((acc, item) => {
+      const n = Number(item.declaredCbsBrl);
+      return acc + (Number.isFinite(n) ? n : 0);
+    }, 0)
     .toFixed(2);
   const declaredIbs = items
-    .reduce((acc, item) => acc + Number(item.declaredIbsBrl), 0)
+    .reduce((acc, item) => {
+      const n = Number(item.declaredIbsBrl);
+      return acc + (Number.isFinite(n) ? n : 0);
+    }, 0)
     .toFixed(2);
 
-  const crt = Number(text(dig(emit, 'CRT'), '0')) || undefined;
+  const crtRaw = finiteNumber(dig(emit, 'CRT'), 0);
+  const crt = crtRaw > 0 ? crtRaw : undefined;
 
   return {
     accessKey44,
     docType,
     direction: 'OUTBOUND',
     issuedAt: Number.isNaN(issuedAt.getTime()) ? new Date() : issuedAt,
-    issuerCnpj: text(dig(emit, 'CNPJ'), '00000000000000')
-      .replace(/\D/g, '')
+    issuerCnpj: digitsOnly(dig(emit, 'CNPJ') || '00000000000000')
       .padStart(14, '0')
       .slice(0, 14),
-    recipientCnpj: text(dig(dest, 'CNPJ')).replace(/\D/g, '') || undefined,
+    recipientCnpj: (() => {
+      const digits = digitsOnly(dig(dest, 'CNPJ'));
+      return digits.length > 0 ? digits : undefined;
+    })(),
     totalAmountBrl: money(
       dig(total, 'ICMSTot', 'vNF') ?? dig(total, 'vNF') ?? '0',
     ),
@@ -211,14 +246,20 @@ export function parseFiscalXml(xmlContent: string): ParsedInvoice {
 
 function parseSimulado(node: unknown): ParsedInvoice {
   const n = node as Record<string, unknown>;
-  const accessKey44 = text(n.accessKey44 ?? n.chNFe).padStart(44, '0').slice(0, 44);
+  const accessKey44 = digitsOnly(n.accessKey44 ?? n.chNFe)
+    .padStart(44, '0')
+    .slice(0, 44);
+  if (!/^\d{44}$/.test(accessKey44)) {
+    throw new Error(`Chave de acesso inválida: ${accessKey44}`);
+  }
+
   const items = asArray(n.item ?? n.items).map((raw, index) => {
     const item = raw as Record<string, unknown>;
     const hasIbscbsGroup =
       text(item.hasIbscbsGroup, 'true') !== 'false' &&
       item.hasIbscbsGroup !== false;
     return {
-      itemNumber: Number(text(item.itemNumber, String(index + 1))),
+      itemNumber: finiteNumber(item.itemNumber, index + 1),
       productCode: text(item.productCode) || undefined,
       xProd: text(item.xProd, 'ITEM'),
       ncm: text(item.ncm, '22030000').padStart(8, '0').slice(0, 8),
@@ -240,12 +281,15 @@ function parseSimulado(node: unknown): ParsedInvoice {
     docType: 'NFE',
     direction: 'OUTBOUND',
     issuedAt: new Date(text(n.issuedAt, new Date().toISOString())),
-    issuerCnpj: text(n.issuerCnpj, '11111111000191').replace(/\D/g, ''),
-    recipientCnpj: text(n.recipientCnpj).replace(/\D/g, '') || undefined,
+    issuerCnpj: digitsOnly(n.issuerCnpj || '11111111000191'),
+    recipientCnpj: (() => {
+      const digits = digitsOnly(n.recipientCnpj);
+      return digits.length > 0 ? digits : undefined;
+    })(),
     totalAmountBrl: money(n.totalAmountBrl),
     declaredCbsBrl: money(n.declaredCbsBrl),
     declaredIbsBrl: money(n.declaredIbsBrl),
-    crt: Number(text(n.crt, '3')) || 3,
+    crt: finiteNumber(n.crt, 3) || 3,
     items,
   };
 }
