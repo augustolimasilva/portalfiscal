@@ -109,6 +109,50 @@ export async function apiRequest<T>(
   return payload as T;
 }
 
+type UploadOptions = {
+  signal?: AbortSignal;
+  skipRefresh?: boolean;
+  realm?: AuthRealm;
+};
+
+/**
+ * Upload multipart/form-data sem forçar Content-Type (boundary do browser).
+ * Usado por `POST /api/batches/upload` (resposta 202).
+ */
+export async function apiUpload<T>(
+  path: string,
+  formData: FormData,
+  options: UploadOptions = {},
+): Promise<T> {
+  const realm = options.realm ?? 'tenant';
+  const response = await fetch(path, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
+    body: formData,
+    signal: options.signal,
+  });
+
+  if (
+    response.status === 401 &&
+    !options.skipRefresh &&
+    !path.endsWith('/refresh')
+  ) {
+    const refreshed = await refreshSession(realm);
+    if (refreshed) {
+      return apiUpload<T>(path, formData, { ...options, skipRefresh: true });
+    }
+  }
+
+  const payload = await parseJson(response);
+
+  if (!response.ok) {
+    throw toApiError(response.status, payload);
+  }
+
+  return payload as T;
+}
+
 export function getLoginPath(realm: AuthRealm): string {
   return realm === 'platform' ? '/admin-login' : '/login';
 }
