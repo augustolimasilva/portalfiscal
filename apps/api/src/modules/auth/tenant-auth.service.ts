@@ -13,6 +13,7 @@ import {
   setTenantAuthCookies,
 } from '../../common/auth/auth-cookies';
 import type { TenantAuthContext, TenantRole } from '../../common/auth/auth.types';
+import { ChallengeJtiStore } from '../../common/auth/challenge-jti.store';
 import { PasswordService } from '../../common/auth/password.service';
 import { TokenService } from '../../common/auth/token.service';
 import { TotpService } from '../../common/auth/totp.service';
@@ -56,6 +57,7 @@ export class TenantAuthService {
     private readonly tokens: TokenService,
     private readonly totp: TotpService,
     private readonly auditLog: AuditLogService,
+    private readonly challengeJtiStore: ChallengeJtiStore,
   ) {}
 
   async register(
@@ -329,6 +331,8 @@ export class TenantAuthService {
       throw ApiException.unauthorized('Challenge token inválido');
     }
 
+    await this.assertTenantAllowsAuth(challenge.tenantId);
+
     const profile = await this.prisma.withTenant(
       challenge.tenantId,
       async (tx) => {
@@ -368,6 +372,15 @@ export class TenantAuthService {
       throw new ApiException(
         ErrorCodes.AUTH_TOTP_INVALID,
         'Código 2FA inválido',
+        HttpStatus.UNAUTHORIZED,
+      );
+    }
+
+    const consumed = await this.challengeJtiStore.consume(challenge.jti);
+    if (!consumed) {
+      throw new ApiException(
+        ErrorCodes.AUTH_CHALLENGE_REUSED,
+        'Challenge 2FA inválido ou já utilizado',
         HttpStatus.UNAUTHORIZED,
       );
     }
@@ -625,6 +638,8 @@ export class TenantAuthService {
         HttpStatus.BAD_REQUEST,
       );
     }
+
+    await this.assertTenantAllowsAuth(row.tenant_id);
 
     const passwordHash = await this.passwords.hash(input.password);
 

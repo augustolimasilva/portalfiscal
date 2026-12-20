@@ -1,0 +1,181 @@
+import {
+  CreateBucketCommand,
+  GetObjectCommand,
+  HeadBucketCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
+import { HttpStatus, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { ErrorCodes } from '@saas-fiscal/shared';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+import { ApiException } from '../../common/errors/api.exception';
+
+/**
+ * Storage S3-compatible (MinIO/R2) com fallback local para testes/dev
+ * quando STORAGE_MODE=local ou o endpoint S3 não estiver disponível.
+ */
+@Injectable()
+export class StorageService implements OnModuleInit {
+  private readonly logger = new Logger(StorageService.name);
+  private mode: 's3' | 'local' = 'local';
+  private client: S3Client | null = null;
+  private readonly bucket: string;
+  private readonly localRoot: string;
+
+  constructor() {
+    this.bucket = process.env.S3_BUCKET_XMLS ?? 'fiscal-xmls';
+    this.localRoot =
+      process.env.LOCAL_STORAGE_ROOT ?? '/tmp/saas-fiscal-storage';
+  }
+
+  async onModuleInit(): Promise<void> {
+    const forced = (process.env.STORAGE_MODE ?? '').toLowerCase();
+    if (forced === 'local') {
+      this.mode = 'local';
+      await mkdir(this.localRoot, { recursive: true });
+      this.logger.log(`Storage local em ${this.localRoot}`);
+      return;
+    }
+
+    const endpoint = process.env.S3_ENDPOINT;
+    if (!endpoint) {
+      this.mode = 'local';
+      await mkdir(this.localRoot, { recursive: true });
+      return;
+    }
+
+    this.client = new S3Client({
+      region: process.env.S3_REGION ?? 'us-east-1',
+      endpoint,
+      forcePathStyle: process.env.S3_FORCE_PATH_STYLE !== 'false',
+      credentials: {
+        accessKeyId: process.env.S3_ACCESS_KEY_ID ?? 'minioadmin',
+        secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? 'minioadmin',
+      },
+    });
+
+    try {
+      await this.client.send(new HeadBucketCommand({ Bucket: this.bucket }));
+      this.mode = 's3';
+      this.logger.log(`Storage S3 bucket=${this.bucket} endpoint=${endpoint}`);
+    } catch {
+      try {
+        await this.client.send(
+          new CreateBucketCommand({ Bucket: this.bucket }),
+        );
+        this.mode = 's3';
+      } catch (error) {
+        this.logger.warn(
+          `S3 indisponível, usando storage local: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+        this.mode = 'local';
+        this.client = null;
+        await mkdir(this.localRoot, { recursive: true });
+      }
+    }
+  }
+
+  async putObject(
+    key: string,
+    body: Buffer,
+    contentType: string,
+  ): Promise<string> {
+    this.assertSafeObjectKey(key);
+    if (this.mode === 's3' && this.client) {
+      try {
+        await this.client.send(
+          new PutObjectCommand({
+            Bucket: this.bucket,
+            Key: key,
+            Body: body,
+            ContentType: contentType,
+          }),
+        );
+        return key;
+      } catch (error) {
+        throw new ApiException(
+          ErrorCodes.STORAGE_ERROR,
+          'Falha ao gravar objeto no storage',
+          HttpStatus.BAD_GATEWAY,
+          { key, cause: error instanceof Error ? error.message : String(error) },
+        );
+      }
+    }
+
+    const full = this.resolveLocalPath(key);
+    await mkdir(path.dirname(full), { recursive: true });
+    await writeFile(full, body);
+    return key;
+  }
+
+  async getObject(key: string): Promise<Buffer> {
+    this.assertSafeObjectKey(key);
+    if (this.mode === 's3' && this.client) {
+      try {
+        const result = await this.client.send(
+          new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+        );
+        const bytes = await result.Body?.transformToByteArray();
+        if (!bytes) {
+          throw new Error('Objeto vazio');
+        }
+        return Buffer.from(bytes);
+      } catch (error) {
+        throw new ApiException(
+          ErrorCodes.STORAGE_ERROR,
+          'Falha ao ler objeto do storage',
+          HttpStatus.BAD_GATEWAY,
+          { key, cause: error instanceof Error ? error.message : String(error) },
+        );
+      }
+    }
+
+    const full = this.resolveLocalPath(key);
+    return readFile(full);
+  }
+
+  getMode(): 's3' | 'local' {
+    return this.mode;
+  }
+
+  private assertSafeObjectKey(key: string): void {
+    const normalized = key.replace(/\\/g, '/');
+    const tenantPrefixed =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\//i.test(
+        normalized,
+      );
+    if (
+      !normalized ||
+      normalized.includes('\0') ||
+      normalized.includes('..') ||
+      normalized.startsWith('/') ||
+      /^[a-zA-Z]:/.test(normalized) ||
+      !tenantPrefixed
+    ) {
+      throw new ApiException(
+        ErrorCodes.STORAGE_ERROR,
+        'Chave de storage inválida',
+        HttpStatus.BAD_REQUEST,
+        { key },
+      );
+    }
+  }
+
+  private resolveLocalPath(key: string): string {
+    const rootDir = path.resolve(this.localRoot, this.bucket);
+    const resolved = path.resolve(rootDir, key);
+    if (resolved !== rootDir && !resolved.startsWith(rootDir + path.sep)) {
+      throw new ApiException(
+        ErrorCodes.STORAGE_ERROR,
+        'Chave de storage fora do diretório permitido',
+        HttpStatus.BAD_REQUEST,
+        { key },
+      );
+    }
+    return resolved;
+  }
+}

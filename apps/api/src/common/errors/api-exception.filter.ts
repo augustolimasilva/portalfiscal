@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { createErrorEnvelope, ErrorCodes } from '@saas-fiscal/shared';
 import type { Response } from 'express';
+import { ZodError } from 'zod';
 
 import type { RequestWithCorrelation } from '../correlation-id.middleware';
 import { ApiException } from './api.exception';
@@ -43,6 +44,16 @@ export class ApiExceptionFilter implements ExceptionFilter {
         message = exception.message;
         details = exception.details;
       }
+    } else if (exception instanceof ZodError) {
+      status = HttpStatus.BAD_REQUEST;
+      code = ErrorCodes.VALIDATION_FAILED;
+      message = 'Dados de entrada inválidos';
+      details = {
+        issues: exception.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          message: issue.message,
+        })),
+      };
     } else if (exception instanceof HttpException) {
       status = exception.getStatus();
       const body = exception.getResponse();

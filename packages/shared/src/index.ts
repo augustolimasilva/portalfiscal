@@ -41,3 +41,28 @@ export {
   type InviteTenantUserRequest,
   type UpdateTenantSettingsRequest,
 } from './schemas/tenants';
+export {
+  batchProgressEventSchema,
+  batchSourceSchema,
+  batchStatusSchema,
+  listBatchesQuerySchema,
+  uploadBatchFieldsSchema,
+  uploadBatchResponseSchema,
+  type BatchProgressEvent,
+  type ListBatchesQuery,
+  type UploadBatchFields,
+  type UploadBatchResponse,
+} from './schemas/batches';
+export {
+  fiscalDisclaimerMetaSchema,
+  findingStatusUpdateSchema,
+  paretoFindingsQuerySchema,
+  paretoSummaryQuerySchema,
+  semaphoreSchema,
+  updateFindingStatusRequestSchema,
+  type FiscalDisclaimerMeta,
+  type ParetoFindingsQuery,
+  type ParetoSummaryQuery,
+  type Semaphore,
+  type UpdateFindingStatusRequest,
+} from './schemas/pareto';
