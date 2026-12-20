@@ -1,0 +1,84 @@
+---
+description: Arquitetura do monorepo SaaS Fiscal IBS/CBS (Next.js 15 App Router, NestJS, Prisma, PostgreSQL RLS, BullMQ, responsividade e dark mode)
+globs:
+  - "**/*"
+alwaysApply: true
+---
+
+# Regras de Arquitetura — SaaS Fiscal IBS/CBS (v1)
+
+## 1. Estrutura obrigatória do monorepo (Turborepo + pnpm workspaces)
+
+Nunca misture código de camadas diferentes fora da estrutura abaixo:
+
+```text
+saas-fiscal/
+├── apps/
+│   ├── web/                     # Next.js 15 (App Router, TypeScript strict, Tailwind CSS, shadcn/ui, TanStack Query)
+│   │   └── src/app/
+│   │       ├── (marketing)/     # Landing page pública (/), carrosséis, /validador
+│   │       ├── (auth)/          # Login, cadastro, aceite de convite, recuperação de senha, 2FA
+│   │       ├── (app)/           # Portal do escritório (/app/*): Visão Dono vs. Visão Analista
+│   │       └── (admin)/         # Backoffice/Mini-CRM interno (/admin/*)
+│   └── api/                     # NestJS (Monólito Modular + BullMQ Workers)
+│       └── src/
+│           ├── common/          # Guards, interceptors, decorators, crypto, logger Pino, erros padronizados
+│           └── modules/
+│               ├── auth/
+│               ├── admin-crm/
+│               ├── tenants/
+│               ├── clients/
+│               ├── ingestion/
+│               ├── fiscal-engine/
+│               ├── audit/
+│               ├── pricing/
+│               ├── simples-sim/
+│               ├── ai-copilot/
+│               ├── notifications/
+│               ├── reports/
+│               ├── public-api/
+│               ├── billing/
+│               └── audit-log/
+├── packages/
+│   ├── shared/                  # Schemas Zod, DTOs, enums compartilhados, constantes de erro e disclaimer CRC
+│   └── database/                # Prisma schema, migrations SQL (incluindo RLS), seeds e client com extensão RLS
+└── infra/
+    ├── docker/                  # Dockerfiles dos sidecars Java 25 (RTC Regular e RTC Simples)
+    └── docker-compose.yml       # Postgres 16, Redis 7, MinIO, Sidecar RTC Regular, Sidecar RTC Simples
+```
+
+## 2. Convenções TypeScript e qualidade de código
+
+- `strict: true`, `noUncheckedIndexedAccess: true` e `noImplicitOverride: true` obrigatórios em todos os `tsconfig.json`.
+- **Nunca use `any`**. Use tipos explícitos, generics ou `unknown` validado com **Zod** (`packages/shared`).
+- Valores monetários em APIs e cálculos devem usar precisão decimal controlada (`Decimal` do Prisma / centavos inteiros ou `decimal.js` no backend). Nunca acumule somatórios fiscais em `number` binário sem arredondamento explícito (ABNT/2 casas).
+- Todos os erros HTTP do backend devem retornar o envelope padrão:
+  `{ code: string, message: string, details?: unknown, correlationId: string }`.
+- Logs estruturados exclusivamente com **Pino** incluindo `correlationId`, `tenantId` (quando aplicável) e `userId` — **nunca** logue senhas, tokens JWT, API keys, XMLs completos com PII ou segredos descriptografados.
+
+## 3. Fronteiras modulares no NestJS
+
+- Cada módulo em `apps/api/src/modules/*` encapsula seus controllers, services, processors (BullMQ) e DTOs.
+- Comunicação entre módulos deve ocorrer apenas por Services exportados explicitamente no `@Module({ exports: [...] })` — nunca importe repositórios internos de outro módulo nem acesse tabelas de outro domínio saltando validações.
+- Controllers devem ser finos: validação de entrada (ZodValidationPipe), autorização (Guards + Decorators), chamada ao Service e retorno de DTO tipado.
+
+## 4. Regra rígida de processamento assíncrono (BullMQ)
+
+- **PROIBIDO** fazer parse pesado de lotes ZIP/XML, chamar os sidecars RTC em lote, chamar LLMs em lote, gerar PDFs white-label ou disparar WhatsApp/webhooks sincronamente dentro de um HTTP handler.
+- Todo lote de upload (`POST /api/batches/upload`), captura externa (`SIEG/Qive/Focus/Nuvem Fiscal`), auditoria RTC, classificação IA em massa, geração de relatório PDF e entrega de webhook **DEVE** enfileirar um job no **BullMQ** e responder `202 Accepted` com `batchId` / `jobId`.
+- Exceções síncronas permitidas apenas para:
+  - Validador gratuito unitário/pequeno (`/api/public/validator/xml`, máximo 20 XMLs, timeout rígido).
+  - Chamada unitária da API Pública (`POST /api/v1/audits/xml` de 1 XML).
+  - Simulações interativas unitárias de Precificação 2027 ou Simples vs. Regular com timeout curto.
+- O progresso de lotes deve ser exposto via **SSE** (`GET /api/batches/:id/events`) e fallback por polling (`GET /api/batches/:id`).
+
+## 5. Convenções Next.js 15 App Router, Responsividade e Dark Mode
+
+- Use Server Components por padrão; marque `"use client"` apenas em componentes interativos (formulários, tabelas com estado, sliders, carrosséis, drawers).
+- Use **TanStack Query** para estado servidor no cliente, sempre respeitando invalidação por `tenantId` e role.
+- **Dark mode é o tema padrão** (`data-theme="dark"` no `<html>`), com alternância opcional para `light` persistida sem flash de tema (FOUC). Siga exatamente os tokens CSS de `docs/04-frontend-ux-design-system.md`.
+- **Responsividade obrigatória em todas as telas** (`/`, `/auth`, `/app`, `/admin`):
+  - Breakpoints obrigatórios: Desktop (`>= 1280px`), Tablet (`768px–1279px`) e Mobile (`360px–767px`).
+  - Sidebar lateral vira **drawer recolhível** com botão hambúrguer abaixo de `1024px`.
+  - Tabelas fiscais densas devem usar container `overflow-x-auto` com coluna principal fixa ou alternar para **cards empilhados** no mobile — nunca causar overflow horizontal na página (`body`).
+  - Alvos de toque mínimos de `40px` em mobile.

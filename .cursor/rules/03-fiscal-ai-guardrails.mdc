@@ -1,0 +1,40 @@
+---
+description: Guardrails fiscais e de IA/LLM (Motor Determinístico RTC primeiro, RAG restrito, versionamento fiscal_rule_version_id, disclaimer CRC e ZDR)
+globs:
+  - "**/*"
+alwaysApply: true
+---
+
+# Guardrails Fiscais e de IA/LLM — SaaS Fiscal IBS/CBS
+
+## 1. Motor Determinístico Primeiro (Regra Anti-Alucinação)
+
+- **100% dos cálculos tributários** (alíquotas IBS/CBS, base de cálculo, valores em R$, validação XSD de XML, comparativo Simples Nacional vs. Regime Regular) devem ser executados exclusivamente pelos sidecars oficiais da Receita Federal em Docker:
+  - `calculadora-rtc-regime-regular` (`RTC_REGULAR_BASE_URL`)
+  - `calculadora-rtc-simples-nacional` (`RTC_SIMPLES_BASE_URL`)
+- **A LLM NUNCA calcula alíquotas, valores em reais, créditos tributários ou novo preço de venda.**
+- **A LLM NUNCA inventa código CST, `cClassTrib` ou artigo de lei.** Ela só pode selecionar, ordenar ou redigir explicações a partir de dados estruturados que o backend determinístico entregou no prompt.
+
+## 2. Pipeline RAG Fiscal Restrito (Obrigatório em todas as chamadas de IA)
+
+Toda chamada no `AiGatewayService` segue estritamente 5 passos:
+
+1. **Entrada determinística:** extrair `ncm`, `cfop`, `xProd`, `cst`, `cClassTrib` e resultado do sidecar RTC com `fiscal_rule_version_id`.
+2. **Conjunto fechado de candidatos:** consultar `fiscal_catalog_tables` / SQLite oficial da Receita filtrando pela vigência da competência. Se não houver candidatos válidos, **não chamar a LLM** — marcar diretamente para revisão manual.
+3. **Structured Outputs com JSON Schema estrito (Zod):** temperatura baixa (`<= 0.1`), exigindo resposta estritamente no schema tipado (código escolhido dentro do conjunto fechado, confiança `0–100`, explicação curta, `legalBasisId` existente na base).
+4. **Validação pós-resposta no backend:** rejeitar qualquer saída fora do schema, com `cClassTrib`/`CST` ausente na lista de candidatos enviada ou com artigo legal não encontrado na base oficial. Fazer no máximo 1 retry corretivo; se falhar novamente, marcar `MANUAL_REVIEW`.
+5. **Aprovação humana obrigatória:** nenhuma sugestão de IA altera automaticamente o catálogo do cliente ou dispara mensagem ao cliente final. A decisão só se efetiva após aprovação explícita do usuário do escritório gravada em `audit_logs`.
+
+## 3. Versionamento Fiscal e Blindagem Jurídica (CRC)
+
+- Todo registro em `fiscal_findings`, `pricing_simulations`, `simples_simulations`, `reports` e `ai_classification_cache` **DEVE** persistir `fiscal_rule_version_id` (referenciando a versão exata da Calculadora RTC + data das tabelas oficiais).
+- Toda tela com resultado fiscal/IA, todo PDF white-label e toda resposta JSON da API (incluindo `/api/v1/*`) **DEVE** carregar o metadado/disclaimer oficial exportado de `packages/shared`:
+  > *"Ferramenta auxiliar de apoio à gestão fiscal baseada nas tabelas públicas da Reforma Tributária (LC 214/2025). Os resultados e sugestões assistidas por IA não substituem a análise técnica e validação obrigatória do profissional de contabilidade (CRC)."*
+
+## 4. Privacidade (ZDR), Cache e Governança de Custos de IA
+
+- **Zero Data Retention / Zero Training:** configurar cabeçalhos/contas enterprise dos provedores (OpenAI, Anthropic, xAI) com política ZDR.
+- **Minimização de dados (PII stripping):** nunca enviar CNPJ, razão social, nome de pessoa física, chave de acesso completa ou dados de contato no prompt da LLM. Enviar apenas `xProd` sanitizado, `ncm`, `cfop`, candidatos oficiais e agregados numéricos anônimos.
+- **Cache obrigatório:** antes de chamar o provedor externo para classificação `cClassTrib`, consultar `ai_classification_cache` pela chave determinística `sha256(ncm + normalized_xprod + cfop + fiscal_rule_version_id)`. Quando `fiscal_rule_version_id` muda, o cache é invalidado automaticamente.
+- **Medição obrigatória:** toda execução (hit ou miss) grava em `ai_usage_logs` com `tenant_id`, `client_id` (quando aplicável, para visibilidade por estabelecimento no Backoffice), `feature`, `provider`, `model`, `tokens_in`, `tokens_out`, `credits`, `cache_hit` e `latency_ms`.
+- **Fallback e Circuit Breaker:** `AiGatewayService` implementa timeout rígido, retry com backoff e fallback automático `AI_PRIMARY_PROVIDER -> AI_FALLBACK_PROVIDER`, sem alterar o contrato Zod de resposta.
