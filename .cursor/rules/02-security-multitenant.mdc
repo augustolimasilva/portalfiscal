@@ -20,7 +20,12 @@ alwaysApply: true
 Toda tabela operacional do escritório possui `tenant_id UUID NOT NULL`. O isolamento deve ser garantido simultaneamente em 3 camadas:
 
 1. **Camada HTTP (NestJS Guard):** `TenantAuthGuard` extrai `tenantId` exclusivamente do JWT verificado (ou da sessão de impersonação validada) — **NUNCA** confie em `tenantId` enviado em body, query string ou header arbitrário pelo cliente.
-2. **Camada Banco (PostgreSQL RLS):** A conexão da aplicação usa o role `app_user` (sem `SUPERUSER` e sem `BYPASSRLS`). Toda query operacional passa por `createRlsPrismaClient` ou `withTenantTransaction`, que executam `set_config('app.tenant_id', ..., true)` e a query na **mesma** conexão, dentro de `$transaction(async (tx) => ...)`. `audit_logs` tem RLS: `SELECT` só com `tenant_id = current_setting('app.tenant_id')`, ou com `app.is_platform_admin = 'true'` no Backoffice; `INSERT` segue a mesma regra; `UPDATE`/`DELETE` permanecem revogados. Login por e-mail, antes de existir `tenant_id`, usa somente `auth_lookup_tenant_user_by_email(p_email)`.
+2. **Camada Banco (PostgreSQL RLS + 3 roles):**
+   - `postgres` (`DATABASE_MIGRATION_URL`): apenas DDL/migrations.
+   - `app_user` (`DATABASE_URL`): `NOSUPERUSER NOBYPASSRLS`, estritamente tenant-scoped. Toda query operacional passa por `createRlsPrismaClient` ou `withTenantTransaction`, que executam `set_config('app.tenant_id', ..., true)` e a query na **mesma** conexão, dentro de `$transaction(async (tx) => ...)` (com `AsyncLocalStorage` para atomicidade). **Não existe** `app.is_platform_admin`.
+   - `platform_user` (`DATABASE_PLATFORM_URL`): `NOSUPERUSER BYPASSRLS`, usado pelo `PlatformPrismaService` no Backoffice, cadastro, webhooks/billing globais e escrita em catálogos/cache.
+   - `audit_logs` é append-only (`SELECT`/`INSERT` apenas); `UPDATE`/`DELETE` são revogados.
+   - Login por e-mail, antes de existir `tenant_id`, usa somente `auth_lookup_tenant_user_by_email(p_email)`.
 3. **Camada Aplicação (Escopo explícito):** Todas as queries Prisma continuam incluindo `where: { tenantId }` como defesa em profundidade.
 
 ## 3. Regra obrigatória de carteira do Analista (`client_assignments`)
@@ -53,5 +58,5 @@ Toda tabela operacional do escritório possui `tenant_id UUID NOT NULL`. O isola
 
 ## 6. Trilha de Auditoria Imutável (`audit_logs`)
 
-- `audit_logs` é **append-only**: não exponha nem implemente `UPDATE` ou `DELETE` sobre ela na aplicação. RLS impede leitura cross-tenant: usuário de escritório só enxerga `tenant_id` do próprio escritório; eventos com `tenant_id` nulo são visíveis apenas no Backoffice.
+- `audit_logs` é **append-only**: não exponha nem implemente `UPDATE` ou `DELETE` sobre ela na aplicação. RLS impede leitura cross-tenant: usuário de escritório (`app_user`) só enxerga `tenant_id` do próprio escritório; eventos com `tenant_id` nulo e visão global ficam no `platform_user` (BYPASSRLS).
 - Grave obrigatoriamente: login/falha de login, criação/revogação de convite e API Key, alteração de `client_assignments`, aprovação/correção de `cClassTrib`, geração e envio de relatórios, confirmação de envio de WhatsApp, impersonação e reprocessamento de lotes no Backoffice.
