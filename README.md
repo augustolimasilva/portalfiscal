@@ -26,33 +26,17 @@ Todo o conteúdo está alinhado 100% aos requisitos funcionais **RF-01 a RF-24**
 
 ---
 
-## 2. Como instalar no seu repositório
+## 2. Como esta documentação entra no fluxo do Cursor
 
-### Opção A — Usando o arquivo `.zip` (recomendado)
-
-Na raiz do seu repositório vazio (ou recém-inicializado com `git init`):
-
-```bash
-unzip saas-fiscal-cursor-docs.zip -d .
-```
-
-Isso criará automaticamente `.cursor/rules/`, `docs/` e `README.md` na raiz do projeto.
-
-### Opção B — Copiando a pasta diretamente
-
-```bash
-cp -r /workspace/saas-fiscal-docs/.cursor ./
-cp -r /workspace/saas-fiscal-docs/docs ./
-cp /workspace/saas-fiscal-docs/README.md ./
-```
+A especificação v1 já está na raiz deste repositório (`.cursor/rules/`, `docs/` e este `README.md`).
 
 > **Como o Cursor usa esses arquivos:** Os 3 arquivos em `.cursor/rules/*.mdc` possuem `alwaysApply: true`, portanto o Cursor Agent carrega automaticamente as regras de arquitetura, segurança multi-tenant e guardrails fiscais/IA em toda conversa. Os arquivos em `docs/` são referenciados via `@docs/01-database-schema-rls.md`, `@docs/02-api-contracts.md`, etc., em cada sprint.
 
 ---
 
-## 3. Checklist de variáveis de ambiente (`.env.example`)
+## 3. Checklist de variáveis de ambiente
 
-Crie um arquivo `.env.example` na raiz e copie para `.env` localmente antes de iniciar a Sprint 0:
+A Sprint 0 cria `.env.example` na raiz a partir do checklist abaixo. Copie esse arquivo para `.env` localmente; `.env` e demais `.env.*` não devem ser commitados.
 
 ```dotenv
 # ==============================================================================

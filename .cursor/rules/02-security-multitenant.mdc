@@ -20,13 +20,13 @@ alwaysApply: true
 Toda tabela operacional do escritório possui `tenant_id UUID NOT NULL`. O isolamento deve ser garantido simultaneamente em 3 camadas:
 
 1. **Camada HTTP (NestJS Guard):** `TenantAuthGuard` extrai `tenantId` exclusivamente do JWT verificado (ou da sessão de impersonação validada) — **NUNCA** confie em `tenantId` enviado em body, query string ou header arbitrário pelo cliente.
-2. **Camada Banco (PostgreSQL RLS):** A conexão da aplicação usa o role `app_user` (sem `SUPERUSER` e sem `BYPASSRLS`). Toda query operacional roda dentro do wrapper Prisma que executa `SET LOCAL app.tenant_id = '<tenant_uuid>'` na transação antes da query.
+2. **Camada Banco (PostgreSQL RLS):** A conexão da aplicação usa o role `app_user` (sem `SUPERUSER` e sem `BYPASSRLS`). Toda query operacional roda dentro de `withTenantTransaction` / `withRlsContext`, que executa `set_config('app.tenant_id', ..., true)` na mesma transação interativa em que as queries usam o client `tx`. `audit_logs` também tem RLS: o escritório só lê linhas do próprio `tenant_id`; logs globais (`tenant_id` nulo) ficam restritos a `app.is_platform_admin = true`. Login, refresh e aceite de convite resolvem o usuário **antes** de existir `tenant_id` apenas via funções `SECURITY DEFINER` documentadas em `docs/01-database-schema-rls.md`.
 3. **Camada Aplicação (Escopo explícito):** Todas as queries Prisma continuam incluindo `where: { tenantId }` como defesa em profundidade.
 
 ## 3. Regra obrigatória de carteira do Analista (`client_assignments`)
 
 - `TENANT_OWNER` e `FISCAL_ADMIN` acessam todos os `clients` (estabelecimentos/CNPJs) do `tenant_id`.
-- `FISCAL_ANALYST` acessa **exclusivamente** os `clients` onde existe registro em `client_assignments (tenant_id, client_id, user_id)`, **exceto** quando `tenant.settingsJson.openQueueEnabled === true`.
+- `FISCAL_ANALYST` acessa **exclusivamente** os `clients` onde existe registro em `client_assignments (tenant_id, client_id, user_id)`, **exceto** quando `tenant.openQueueEnabled === true` (coluna `tenants.open_queue_enabled`).
 - Essa verificação **DEVE** ser aplicada no backend em todos os endpoints de clientes, lotes, Pareto, catálogo, simuladores, relatórios, alertas e IA — **nunca** apenas ocultando itens na UI.
 - `FISCAL_ANALYST` e `VIEWER` **NUNCA** podem acessar:
   - Billing / assinatura Asaas / troca de plano;
@@ -47,10 +47,11 @@ Toda tabela operacional do escritório possui `tenant_id UUID NOT NULL`. O isola
   - Permitida apenas para `PLATFORM_SUPER_ADMIN` e `PLATFORM_SUPPORT`.
   - Exige `reason` (mínimo 10 caracteres / número do ticket) e cria registro em `support_impersonations` com `expiresAt = now + 30 minutes` e `mode = 'READ_ONLY'` por padrão.
   - Durante impersonação `READ_ONLY`, o backend **bloqueia** qualquer `POST/PATCH/PUT/DELETE` operacional, qualquer ação destrutiva, qualquer alteração de billing e qualquer leitura de segredos/API Keys.
+  - O modo `DIAGNOSTIC_RETRY` só pode ser pedido de forma explícita no `POST /api/admin/impersonate/:tenantId`. Ele libera exclusivamente o reprocessamento diagnóstico de lotes ou jobs de captura com falha; billing, convites, API Keys, webhooks, exclusões e leitura de segredos continuam bloqueados. Toda ação desse modo grava `audit_logs`.
   - O frontend exibe obrigatoriamente um banner persistente no topo com cronômetro regressivo e botão **Encerrar Sessão**.
   - Toda ação de entrada, consulta sensível e saída grava um evento imutável (append-only) em `audit_logs`.
 
 ## 6. Trilha de Auditoria Imutável (`audit_logs`)
 
-- `audit_logs` é **append-only**: não exponha nem implemente `UPDATE` ou `DELETE` sobre ela na aplicação.
+- `audit_logs` é **append-only**: não exponha nem implemente `UPDATE` ou `DELETE` sobre ela na aplicação. RLS impede leitura cross-tenant: usuário de escritório só enxerga `tenant_id` do próprio escritório; eventos com `tenant_id` nulo são visíveis apenas no Backoffice.
 - Grave obrigatoriamente: login/falha de login, criação/revogação de convite e API Key, alteração de `client_assignments`, aprovação/correção de `cClassTrib`, geração e envio de relatórios, confirmação de envio de WhatsApp, impersonação e reprocessamento de lotes no Backoffice.

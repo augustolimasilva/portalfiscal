@@ -11,11 +11,11 @@ Roteiro prático de execução para um desenvolvedor sênior conduzindo o **Curs
 - **Objetivo:** Subir o esqueleto Turborepo (`apps/web`, `apps/api`, `packages/shared`, `packages/database`, `infra/`), infraestrutura Docker local, schema Prisma completo + RLS e provar o isolamento entre tenants com teste automatizado.
 - **Arquivos criados/alterados:** `package.json`, `pnpm-workspace.yaml`, `turbo.json`, `infra/docker-compose.yml`, `packages/database/prisma/schema.prisma`, `packages/database/prisma/migrations/*_enable_rls/migration.sql`, `packages/database/src/rls-client.ts`, `packages/shared/src/constants.ts`.
 - **Prompt pronto para o Cursor Agent:**
-  > Leia `@README.md`, `@docs/01-database-schema-rls.md` e `@docs/03-engines-ai-integrations.md` (seção 1). Crie a estrutura do monorepo com pnpm workspaces e Turborepo contendo `apps/web` (Next.js 15 App Router + Tailwind + TypeScript strict), `apps/api` (NestJS + Pino + BullMQ), `packages/shared` (Zod + constante oficial do disclaimer CRC) e `packages/database` (Prisma). Crie `infra/docker-compose.yml`, copie integralmente o schema Prisma e a migration SQL de RLS (incluindo criação do `app_user` sem BYPASSRLS e revogação de UPDATE/DELETE em `audit_logs`), implemente `createRlsPrismaClient` e escreva um teste de integração Jest/Vitest comprovando que `Tenant A` nunca lê registros de `Tenant B` mesmo sem filtro `where`.
+  > Leia `@README.md`, `@docs/01-database-schema-rls.md` e `@docs/03-engines-ai-integrations.md` (seção 1). Crie a estrutura do monorepo com pnpm workspaces e Turborepo contendo `apps/web` (Next.js 15 App Router + Tailwind + TypeScript strict), `apps/api` (NestJS + Pino + BullMQ), `packages/shared` (Zod + constante oficial do disclaimer CRC) e `packages/database` (Prisma). Crie `infra/docker-compose.yml`, copie integralmente o schema Prisma e a migration SQL de RLS (incluindo criação do `app_user` sem BYPASSRLS e revogação de UPDATE/DELETE em `audit_logs`), implemente `withRlsContext` / `withTenantTransaction` (queries sempre no client `tx` da mesma transação do `set_config`) e escreva um teste de integração Jest/Vitest comprovando que `Tenant A` nunca lê registros de `Tenant B` mesmo sem filtro `where`, inclusive em `audit_logs`.
 - **Checklist de verificação:**
   - [ ] `docker compose -f infra/docker-compose.yml up -d postgres redis minio` saudável.
   - [ ] `pnpm --filter database prisma migrate deploy` executa sem erros.
-  - [ ] Teste de isolamento RLS (`rls-isolation.spec.ts`) passa 100% (incluindo bloqueio de `UPDATE/DELETE` em `audit_logs`).
+  - [ ] Teste de isolamento RLS (`rls-isolation.spec.ts`) passa 100% (incluindo bloqueio de `UPDATE/DELETE` em `audit_logs` e leitura cross-tenant dessa tabela).
 
 ---
 
@@ -85,11 +85,11 @@ Roteiro prático de execução para um desenvolvedor sênior conduzindo o **Curs
 
 ## Sprint 6 — Landing Page de Conversão, Validador Grátis, Hardening e Go-Live Checklist
 
-- **Objetivo:** Implementar a Landing Page pública (`/`), Validador Grátis (`/validador` rate-limited ligado ao Mini-CRM), flag `NEXT_PUBLIC_SHOW_PLACEHOLDER_SOCIAL_PROOF`, testes E2E Playwright (desktop + mobile 375px), headers Helmet/CSP e observabilidade Sentry.
+- **Objetivo:** Implementar a Landing Page pública (`/`), Validador Grátis (`/validador` rate-limited ligado ao Mini-CRM), flag `NEXT_PUBLIC_SHOW_PLACEHOLDER_SOCIAL_PROOF`, testes E2E Playwright (desktop + mobile 360px), headers Helmet/CSP e observabilidade Sentry.
 - **Arquivos criados/alterados:** `apps/api/src/modules/public-validator/*`, `apps/web/src/app/(marketing)/*`, `apps/web/e2e/*`.
 - **Prompt pronto para o Cursor Agent:**
-  > Leia `@docs/02-api-contracts.md` (seção 5) e `@docs/04-frontend-ux-design-system.md` (Landing Page e Responsividade). Implemente `POST /api/public/validator/xml` (máx. 20 XMLs, rate limit por IP) e `POST /api/public/leads` gravando em `crm_leads`. Construa a Landing Page SSR/SSG em `/` com carrosséis touch/desktop, toggle dark/light e flag `NEXT_PUBLIC_SHOW_PLACEHOLDER_SOCIAL_PROOF`, além de `/validador`. Crie uma suíte Playwright E2E cobrindo: fluxo Dono vs. Analista, upload de XML + Pareto, Precificação 2027, Backoffice Estabelecimentos e verificação de zero overflow horizontal em viewport `375x812` em todas as rotas.
+  > Leia `@docs/02-api-contracts.md` (seção 5) e `@docs/04-frontend-ux-design-system.md` (Landing Page e Responsividade). Implemente `POST /api/public/validator/xml` (máx. 20 XMLs, rate limit por IP) e `POST /api/public/leads` gravando em `crm_leads`. Construa a Landing Page SSR/SSG em `/` com carrosséis touch/desktop, toggle dark/light e flag `NEXT_PUBLIC_SHOW_PLACEHOLDER_SOCIAL_PROOF`, além de `/validador`. Crie uma suíte Playwright E2E cobrindo: fluxo Dono vs. Analista, upload de XML + Pareto, Precificação 2027, Backoffice Estabelecimentos e verificação de zero overflow horizontal em viewport `360x800` em todas as rotas.
 - **Checklist de verificação final (Go-Live):**
-  - [ ] Suíte Playwright E2E verde em Desktop (`1440x900`) e Mobile (`375x812`).
+  - [ ] Suíte Playwright E2E verde em Desktop (`1440x900`) e Mobile (`360x800`).
   - [ ] Rate limit testado em `/api/public/validator/xml` (6ª chamada em 15 min retorna `429`).
   - [ ] Checklist de produção: `NEXT_PUBLIC_SHOW_PLACEHOLDER_SOCIAL_PROOF=false` (ou depoimentos reais), `ENCRYPTION_MASTER_KEY` rotacionável, HTTPS/Secure cookies ativos e backup automático do PostgreSQL configurado.

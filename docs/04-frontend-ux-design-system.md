@@ -50,7 +50,7 @@ apps/web/src/app/
 
 ## 2. Design System — Tokens CSS Exatos (`globals.css`)
 
-Estes tokens reproduzem exatamente os protótipos aprovados (`app-screens-mock.html`). **Dark mode é o padrão** (`<html lang="pt-BR" data-theme="dark">`).
+Estes tokens são a referência canônica do design system da v1. **Dark mode é o padrão** (`<html lang="pt-BR" data-theme="dark">`).
 
 ```css
 :root {

@@ -176,22 +176,22 @@ volumes:
 ### 4.2 Fórmulas Passo a Passo (com `decimal.js`, arredondamento `ROUND_HALF_EVEN` em 2 casas na exibição)
 
 1. **Receita Líquida Atual:**
-   $$RL_{atual} = P_{atual} 	imes (1 - t_{pc} - t_{icms})$$
+   $$RL_{atual} = P_{atual} \times (1 - t_{pc} - t_{icms})$$
 2. **Custo Líquido Atual:**
-   $$C_{liq,atual} = C_{compra,bruto} 	imes (1 - cred_{atual,pct})$$
+   $$C_{liq,atual} = C_{compra,bruto} \times (1 - cred_{atual,pct})$$
 3. **Margem Líquida Alvo em R$ (a preservar):**
    $$M_{alvo} = RL_{atual} - C_{liq,atual} - CF$$
 4. **Receita Líquida Necessária em 2027:**
    $$RL_{nec} = C_{liq,2027} + CF + M_{alvo}$$
 5. **Novo Preço Base (antes de CBS/IBS por fora, mantendo ICMS/ISS por dentro):**
-   $$P_{base,2027} = rac{RL_{nec}}{1 - t_{icms,2027}}$$
+   $$P_{base,2027} = \frac{RL_{nec}}{1 - t_{icms,2027}}$$
 6. **Base de Cálculo de CBS/IBS (conforme LC 214/2025, excluindo ICMS/ISS):**
-   $$Base_{IVA} = P_{base,2027} 	imes (1 - t_{icms,2027}) = RL_{nec}$$
+   $$Base_{IVA} = P_{base,2027} \times (1 - t_{icms,2027}) = RL_{nec}$$
 7. **Tributos Por Fora (CBS + IBS) e Novo Preço Final ao Cliente:**
-   $$CBS_{2027} = Base_{IVA} 	imes t_{cbs,2027}, qquad IBS_{2027} = Base_{IVA} 	imes t_{ibs,2027}$$
+   $$CBS_{2027} = Base_{IVA} \times t_{cbs,2027}, \qquad IBS_{2027} = Base_{IVA} \times t_{ibs,2027}$$
    $$P_{final,2027} = P_{base,2027} + CBS_{2027} + IBS_{2027}$$
 8. **Variação Percentual do Preço de Vitrine:**
-   $$Delta% = left(rac{P_{final,2027} - P_{atual}}{P_{atual}}ight) 	imes 100$$
+   $$\Delta\% = \left(\frac{P_{final,2027} - P_{atual}}{P_{atual}}\right) \times 100$$
 
 ### 4.3 Exemplo Numérico Validado
 

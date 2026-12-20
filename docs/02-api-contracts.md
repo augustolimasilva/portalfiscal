@@ -62,12 +62,12 @@ export interface FiscalDisclaimerMeta {
 | Método | Rota | Guard / Roles | Descrição |
 | --- | --- | --- | --- |
 | `POST` | `/api/auth/register` | Público | Cria `Tenant` (em `TRIAL` 14 dias) + primeiro `TenantUser` (`TENANT_OWNER`). |
-| `POST` | `/api/auth/login` | Público | Valida Argon2id; se 2FA ativo retorna `{ requires2fa: true, challengeToken }`, senão seta cookies HttpOnly. |
+| `POST` | `/api/auth/login` | Público | Resolve o usuário por e-mail via função `SECURITY DEFINER` (antes de existir `app.tenant_id`), valida Argon2id e, se 2FA ativo, retorna `{ requires2fa: true, challengeToken }`; senão seta cookies HttpOnly. Se o mesmo e-mail existir em mais de um escritório e `tenantSlug` não vier no body, responde `409 AUTH_TENANT_SELECTION_REQUIRED`. |
 | `POST` | `/api/auth/2fa/verify` | Público (com `challengeToken`) | Valida código TOTP de 6 dígitos e emite sessão. |
-| `POST` | `/api/auth/refresh` | Cookie `fp_refresh` | Rotaciona refresh token (detecção de reuso revoga todas as sessões). |
+| `POST` | `/api/auth/refresh` | Cookie `fp_refresh` | Resolve o hash do refresh via função `SECURITY DEFINER`, rotaciona o token e, em reuso, revoga todas as sessões. |
 | `POST` | `/api/auth/logout` | `TenantAuthGuard` | Invalida refresh token e limpa cookies. |
 | `GET` | `/api/auth/me` | `TenantAuthGuard` | Retorna perfil, role, limites do plano, `openQueueEnabled` e banner de impersonação se ativo. |
-| `POST` | `/api/auth/invites/accept` | Público | Analista aceita convite via token (48h) e define senha Argon2id. |
+| `POST` | `/api/auth/invites/accept` | Público | Resolve o convite pelo hash do token via função `SECURITY DEFINER`, depois grava a senha Argon2id já no contexto RLS do `tenant_id` encontrado. |
 
 ```typescript
 // POST /api/auth/register — Request
@@ -78,6 +78,13 @@ export interface RegisterTenantRequest {
   crcNumber?: string;
   email: string;
   password: string;      // mínimo 10 chars
+}
+
+// POST /api/auth/login — Request
+export interface LoginTenantRequest {
+  email: string;
+  password: string;
+  tenantSlug?: string;   // obrigatório quando o e-mail existe em mais de um escritório
 }
 
 // GET /api/auth/me — Response
