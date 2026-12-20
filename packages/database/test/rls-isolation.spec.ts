@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
+  Prisma,
   PrismaClient,
   createRlsPrismaClient,
   withTenantTransaction,
@@ -9,6 +10,7 @@ import {
 
 const databaseUrl = process.env.DATABASE_URL;
 const migrationUrl = process.env.DATABASE_MIGRATION_URL;
+const platformUrl = process.env.DATABASE_PLATFORM_URL;
 
 if (!databaseUrl) {
   throw new Error('DATABASE_URL (app_user) is required for RLS isolation tests');
@@ -20,8 +22,19 @@ if (!migrationUrl) {
   );
 }
 
+if (!platformUrl) {
+  throw new Error(
+    'DATABASE_PLATFORM_URL (platform_user) is required for RLS isolation tests',
+  );
+}
+
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
+}
+
+function isPermissionDenied(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /permission denied|denied for (table|relation|column)/i.test(message);
 }
 
 describe('PostgreSQL RLS isolation', () => {
@@ -31,8 +44,12 @@ describe('PostgreSQL RLS isolation', () => {
   const app = new PrismaClient({
     datasources: { db: { url: databaseUrl } },
   });
+  const platform = new PrismaClient({
+    datasources: { db: { url: platformUrl } },
+  });
 
   const planId = randomUUID();
+  const planBId = randomUUID();
   const tenantAId = randomUUID();
   const tenantBId = randomUUID();
   const clientAId = randomUUID();
@@ -44,6 +61,7 @@ describe('PostgreSQL RLS isolation', () => {
   const auditAId = randomUUID();
   const auditBId = randomUUID();
   const auditGlobalId = randomUUID();
+  const platformUserId = randomUUID();
 
   const emailA = `owner-a-${tenantAId.slice(0, 8)}@example.com`;
   const emailB = `owner-b-${tenantBId.slice(0, 8)}@example.com`;
@@ -53,16 +71,38 @@ describe('PostgreSQL RLS isolation', () => {
   beforeAll(async () => {
     await admin.$connect();
     await app.$connect();
+    await platform.$connect();
 
-    await admin.plan.create({
+    await admin.plan.createMany({
+      data: [
+        {
+          id: planId,
+          code: `starter-${planId.slice(0, 8)}`,
+          name: 'Starter Test',
+          priceCents: 9900,
+          maxClients: 10,
+          maxXmlsMonth: 1000,
+          maxAiCredits: 100,
+        },
+        {
+          id: planBId,
+          code: `pro-${planBId.slice(0, 8)}`,
+          name: 'Pro Test',
+          priceCents: 19900,
+          maxClients: 50,
+          maxXmlsMonth: 5000,
+          maxAiCredits: 500,
+        },
+      ],
+    });
+
+    await admin.platformUser.create({
       data: {
-        id: planId,
-        code: `starter-${planId.slice(0, 8)}`,
-        name: 'Starter Test',
-        priceCents: 9900,
-        maxClients: 10,
-        maxXmlsMonth: 1000,
-        maxAiCredits: 100,
+        id: platformUserId,
+        email: `admin-${platformUserId.slice(0, 8)}@fiscospulse.internal`,
+        name: 'Platform Admin',
+        passwordHash: 'argon2-platform',
+        role: 'PLATFORM_SUPER_ADMIN',
       },
     });
 
@@ -202,24 +242,36 @@ describe('PostgreSQL RLS isolation', () => {
     await admin.tenant.deleteMany({
       where: { id: { in: [tenantAId, tenantBId] } },
     });
-    await admin.plan.deleteMany({ where: { id: planId } });
+    await admin.platformUser.deleteMany({ where: { id: platformUserId } });
+    await admin.plan.deleteMany({ where: { id: { in: [planId, planBId] } } });
 
+    await platform.$disconnect();
     await app.$disconnect();
     await admin.$disconnect();
   });
 
-  it('app_user não é SUPERUSER nem possui BYPASSRLS', async () => {
+  it('confirma current_user = app_user e ausência de SUPERUSER/BYPASSRLS', async () => {
+    const current = await app.$queryRaw<Array<{ current_user: string }>>`
+      SELECT current_user
+    `;
+    expect(current[0]?.current_user).toBe('app_user');
+
     const rows = await app.$queryRaw<
       Array<{ rolname: string; rolsuper: boolean; rolbypassrls: boolean }>
     >`
       SELECT rolname, rolsuper, rolbypassrls
       FROM pg_roles
-      WHERE rolname = 'app_user'
+      WHERE rolname IN ('app_user', 'platform_user')
+      ORDER BY rolname
     `;
 
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.rolsuper).toBe(false);
-    expect(rows[0]?.rolbypassrls).toBe(false);
+    const appRole = rows.find((row) => row.rolname === 'app_user');
+    const platformRole = rows.find((row) => row.rolname === 'platform_user');
+
+    expect(appRole?.rolsuper).toBe(false);
+    expect(appRole?.rolbypassrls).toBe(false);
+    expect(platformRole?.rolsuper).toBe(false);
+    expect(platformRole?.rolbypassrls).toBe(true);
   });
 
   it('Tenant A nunca lê registros do Tenant B sem filtro where', async () => {
@@ -288,16 +340,228 @@ describe('PostgreSQL RLS isolation', () => {
     ).rejects.toThrow();
   });
 
-  it('PLATFORM_ADMIN lê logs dos dois tenants e o log global', async () => {
-    const adminClient = createRlsPrismaClient(app, { mode: 'PLATFORM_ADMIN' });
-    const audits = await adminClient.auditLog.findMany({
-      where: { id: { in: [auditAId, auditBId, auditGlobalId] } },
-      orderBy: { createdAt: 'asc' },
+  it('B1: set_config(app.is_platform_admin=true) NÃO bypassa RLS como app_user', async () => {
+    const leaked = await withTenantTransaction(app, tenantAId, async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.is_platform_admin', 'true', true)`;
+      return tx.client.findMany();
     });
 
-    expect(audits.map((row) => row.id).sort()).toEqual(
-      [auditAId, auditBId, auditGlobalId].sort(),
+    expect(leaked.map((row) => row.id)).toEqual([clientAId]);
+    expect(leaked.some((row) => row.id === clientBId)).toBe(false);
+
+    const audits = await withTenantTransaction(app, tenantAId, async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.is_platform_admin', 'true', true)`;
+      return tx.auditLog.findMany();
+    });
+
+    expect(audits.map((row) => row.id)).toEqual([auditAId]);
+    expect(audits.some((row) => row.id === auditGlobalId)).toBe(false);
+  });
+
+  it('B2: app_user sem acesso a tabelas de plataforma / _prisma_migrations; plans/cache só leitura', async () => {
+    await expect(app.platformUser.findMany()).rejects.toSatisfy(isPermissionDenied);
+    await expect(app.supportImpersonation.findMany()).rejects.toSatisfy(
+      isPermissionDenied,
     );
+    await expect(app.crmLead.findMany()).rejects.toSatisfy(isPermissionDenied);
+    await expect(app.crmNote.findMany()).rejects.toSatisfy(isPermissionDenied);
+
+    await expect(
+      app.$queryRaw`SELECT * FROM _prisma_migrations LIMIT 1`,
+    ).rejects.toSatisfy(isPermissionDenied);
+
+    const plans = await app.plan.findMany({ where: { id: planId } });
+    expect(plans).toHaveLength(1);
+
+    await expect(
+      app.plan.create({
+        data: {
+          code: `blocked-${randomUUID().slice(0, 8)}`,
+          name: 'Blocked',
+          priceCents: 1,
+          maxClients: 1,
+          maxXmlsMonth: 1,
+          maxAiCredits: 1,
+        },
+      }),
+    ).rejects.toSatisfy(isPermissionDenied);
+
+    await expect(
+      app.aiClassificationCache.create({
+        data: {
+          cacheHash: sha256(`blocked-${randomUUID()}`),
+          ncm: '12345678',
+          normalizedDescription: 'blocked',
+          cfop: '5102',
+          fiscalRuleVersionId: randomUUID(),
+          responseJson: {},
+          provider: 'OPENAI',
+          model: 'gpt-test',
+        },
+      }),
+    ).rejects.toSatisfy(isPermissionDenied);
+
+    // platform_user consegue ler tabelas de plataforma
+    const platformUsers = await platform.platformUser.findMany({
+      where: { id: platformUserId },
+    });
+    expect(platformUsers).toHaveLength(1);
+  });
+
+  it('B3: mesmo pg_backend_pid e rollback real; batch $transaction rejeitado', async () => {
+    const rls = createRlsPrismaClient(app, {
+      mode: 'TENANT',
+      tenantId: tenantAId,
+    });
+
+    const rlsTx = rls as unknown as {
+      $transaction: (arg: unknown) => Promise<unknown>;
+    };
+
+    await expect(rlsTx.$transaction([{ noop: true }])).rejects.toThrow(
+      /Batch \$transaction/,
+    );
+    await expect(rlsTx.$transaction(['batch'])).rejects.toThrow(
+      /Batch \$transaction/,
+    );
+
+    const pids = (await rls.$transaction(async (tx: unknown) => {
+      const client = tx as Prisma.TransactionClient;
+      const pid1 = await client.$queryRaw<Array<{ pg_backend_pid: number }>>`
+        SELECT pg_backend_pid()
+      `;
+      const nested = await withTenantTransaction(
+        app,
+        tenantAId,
+        async (inner) => {
+          const pid2 = await inner.$queryRaw<Array<{ pg_backend_pid: number }>>`
+            SELECT pg_backend_pid()
+          `;
+          return pid2[0]?.pg_backend_pid;
+        },
+      );
+      return {
+        outer: pid1[0]?.pg_backend_pid,
+        nested,
+      };
+    })) as { outer: number | undefined; nested: number | undefined };
+
+    expect(pids.outer).toBeTypeOf('number');
+    expect(pids.nested).toBe(pids.outer);
+
+    const markerCnpj = '66666666000196';
+    await expect(
+      rls.$transaction(async (tx: unknown) => {
+        const client = tx as Prisma.TransactionClient;
+        await client.client.create({
+          data: {
+            tenantId: tenantAId,
+            cnpj: markerCnpj,
+            razaoSocial: 'Rollback Marker',
+            taxRegime: 'MEI',
+          },
+        });
+        throw new Error('force-rollback');
+      }),
+    ).rejects.toThrow(/force-rollback/);
+
+    const leftover = await admin.client.findMany({
+      where: { tenantId: tenantAId, cnpj: markerCnpj },
+    });
+    expect(leftover).toHaveLength(0);
+  });
+
+  it('M2: app_user não pode DELETE nem UPDATE plan_id/status em tenants; UPDATE whitelisted ok', async () => {
+    await expect(
+      withTenantTransaction(app, tenantAId, async (tx) => {
+        await tx.tenant.delete({ where: { id: tenantAId } });
+      }),
+    ).rejects.toSatisfy(isPermissionDenied);
+
+    await expect(
+      withTenantTransaction(app, tenantAId, async (tx) => {
+        await tx.$executeRaw`
+          UPDATE tenants
+          SET plan_id = ${planBId}::uuid
+          WHERE id = ${tenantAId}::uuid
+        `;
+      }),
+    ).rejects.toSatisfy(isPermissionDenied);
+
+    await expect(
+      withTenantTransaction(app, tenantAId, async (tx) => {
+        await tx.$executeRaw`
+          UPDATE tenants
+          SET status = 'SUSPENDED'
+          WHERE id = ${tenantAId}::uuid
+        `;
+      }),
+    ).rejects.toSatisfy(isPermissionDenied);
+
+    const renamed = await withTenantTransaction(app, tenantAId, async (tx) => {
+      return tx.tenant.update({
+        where: { id: tenantAId },
+        data: {
+          name: 'Escritorio A Atualizado',
+          openQueueEnabled: true,
+        },
+      });
+    });
+
+    expect(renamed.name).toBe('Escritorio A Atualizado');
+    expect(renamed.openQueueEnabled).toBe(true);
+    expect(renamed.planId).toBe(planId);
+    expect(renamed.status).toBe('TRIAL');
+  });
+
+  it('UPDATE/DELETE cross-tenant são bloqueados', async () => {
+    await expect(
+      withTenantTransaction(app, tenantAId, async (tx) => {
+        await tx.client.update({
+          where: { id: clientBId },
+          data: { razaoSocial: 'Hijacked' },
+        });
+      }),
+    ).rejects.toThrow();
+
+    await expect(
+      withTenantTransaction(app, tenantAId, async (tx) => {
+        await tx.client.delete({ where: { id: clientBId } });
+      }),
+    ).rejects.toThrow();
+
+    const stillThere = await admin.client.findUnique({ where: { id: clientBId } });
+    expect(stillThere?.razaoSocial).toBe('Cliente B LTDA');
+  });
+
+  it('concorrência no pool entre Tenant A e B sem vazamento de contexto', async () => {
+    const rlsA = createRlsPrismaClient(app, {
+      mode: 'TENANT',
+      tenantId: tenantAId,
+    });
+    const rlsB = createRlsPrismaClient(app, {
+      mode: 'TENANT',
+      tenantId: tenantBId,
+    });
+
+    const rounds = await Promise.all(
+      Array.from({ length: 12 }, async (_, index) => {
+        if (index % 2 === 0) {
+          const rows = await rlsA.client.findMany();
+          return { tenant: 'A', ids: rows.map((row) => row.id) };
+        }
+        const rows = await rlsB.client.findMany();
+        return { tenant: 'B', ids: rows.map((row) => row.id) };
+      }),
+    );
+
+    for (const round of rounds) {
+      if (round.tenant === 'A') {
+        expect(round.ids).toEqual([clientAId]);
+      } else {
+        expect(round.ids).toEqual([clientBId]);
+      }
+    }
   });
 
   it('UPDATE e DELETE em audit_logs são bloqueados para app_user; INSERT continua permitido', async () => {
@@ -308,7 +572,7 @@ describe('PostgreSQL RLS isolation', () => {
           data: { action: 'TAMPERED' },
         });
       }),
-    ).rejects.toThrow(/permission denied|denied for table audit_logs/i);
+    ).rejects.toSatisfy(isPermissionDenied);
 
     await expect(
       withTenantTransaction(app, tenantAId, async (tx) => {
@@ -316,7 +580,7 @@ describe('PostgreSQL RLS isolation', () => {
           where: { id: auditAId },
         });
       }),
-    ).rejects.toThrow(/permission denied|denied for table audit_logs/i);
+    ).rejects.toSatisfy(isPermissionDenied);
 
     const inserted = await withTenantTransaction(app, tenantAId, async (tx) => {
       return tx.auditLog.create({
@@ -330,8 +594,6 @@ describe('PostgreSQL RLS isolation', () => {
     });
 
     expect(inserted.tenantId).toBe(tenantAId);
-
-    // Limpeza com o usuário de migration (postgres); app_user nunca pode DELETE.
     await admin.auditLog.deleteMany({ where: { id: inserted.id } });
   });
 
@@ -381,5 +643,15 @@ describe('PostgreSQL RLS isolation', () => {
     expect(byInvite[0]?.id).toBe(userBId);
     expect(byInvite[0]?.tenant_id).toBe(tenantBId);
     expect(byInvite[0]?.email).toBe(emailB);
+  });
+
+  it('platform_user (BYPASSRLS) lê logs dos dois tenants e o log global', async () => {
+    const audits = await platform.auditLog.findMany({
+      where: { id: { in: [auditAId, auditBId, auditGlobalId] } },
+    });
+
+    expect(audits.map((row) => row.id).sort()).toEqual(
+      [auditAId, auditBId, auditGlobalId].sort(),
+    );
   });
 });

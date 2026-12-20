@@ -6,7 +6,6 @@ import {
 import {
   PrismaClient,
   createRlsPrismaClient,
-  withPlatformAdminTransaction,
   withTenantTransaction,
   type RlsContext,
 } from '@saas-fiscal/database';
@@ -15,8 +14,8 @@ import type { Prisma } from '@saas-fiscal/database';
 type RlsPrismaClient = ReturnType<typeof createRlsPrismaClient>;
 
 /**
- * Conecta exclusivamente com DATABASE_URL (app_user).
- * Migrations usam DATABASE_MIGRATION_URL via scripts do pacote database.
+ * Conecta exclusivamente com DATABASE_URL (app_user, sem BYPASSRLS).
+ * Migrations usam DATABASE_MIGRATION_URL; Backoffice usa PlatformPrismaService.
  */
 @Injectable()
 export class PrismaService
@@ -45,11 +44,5 @@ export class PrismaService
     fn: (tx: Prisma.TransactionClient) => Promise<T>,
   ): Promise<T> {
     return withTenantTransaction(this, tenantId, fn);
-  }
-
-  withPlatformAdmin<T>(
-    fn: (tx: Prisma.TransactionClient) => Promise<T>,
-  ): Promise<T> {
-    return withPlatformAdminTransaction(this, fn);
   }
 }

@@ -34,9 +34,9 @@ services:
 
   # Nota (2026): as imagens oficiais `minio/minio` e `minio/mc` foram removidas do
   # Docker Hub (edição community agora é source-only). Usamos o mirror drop-in
-  # `pgsty/minio` + `pgsty/mc`, mantendo API S3-compatível, portas e buckets.
+  # `pgsty/minio` + `pgsty/mc` com tags pinadas (sem :latest).
   minio:
-    image: pgsty/minio:latest
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
     container_name: fp_minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -56,7 +56,7 @@ services:
       start_period: 5s
 
   minio-init:
-    image: pgsty/mc:latest
+    image: pgsty/mc:RELEASE.2026-12-16T00-00-00Z
     depends_on:
       minio:
         condition: service_started

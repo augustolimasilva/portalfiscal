@@ -13,7 +13,7 @@ O banco separa fisicamente duas camadas:
 2. **Camada Operacional Multi-Tenant (`tenant_id UUID NOT NULL` + RLS forçado):**
    - `tenants`, `tenant_users`, `subscriptions`, `clients`, `client_assignments`, `client_product_catalog`, `xml_batches`, `invoices`, `invoice_items`, `fiscal_findings`, `reconciliation_runs`, `pricing_simulations`, `simples_simulations`, `reports`, `ai_usage_logs`, `integration_credentials`, `capture_jobs`, `notification_messages`, `api_keys`, `webhook_endpoints`, `webhook_deliveries`.
 3. **Trilha Imutável (append-only + RLS):**
-   - `audit_logs` possui `tenant_id` opcional para cobrir ações de plataforma (`tenant_id` nulo) e ações de escritório. A tabela é append-only e tem RLS: `app_user` só lê linhas do `tenant_id` corrente; linhas globais ficam restritas a `app.is_platform_admin = true`.
+   - `audit_logs` possui `tenant_id` opcional para cobrir ações de plataforma (`tenant_id` nulo) e ações de escritório. A tabela é append-only e tem RLS para `app_user` (só o `tenant_id` corrente). Visão global e escrita de plataforma usam `platform_user` (`BYPASSRLS`). **Não existe** `app.is_platform_admin`.
 
 ---
 
@@ -946,220 +946,78 @@ model AuditLog {
 
 Salve como `packages/database/prisma/migrations/20260101000001_enable_rls/migration.sql`.
 
-> **Atenção crítica:** O usuário `DATABASE_URL` (`app_user`) **NÃO** pode ser `SUPERUSER` nem possuir atributo `BYPASSRLS`. Apenas `DATABASE_MIGRATION_URL` (`postgres`) aplica migrations.
+> **Atenção crítica — 3 roles:**
+> - `postgres` (`DATABASE_MIGRATION_URL`): apenas DDL/migrations.
+> - `app_user` (`DATABASE_URL`): `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS` (tenant-scoped sob RLS). **Não existe** `app.is_platform_admin`.
+> - `platform_user` (`DATABASE_PLATFORM_URL`): `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS` (Backoffice, register, webhooks/billing globais, escrita em catálogos/cache via `PlatformPrismaService`).
 
-```sql
--- 1. Criar role de aplicação sem BYPASSRLS (idempotente)
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_user') THEN
-    CREATE ROLE app_user LOGIN PASSWORD 'app_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
-  END IF;
-END $$;
-
-GRANT USAGE ON SCHEMA public TO app_user;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_user;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_user;
-
--- 2. Garantir que audit_logs seja estritamente append-only para app_user
-REVOKE UPDATE, DELETE ON TABLE audit_logs FROM app_user;
-
--- 3. Ativar e FORÇAR RLS em todas as tabelas com tenant_id
-DO $$
-DECLARE
-  tbl TEXT;
-  tenant_tables TEXT[] := ARRAY[
-    'tenant_users',
-    'subscriptions',
-    'clients',
-    'client_assignments',
-    'client_product_catalog',
-    'xml_batches',
-    'invoices',
-    'invoice_items',
-    'fiscal_findings',
-    'reconciliation_runs',
-    'pricing_simulations',
-    'simples_simulations',
-    'reports',
-    'ai_usage_logs',
-    'integration_credentials',
-    'capture_jobs',
-    'notification_messages',
-    'api_keys',
-    'webhook_endpoints',
-    'webhook_deliveries'
-  ];
-BEGIN
-  FOREACH tbl IN ARRAY tenant_tables LOOP
-    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY;', tbl);
-    EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY;', tbl);
-    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_policy ON %I;', tbl);
-    EXECUTE format(
-      'CREATE POLICY tenant_isolation_policy ON %I
-       FOR ALL
-       USING (
-         current_setting(''app.is_platform_admin'', true) = ''true''
-         OR tenant_id = NULLIF(current_setting(''app.tenant_id'', true), '''')::uuid
-       )
-       WITH CHECK (
-         current_setting(''app.is_platform_admin'', true) = ''true''
-         OR tenant_id = NULLIF(current_setting(''app.tenant_id'', true), '''')::uuid
-       );',
-      tbl
-    );
-  END LOOP;
-END $$;
-
--- 4. RLS na tabela tenants (usa id ao invés de tenant_id)
-ALTER TABLE tenants ENABLE ROW LEVEL SECURITY;
-ALTER TABLE tenants FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS tenant_self_policy ON tenants;
-CREATE POLICY tenant_self_policy ON tenants
-  FOR ALL
-  USING (
-    current_setting('app.is_platform_admin', true) = 'true'
-    OR id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
-  )
-  WITH CHECK (
-    current_setting('app.is_platform_admin', true) = 'true'
-    OR id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
-  );
-
--- 5. RLS em audit_logs
--- SELECT: tenant só lê tenant_id = app.tenant_id; Backoffice usa app.is_platform_admin = 'true'.
--- INSERT: permitido para o tenant corrente ou para platform admin.
--- UPDATE/DELETE continuam revogados (append-only). Sem política, RLS também nega essas operações.
-ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
-ALTER TABLE audit_logs FORCE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS audit_logs_select_policy ON audit_logs;
-CREATE POLICY audit_logs_select_policy ON audit_logs
-  FOR SELECT
-  USING (
-    current_setting('app.is_platform_admin', true) = 'true'
-    OR tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
-  );
-
-DROP POLICY IF EXISTS audit_logs_insert_policy ON audit_logs;
-CREATE POLICY audit_logs_insert_policy ON audit_logs
-  FOR INSERT
-  WITH CHECK (
-    current_setting('app.is_platform_admin', true) = 'true'
-    OR tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
-  );
-
--- 6. Lookup de login antes de existir app.tenant_id
--- tenant_users tem RLS; app_user NÃO recebe BYPASSRLS nem política ampla de SELECT.
--- A função abaixo é o único caminho de leitura por e-mail. Ela pertence ao role
--- de migration (superuser), porque FORCE ROW LEVEL SECURITY também vale para o owner.
--- Retorno restrito a { id, tenant_id, password_hash, role, status }.
-
-CREATE OR REPLACE FUNCTION public.auth_lookup_tenant_user_by_email(p_email text)
-RETURNS TABLE (
-  id uuid,
-  tenant_id uuid,
-  password_hash text,
-  role text,
-  status text
-)
-LANGUAGE sql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT
-    u.id,
-    u.tenant_id,
-    u.password_hash,
-    u.role::text,
-    CASE WHEN u.active THEN 'ACTIVE' ELSE 'INACTIVE' END AS status
-  FROM tenant_users u
-  WHERE lower(u.email) = lower(p_email);
-$$;
-
-REVOKE ALL ON FUNCTION public.auth_lookup_tenant_user_by_email(text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.auth_lookup_tenant_user_by_email(text) TO app_user;
-
--- 7. Índices compostos adicionais de alta performance para Backoffice (RF-24) e Pareto (RF-11)
-CREATE INDEX IF NOT EXISTS idx_invoices_backoffice_month
-  ON invoices (tenant_id, client_id, created_at DESC);
-
-CREATE INDEX IF NOT EXISTS idx_findings_pareto_open
-  ON fiscal_findings (tenant_id, client_id, competence, risk_brl DESC)
-  WHERE status IN ('OPEN', 'IN_REVIEW', 'MANUAL_REVIEW');
-
-CREATE INDEX IF NOT EXISTS idx_batches_establishment_latest
-  ON xml_batches (client_id, created_at DESC)
-  WHERE client_id IS NOT NULL;
-```
+A migration canônica vive em `packages/database/prisma/migrations/20260101000001_enable_rls/migration.sql` e:
+1. Cria/atualiza `app_user` e `platform_user`.
+2. Faz `REVOKE ALL ON ALL TABLES` e concede privilégios **explícitos por tabela** (sem `GRANT ... ON ALL TABLES` / sem `ALTER DEFAULT PRIVILEGES` em tabelas).
+3. Habilita `ENABLE` + `FORCE ROW LEVEL SECURITY` nas 20 tabelas operacionais, em `tenants` e em `audit_logs`, com policies `TO app_user` baseadas **somente** em `app.tenant_id`.
+4. Em `tenants`, `app_user` recebe apenas `SELECT` + `UPDATE` nas colunas whitelisted (`name`, `logo_url`, `primary_color_hex`, `open_queue_enabled`, `settings_json`, `updated_at`).
+5. Em `audit_logs`, ambos os roles recebem apenas `SELECT, INSERT` (append-only).
+6. Cria as 3 funções `SECURITY DEFINER` com `SET search_path = pg_catalog, public, pg_temp` e `GRANT EXECUTE` apenas para `app_user`.
 
 ---
 
 ## 4. Helper Prisma no NestJS para Contexto RLS Seguro
 
-Coloque este helper em `packages/database/src/rls-client.ts` e injete via `PrismaService` no NestJS. `set_config(..., true)` equivale a `SET LOCAL` e só vale na conexão da transação. Por isso `createRlsPrismaClient` abre uma transação interativa e executa **nessa mesma conexão** o `set_config` e a query do model. Nunca chame `query(args)` fora dessa transação, nem combine `query(args)` com `$transaction([...])` em lote no client base: o callback da extensão pode pegar outra conexão do pool.
+Coloque o helper em `packages/database/src/rls-client.ts`. `set_config(..., true)` equivale a `SET LOCAL` e só vale na conexão da transação. `createRlsPrismaClient` usa `AsyncLocalStorage` para reutilizar a mesma `TransactionClient` em operações aninhadas e rejeita `$transaction([...])` em lote.
 
 ```typescript
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Prisma, PrismaClient } from '@prisma/client';
 
-export type RlsContext =
-  | { mode: 'TENANT'; tenantId: string }
-  | { mode: 'PLATFORM_ADMIN' };
+export type RlsContext = { mode: 'TENANT'; tenantId: string };
 
-async function applyRlsConfig(
-  tx: Prisma.TransactionClient,
-  ctx: RlsContext,
-): Promise<void> {
-  if (ctx.mode === 'PLATFORM_ADMIN') {
-    await tx.$executeRaw`SELECT set_config('app.is_platform_admin', 'true', true)`;
-    await tx.$executeRaw`SELECT set_config('app.tenant_id', '', true)`;
-    return;
-  }
-
-  await tx.$executeRaw`SELECT set_config('app.is_platform_admin', 'false', true)`;
-  await tx.$executeRaw`SELECT set_config('app.tenant_id', ${ctx.tenantId}, true)`;
-}
-
-export function createRlsPrismaClient(prisma: PrismaClient, ctx: RlsContext) {
-  return prisma.$extends({
-    query: {
-      $allModels: {
-        async $allOperations({ model, operation, args }) {
-          return prisma.$transaction(async (tx) => {
-            await applyRlsConfig(tx, ctx);
-
-            // A query roda no client transacional `tx`, nunca via query(args)
-            // do client base, para garantir a mesma conexão do set_config.
-            const delegateName = model.charAt(0).toLowerCase() + model.slice(1);
-            const delegate = (
-              tx as unknown as Record<
-                string,
-                Record<string, (operationArgs: typeof args) => Promise<unknown>>
-              >
-            )[delegateName];
-
-            return delegate[operation](args);
-          });
-        },
-      },
-    },
-  });
-}
+const txStorage = new AsyncLocalStorage<Prisma.TransactionClient>();
 
 export async function withTenantTransaction<T>(
   prisma: PrismaClient,
   tenantId: string,
   fn: (tx: Prisma.TransactionClient) => Promise<T>,
 ): Promise<T> {
+  const activeTx = txStorage.getStore();
+  if (activeTx) return fn(activeTx);
+
   return prisma.$transaction(async (tx) => {
-    await applyRlsConfig(tx, { mode: 'TENANT', tenantId });
-    return fn(tx);
+    await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantId}, true)`;
+    return txStorage.run(tx, () => fn(tx));
+  });
+}
+
+export function createRlsPrismaClient(prisma: PrismaClient, ctx: RlsContext) {
+  return prisma.$extends({
+    client: {
+      $transaction(arg: unknown, options?: Prisma.TransactionOptions) {
+        if (Array.isArray(arg)) {
+          throw new Error(
+            'Batch $transaction([...]) não é suportado no client RLS. Use $transaction(async (tx) => ...).',
+          );
+        }
+        // ... abre withTenantTransaction e executa o callback no ALS
+      },
+    },
+    query: {
+      $allModels: {
+        async $allOperations({ model, operation, args }) {
+          const activeTx = txStorage.getStore();
+          if (activeTx) {
+            // reutiliza a mesma conexão — sem nova $transaction
+          }
+          return withTenantTransaction(prisma, ctx.tenantId, async (tx) => {
+            // set_config + delegate[operation](args) na mesma conexão
+          });
+        },
+      },
+    },
   });
 }
 ```
 
-Services com várias queries atômicas devem usar `withTenantTransaction` e o client `tx`. Consultas avulsas usam o client devolvido por `createRlsPrismaClient`. O Backoffice cria o client com `{ mode: 'PLATFORM_ADMIN' }` e `app.is_platform_admin = 'true'`.
+- `PrismaService` (NestJS) usa `DATABASE_URL` (`app_user`) e expõe `withRls` / `withTenant`.
+- `PlatformPrismaService` usa `DATABASE_PLATFORM_URL` (`platform_user` + `BYPASSRLS`). **Não existe** `mode: 'PLATFORM_ADMIN'` nem `app.is_platform_admin`.
 
 ### 4.1 Login do escritório antes de existir `tenant_id`
 
@@ -1172,9 +1030,9 @@ Fluxo obrigatório:
 3. Zero linhas, `status = 'INACTIVE'` ou senha Argon2id inválida: `401 AUTH_INVALID_CREDENTIALS`, sem revelar se o e-mail existe.
 4. Mais de uma linha (o mesmo e-mail em escritórios diferentes) e `tenantSlug` ausente: `409 AUTH_TENANT_SELECTION_REQUIRED`. O slug é resolvido depois, já com o `tenant_id` candidato, nunca por um `SELECT` aberto em `tenant_users`.
 5. Uma linha válida: abrir `withTenantTransaction(prisma, tenantId, ...)` e, só então, ler `totp_enabled`, atualizar `last_login_at`, emitir cookies e gravar `audit_logs`.
-6. Refresh token e aceite de convite seguem a mesma regra: um lookup estreito pelo hash, depois escrita dentro de `withTenantTransaction`. O hash também não pode ser buscado com `SELECT` amplo sob RLS.
+6. Refresh token e aceite de convite seguem a mesma regra: um lookup estreito pelo hash (`auth_lookup_tenant_user_by_refresh_token_hash` / `auth_lookup_tenant_user_by_invite_token_hash`), depois escrita dentro de `withTenantTransaction`.
 
-O cadastro (`POST /api/auth/register`) também ocorre antes do tenant existir. A Sprint 1 cria o `Tenant` + `TenantUser` inicial com o client `PLATFORM_ADMIN` (`app.is_platform_admin = 'true'`), nunca com um `INSERT` solto sem contexto.
+O cadastro (`POST /api/auth/register`) também ocorre antes do tenant existir. A Sprint 1 cria o `Tenant` + `TenantUser` inicial com `PlatformPrismaService` (`platform_user` + `BYPASSRLS`), nunca com um `INSERT` solto sem contexto via `app_user`.
 
 ### Regra de verificação obrigatória (Teste de Isolamento RLS)
 
@@ -1182,6 +1040,9 @@ Todo PR que alterar `schema.prisma` ou migrations deve passar no teste de integr
 1. Cria `Tenant A` e `Tenant B` com 1 cliente, 1 nota e 1 `audit_logs` cada, mais 1 log global com `tenant_id` nulo.
 2. Executa `findMany()` no client `createRlsPrismaClient` com `tenantId = Tenant A` **sem filtro `where`**.
 3. Assegura que **zero** registros de `Tenant B` retornam, inclusive em `audit_logs`, e que o log global não aparece para o tenant.
-4. Com `app.is_platform_admin = 'true'`, confirma que o Backoffice lê os logs dos dois tenants e o log global.
-5. Tenta `UPDATE` e `DELETE` em `audit_logs` com `app_user` e confirma erro de permissão PostgreSQL.
-6. Confirma que `findMany` em `tenant_users` filtrando só por e-mail, sem a função `auth_lookup_tenant_user_by_email`, retorna zero linhas.
+4. Confirma que `set_config('app.is_platform_admin', 'true', true)` **não** bypassa RLS como `app_user`.
+5. Confirma `permission denied` de `app_user` em tabelas de plataforma e `_prisma_migrations`, e bloqueio de escrita em `plans` / `ai_classification_cache`.
+6. Confirma atomicidade (`mesmo pg_backend_pid()`, rollback real) e rejeição de `$transaction([...])`.
+7. Confirma bloqueio de `DELETE` / `UPDATE plan_id|status` em `tenants` para `app_user`.
+8. Tenta `UPDATE` e `DELETE` em `audit_logs` com `app_user` e confirma erro de permissão PostgreSQL.
+9. Confirma que `findMany` em `tenant_users` filtrando só por e-mail, sem a função `auth_lookup_tenant_user_by_email`, retorna zero linhas.
