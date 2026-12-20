@@ -452,7 +452,7 @@ describe('Sprint 2 — Auth hardening, ingestão e Pareto E2E', () => {
       <emit><CNPJ>01234567000189</CNPJ><xNome>Emitente</xNome><CRT>3</CRT></emit>
       <det nItem="1">
         <prod><cProd>1</cProd><xProd>Item</xProd><NCM>01012100</NCM><CFOP>5102</CFOP><qCom>1.0000</qCom><vUnCom>1000.00</vUnCom><vProd>1000.00</vProd></prod>
-        <imposto><IBSCBS><CST>000</CST><cClassTrib>000001</cClassTrib><gIBSCBS><vCBS>9.00</vCBS><vIBS>1.00</vIBS></gIBSCBS></IBSCBS></imposto>
+        <imposto><IBSCBS><CST>000</CST><cClassTrib>000001</cClassTrib><gIBSCBS><gIBSUF><vIBSUF>0.60</vIBSUF></gIBSUF><gIBSMun><vIBSMun>0.40</vIBSMun></gIBSMun><gCBS><vCBS>9.00</vCBS></gCBS></gIBSCBS></IBSCBS></imposto>
       </det>
       <total><ICMSTot><vNF>1000.00</vNF></ICMSTot></total>
     </infNFe>

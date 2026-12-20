@@ -11,7 +11,10 @@ import type {
   XmlIngestJobData,
 } from './ingestion.service';
 import { StorageService } from './storage.service';
-import { parseFiscalXml } from './xml-parser';
+import {
+  parseFiscalXmlDocuments,
+  type ParsedInvoice,
+} from './xml-parser';
 import {
   extractXmlsFromZip,
   MAX_XMLS_PER_BATCH,
@@ -107,138 +110,21 @@ export class XmlIngestProcessor extends WorkerHost {
     for (const file of files) {
       try {
         const xmlText = file.content.toString('utf8');
-        const parsed = parseFiscalXml(xmlText);
-
-        // XSD via motor (mock/real)
+        const documents = parseFiscalXmlDocuments(xmlText);
         const xsd = await this.engine.validateXml(xmlText);
 
-        const xmlKey = `${tenantId}/${clientId}/${competence}/${batchId}/xmls/${parsed.accessKey44}.xml`;
-        await this.storage.putObject(xmlKey, file.content, 'application/xml');
-
-        const invoiceId = await this.prisma.withTenant(tenantId, async (tx) => {
-          const existing = await tx.invoice.findUnique({
-            where: {
-              tenantId_accessKey44: {
-                tenantId,
-                accessKey44: parsed.accessKey44,
-              },
-            },
-            select: { id: true, rtcLatencyMs: true },
+        for (const parsed of documents) {
+          await this.persistParsedInvoice({
+            tenantId,
+            clientId,
+            competence,
+            batchId,
+            taxRegime,
+            xmlText,
+            fileContent: file.content,
+            parsed,
+            xsdValid: xsd.valid,
           });
-
-          if (existing) {
-            // Deduplicação: não cria duplicata; associa ao lote atual para rastreio.
-            await tx.invoice.update({
-              where: { id: existing.id },
-              data: { batchId },
-            });
-            return existing.id;
-          }
-
-          const created = await tx.invoice.create({
-            data: {
-              tenantId,
-              clientId,
-              batchId,
-              accessKey44: parsed.accessKey44,
-              docType: parsed.docType,
-              direction: parsed.direction,
-              competence,
-              issuedAt: parsed.issuedAt,
-              issuerCnpj: parsed.issuerCnpj,
-              recipientCnpj: parsed.recipientCnpj,
-              totalAmountBrl: new Prisma.Decimal(parsed.totalAmountBrl),
-              declaredCbsBrl: new Prisma.Decimal(parsed.declaredCbsBrl),
-              declaredIbsBrl: new Prisma.Decimal(parsed.declaredIbsBrl),
-              r2XmlKey: xmlKey,
-              xsdValid: xsd.valid,
-              items: {
-                create: parsed.items.map((item) => ({
-                  tenantId,
-                  itemNumber: item.itemNumber,
-                  productCode: item.productCode,
-                  xProd: item.xProd,
-                  ncm: item.ncm,
-                  cfop: item.cfop,
-                  quantity: new Prisma.Decimal(item.quantity),
-                  unitValueBrl: new Prisma.Decimal(item.unitValueBrl),
-                  totalValueBrl: new Prisma.Decimal(item.totalValueBrl),
-                  declaredCst: item.declaredCst,
-                  declaredCclasstrib: item.declaredCclasstrib,
-                  declaredCbsBrl: new Prisma.Decimal(item.declaredCbsBrl),
-                  declaredIbsBrl: new Prisma.Decimal(item.declaredIbsBrl),
-                })),
-              },
-            },
-            select: { id: true },
-          });
-
-          // Atualiza catálogo do cliente (best-effort)
-          for (const item of parsed.items) {
-            const normalizedDescription = item.xProd
-              .toLowerCase()
-              .normalize('NFD')
-              .replace(/\p{M}/gu, '')
-              .slice(0, 200);
-            await tx.clientProductCatalog.upsert({
-              where: {
-                tenantId_clientId_ncm_normalizedDescription: {
-                  tenantId,
-                  clientId,
-                  ncm: item.ncm,
-                  normalizedDescription,
-                },
-              },
-              create: {
-                tenantId,
-                clientId,
-                ncm: item.ncm,
-                normalizedDescription,
-                sampleDescription: item.xProd.slice(0, 200),
-                suggestedCst: item.declaredCst,
-                suggestedCclasstrib: item.declaredCclasstrib,
-                status: 'PENDING_AI',
-              },
-              update: {
-                sampleDescription: item.xProd.slice(0, 200),
-                occurrencesCount: { increment: 1 },
-              },
-            });
-          }
-
-          return created.id;
-        });
-
-        // Reauditoria apenas se ainda não houver latência RTC (nota nova).
-        const needsAudit = await this.prisma.withTenant(tenantId, async (tx) => {
-          const inv = await tx.invoice.findUnique({
-            where: { id: invoiceId },
-            select: { rtcLatencyMs: true },
-          });
-          return inv?.rtcLatencyMs == null;
-        });
-
-        if (needsAudit) {
-          await this.auditQueue.add(
-            'audit',
-            {
-              tenantId,
-              batchId,
-              clientId,
-              invoiceId,
-              competence,
-              taxRegime,
-            } satisfies RtcAuditJobData,
-            {
-              attempts: 4,
-              backoff: { type: 'exponential', delay: 3_000 },
-              removeOnComplete: 1000,
-              removeOnFail: 5000,
-            },
-          );
-        } else {
-          // Dedupe de nota já auditada: conclui progresso do lote sem reprocessar.
-          await this.markDedupedBatchProgress(tenantId, batchId);
         }
 
         processed += 1;
@@ -291,6 +177,154 @@ export class XmlIngestProcessor extends WorkerHost {
         failedFiles: failed,
         percent: 100,
       });
+    } else {
+      await this.markDedupedBatchProgress(tenantId, batchId);
+    }
+  }
+
+  private async persistParsedInvoice(input: {
+    tenantId: string;
+    clientId: string;
+    competence: string;
+    batchId: string;
+    taxRegime: string;
+    xmlText: string;
+    fileContent: Buffer;
+    parsed: ParsedInvoice;
+    xsdValid: boolean;
+  }): Promise<void> {
+    const {
+      tenantId,
+      clientId,
+      competence,
+      batchId,
+      taxRegime,
+      fileContent,
+      parsed,
+      xsdValid,
+    } = input;
+
+    const xmlKey = `${tenantId}/${clientId}/${competence}/${batchId}/xmls/${parsed.accessKey44}.xml`;
+    await this.storage.putObject(xmlKey, fileContent, 'application/xml');
+
+    const invoiceId = await this.prisma.withTenant(tenantId, async (tx) => {
+      const existing = await tx.invoice.findUnique({
+        where: {
+          tenantId_accessKey44: {
+            tenantId,
+            accessKey44: parsed.accessKey44,
+          },
+        },
+        select: { id: true, rtcLatencyMs: true },
+      });
+
+      if (existing) {
+        await tx.invoice.update({
+          where: { id: existing.id },
+          data: { batchId },
+        });
+        return existing.id;
+      }
+
+      const created = await tx.invoice.create({
+        data: {
+          tenantId,
+          clientId,
+          batchId,
+          accessKey44: parsed.accessKey44,
+          docType: parsed.docType,
+          direction: parsed.direction,
+          competence,
+          issuedAt: parsed.issuedAt,
+          issuerCnpj: parsed.issuerCnpj,
+          recipientCnpj: parsed.recipientCnpj,
+          totalAmountBrl: new Prisma.Decimal(parsed.totalAmountBrl),
+          declaredCbsBrl: new Prisma.Decimal(parsed.declaredCbsBrl),
+          declaredIbsBrl: new Prisma.Decimal(parsed.declaredIbsBrl),
+          r2XmlKey: xmlKey,
+          xsdValid,
+          items: {
+            create: parsed.items.map((item) => ({
+              tenantId,
+              itemNumber: item.itemNumber,
+              productCode: item.productCode,
+              xProd: item.xProd,
+              ncm: item.ncm,
+              cfop: item.cfop,
+              quantity: new Prisma.Decimal(item.quantity),
+              unitValueBrl: new Prisma.Decimal(item.unitValueBrl),
+              totalValueBrl: new Prisma.Decimal(item.totalValueBrl),
+              declaredCst: item.declaredCst,
+              declaredCclasstrib: item.declaredCclasstrib,
+              declaredCbsBrl: new Prisma.Decimal(item.declaredCbsBrl),
+              declaredIbsBrl: new Prisma.Decimal(item.declaredIbsBrl),
+            })),
+          },
+        },
+        select: { id: true },
+      });
+
+      for (const item of parsed.items) {
+        const normalizedDescription = item.xProd
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/\p{M}/gu, '')
+          .slice(0, 200);
+        await tx.clientProductCatalog.upsert({
+          where: {
+            tenantId_clientId_ncm_normalizedDescription: {
+              tenantId,
+              clientId,
+              ncm: item.ncm,
+              normalizedDescription,
+            },
+          },
+          create: {
+            tenantId,
+            clientId,
+            ncm: item.ncm,
+            normalizedDescription,
+            sampleDescription: item.xProd.slice(0, 200),
+            suggestedCst: item.declaredCst,
+            suggestedCclasstrib: item.declaredCclasstrib,
+            status: 'PENDING_AI',
+          },
+          update: {
+            sampleDescription: item.xProd.slice(0, 200),
+            occurrencesCount: { increment: 1 },
+          },
+        });
+      }
+
+      return created.id;
+    });
+
+    const needsAudit = await this.prisma.withTenant(tenantId, async (tx) => {
+      const inv = await tx.invoice.findUnique({
+        where: { id: invoiceId },
+        select: { rtcLatencyMs: true },
+      });
+      return inv?.rtcLatencyMs == null;
+    });
+
+    if (needsAudit) {
+      await this.auditQueue.add(
+        'audit',
+        {
+          tenantId,
+          batchId,
+          clientId,
+          invoiceId,
+          competence,
+          taxRegime,
+        } satisfies RtcAuditJobData,
+        {
+          attempts: 4,
+          backoff: { type: 'exponential', delay: 3_000 },
+          removeOnComplete: 1000,
+          removeOnFail: 5000,
+        },
+      );
     } else {
       await this.markDedupedBatchProgress(tenantId, batchId);
     }
