@@ -1,0 +1,56 @@
+---
+description: Regras rígidas de segurança, isolamento multi-tenant (PostgreSQL RLS), RBAC, criptografia AES-256-GCM, 2FA e impersonação auditada
+globs:
+  - "**/*"
+alwaysApply: true
+---
+
+# Regras de Segurança e Isolamento Multi-Tenant — SaaS Fiscal IBS/CBS
+
+## 1. Separação física absoluta entre Escritórios e Plataforma
+
+- Usuários de escritórios residem exclusivamente em `tenant_users` e autenticam via `/api/auth/*` com segredos `JWT_TENANT_ACCESS_SECRET` / `JWT_TENANT_REFRESH_SECRET`.
+- Usuários internos da nossa plataforma residem exclusivamente em `platform_users` e autenticam via `/api/admin/auth/*` com segredos **diferentes** (`JWT_PLATFORM_ACCESS_SECRET` / `JWT_PLATFORM_REFRESH_SECRET`).
+- **Nunca** aceite um token de `tenant_users` em rotas `/api/admin/*` e **nunca** aceite um token de `platform_users` em rotas `/api/*` do escritório sem uma sessão ativa e válida de `support_impersonations`.
+- Senhas de ambos os grupos usam **Argon2id** (nunca bcrypt fraco ou SHA simples).
+- Access Token curto (**15 min**) + Refresh Token com rotação e detecção de reuso armazenado em cookie `HttpOnly; Secure; SameSite=Lax`.
+
+## 2. Isolamento Multi-Tenant em 3 camadas (Obrigatório)
+
+Toda tabela operacional do escritório possui `tenant_id UUID NOT NULL`. O isolamento deve ser garantido simultaneamente em 3 camadas:
+
+1. **Camada HTTP (NestJS Guard):** `TenantAuthGuard` extrai `tenantId` exclusivamente do JWT verificado (ou da sessão de impersonação validada) — **NUNCA** confie em `tenantId` enviado em body, query string ou header arbitrário pelo cliente.
+2. **Camada Banco (PostgreSQL RLS):** A conexão da aplicação usa o role `app_user` (sem `SUPERUSER` e sem `BYPASSRLS`). Toda query operacional roda dentro do wrapper Prisma que executa `SET LOCAL app.tenant_id = '<tenant_uuid>'` na transação antes da query.
+3. **Camada Aplicação (Escopo explícito):** Todas as queries Prisma continuam incluindo `where: { tenantId }` como defesa em profundidade.
+
+## 3. Regra obrigatória de carteira do Analista (`client_assignments`)
+
+- `TENANT_OWNER` e `FISCAL_ADMIN` acessam todos os `clients` (estabelecimentos/CNPJs) do `tenant_id`.
+- `FISCAL_ANALYST` acessa **exclusivamente** os `clients` onde existe registro em `client_assignments (tenant_id, client_id, user_id)`, **exceto** quando `tenant.settingsJson.openQueueEnabled === true`.
+- Essa verificação **DEVE** ser aplicada no backend em todos os endpoints de clientes, lotes, Pareto, catálogo, simuladores, relatórios, alertas e IA — **nunca** apenas ocultando itens na UI.
+- `FISCAL_ANALYST` e `VIEWER` **NUNCA** podem acessar:
+  - Billing / assinatura Asaas / troca de plano;
+  - Convites de equipe, edição de perfis ou `client_assignments`;
+  - Criação/listagem/revogação de `api_keys` e `webhook_endpoints`;
+  - Exclusão de dados do tenant ou de estabelecimentos.
+
+## 4. Criptografia de segredos em repouso (AES-256-GCM)
+
+- Credenciais de terceiros (`integration_credentials.credentialsEnc` para SIEG, Qive, Focus NFe, Nuvem Fiscal, WhatsApp), segredos de webhook (`webhook_endpoints.secretEnc`) e segredos 2FA (`totpSecretEnc`) devem ser criptografados com **AES-256-GCM** usando `ENCRYPTION_MASTER_KEY` + IV aleatório de 12 bytes por registro + AuthTag de 16 bytes.
+- API Keys públicas (`api_keys`) armazenam apenas o prefixo exibível (ex.: `fp_live_ab12`) e o **hash SHA-256 / Argon2** da chave completa; o valor bruto só é exibido uma única vez na criação.
+- Nenhum endpoint (incluindo `/api/admin/*` e `audit_logs`) pode jamais retornar credenciais descriptografadas.
+
+## 5. Backoffice `/admin`, 2FA obrigatório e Impersonação Auditada
+
+- **2FA (TOTP) é obrigatório** para todos os `platform_users` acessarem qualquer rota `/api/admin/*`.
+- Impersonação de suporte (`POST /api/admin/impersonate/:tenantId`):
+  - Permitida apenas para `PLATFORM_SUPER_ADMIN` e `PLATFORM_SUPPORT`.
+  - Exige `reason` (mínimo 10 caracteres / número do ticket) e cria registro em `support_impersonations` com `expiresAt = now + 30 minutes` e `mode = 'READ_ONLY'` por padrão.
+  - Durante impersonação `READ_ONLY`, o backend **bloqueia** qualquer `POST/PATCH/PUT/DELETE` operacional, qualquer ação destrutiva, qualquer alteração de billing e qualquer leitura de segredos/API Keys.
+  - O frontend exibe obrigatoriamente um banner persistente no topo com cronômetro regressivo e botão **Encerrar Sessão**.
+  - Toda ação de entrada, consulta sensível e saída grava um evento imutável (append-only) em `audit_logs`.
+
+## 6. Trilha de Auditoria Imutável (`audit_logs`)
+
+- `audit_logs` é **append-only**: não exponha nem implemente `UPDATE` ou `DELETE` sobre ela na aplicação.
+- Grave obrigatoriamente: login/falha de login, criação/revogação de convite e API Key, alteração de `client_assignments`, aprovação/correção de `cClassTrib`, geração e envio de relatórios, confirmação de envio de WhatsApp, impersonação e reprocessamento de lotes no Backoffice.
