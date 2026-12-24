@@ -152,6 +152,7 @@ describe('PrecificacaoView (#32)', () => {
 
     renderView();
 
+    // UI permanece em percentual (0,1% / 0,04%), não em fração.
     expect(screen.getByTestId('input-t-cbs')).toHaveValue('10.4');
     expect(screen.getByTestId('input-t-ibs')).toHaveValue('0.1');
 
@@ -161,6 +162,7 @@ describe('PrecificacaoView (#32)', () => {
 
     fireEvent.click(screen.getByTestId('rate-preset-standard'));
     expect(screen.getByTestId('input-t-cbs')).toHaveValue('10.4');
+    expect(screen.getByTestId('input-t-ibs')).toHaveValue('0.1');
 
     await waitFor(() => {
       expect(screen.getByTestId('pricing-simulate')).not.toBeDisabled();
@@ -170,12 +172,95 @@ describe('PrecificacaoView (#32)', () => {
     await waitFor(() => {
       expect(screen.getByTestId('pricing-result')).toBeInTheDocument();
     });
+
+    expect(pricingApi.simulate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        items: [
+          expect.objectContaining({
+            tCbs2027: '0.104',
+            tIbs2027: '0.001',
+            tPc: '0.0925',
+          }),
+        ],
+      }),
+    );
     expect(screen.getByTestId('result-p-final')).toHaveTextContent('R$');
     expect(screen.getByTestId('result-keep-price-margin')).toBeInTheDocument();
     expect(screen.getByTestId('pricing-export-pdf-soon')).toBeDisabled();
     expect(screen.getByTestId('pricing-export-pdf-soon')).toHaveTextContent(
       /Em breve/i,
     );
+  });
+
+  it('envia Lucro Real 8,8%/0,1% como 0.088/0.001 e exibe P_final 95,19', async () => {
+    vi.mocked(clientsApi.list).mockResolvedValue({
+      data: [
+        {
+          id: clientId,
+          tenantId: 't1',
+          cnpj: '12345678000199',
+          razaoSocial: 'Cliente Demo',
+          nomeFantasia: null,
+          establishmentType: 'MATRIZ',
+          taxRegime: 'LUCRO_REAL',
+          cnaePrincipal: null,
+          uf: 'SP',
+          contactName: null,
+          contactEmail: null,
+          contactWhatsapp: null,
+          whatsappOptInAt: null,
+          active: true,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+      meta: { page: 1, pageSize: 100, total: 1, totalPages: 1 },
+    });
+    vi.mocked(pricingApi.simulate).mockResolvedValue({
+      ...simulateResponse,
+      items: [
+        {
+          ...simulateResponse.items[0]!,
+          cbs2027: '6.40',
+          ibs2027: '0.07',
+          pFinal2027: '95.19',
+          variacaoPrecoPct: '-4.81',
+          tCbs2027: '0.088',
+          tIbs2027: '0.001',
+        },
+      ],
+    });
+
+    renderView();
+
+    fireEvent.click(screen.getByTestId('rate-preset-custom'));
+    fireEvent.change(screen.getByTestId('input-t-cbs'), {
+      target: { value: '8.8' },
+    });
+    expect(screen.getByTestId('input-t-ibs')).toHaveValue('0.1');
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pricing-simulate')).not.toBeDisabled();
+    });
+    fireEvent.click(screen.getByTestId('pricing-simulate'));
+
+    await waitFor(() => {
+      expect(pricingApi.simulate).toHaveBeenCalled();
+    });
+    expect(pricingApi.simulate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        items: [
+          expect.objectContaining({
+            tCbs2027: '0.088',
+            tIbs2027: '0.001',
+          }),
+        ],
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('result-p-final')).toHaveTextContent('95,19');
+    });
+    expect(screen.getByTestId('result-ibs')).toHaveTextContent('0,07');
   });
 
   it('explica com IA e exporta CSV/XLSX', async () => {

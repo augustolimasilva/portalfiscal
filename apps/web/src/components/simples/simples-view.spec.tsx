@@ -149,6 +149,7 @@ describe('SimplesView (#32)', () => {
     expect(screen.getByTestId('simples-premises-note')).toHaveTextContent(
       /premissas informadas pelo contador/i,
     );
+    // UI permanece em percentual (0,1%); a fração 0.001 vai só no payload.
     expect(screen.getByTestId('input-tcbs-regular')).toHaveValue('10.4');
     expect(screen.getByTestId('input-tibs-regular')).toHaveValue('0.1');
     expect(screen.getByTestId('simples-pdf-soon')).toBeDisabled();
@@ -157,6 +158,20 @@ describe('SimplesView (#32)', () => {
       expect(screen.getByTestId('simples-compare')).not.toBeDisabled();
     });
     fireEvent.click(screen.getByTestId('simples-compare'));
+
+    await waitFor(() => {
+      expect(simplesApi.compare).toHaveBeenCalled();
+    });
+    expect(simplesApi.compare).toHaveBeenCalledWith(
+      expect.objectContaining({
+        premises: expect.objectContaining({
+          tCbsRegular: '0.104',
+          tIbsRegular: '0.001',
+          pIbsSn: '0.03',
+          aliquotaEfetivaDas: '7.30',
+        }),
+      }),
+    );
 
     await waitFor(() => {
       expect(screen.getByTestId('simples-result')).toBeInTheDocument();

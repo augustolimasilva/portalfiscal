@@ -34,15 +34,17 @@ import {
   canUseAiMutations,
   isReadOnlySession,
 } from '@/lib/impersonation';
+import { buildPricingSimulateRequest } from '@/lib/pricing-request';
 
 type TaxRegimeUi = 'LUCRO_REAL' | 'LUCRO_PRESUMIDO';
 
 type RateProfileUi = 'STANDARD' | 'REDUCTION_60' | 'CUSTOM';
 
-const OFFICIAL_CBS_PCT = '10.4';
-const OFFICIAL_IBS_PCT = '0.1';
-const REDUCTION_CBS_PCT = '4.16';
-const REDUCTION_IBS_PCT = '0.04';
+/** Percentuais exibidos na UI (a conversão para fração ocorre no payload). */
+export const OFFICIAL_CBS_PCT = '10.4';
+export const OFFICIAL_IBS_PCT = '0.1';
+export const REDUCTION_CBS_PCT = '4.16';
+export const REDUCTION_IBS_PCT = '0.04';
 
 const REGIME_PRESETS: Record<
   TaxRegimeUi,
@@ -122,42 +124,36 @@ export function PrecificacaoView({
       if (!isValidCompetence(competence)) {
         throw new Error('Competência inválida');
       }
-      return pricingApi.simulate({
-        clientId: activeClientId,
-        competence,
-        title: `Precificação 2027 · ${REGIME_PRESETS[regime].label}`,
-        scenario: 'PRESERVE_MARGIN',
-        rateProfile:
-          rateProfile === 'CUSTOM' ? 'CUSTOM' : rateProfile,
-        tCbs2027: rateProfile === 'CUSTOM' ? tCbs2027 : undefined,
-        tIbs2027: rateProfile === 'CUSTOM' ? tIbs2027 : undefined,
-        items: [
-          {
-            codigoProduto: 'SKU-DEMO',
-            descricao: `Simulação ${REGIME_PRESETS[regime].label}`,
-            pAtual,
-            tPc,
-            tIcms,
-            cCompraBruto,
-            credAtualPct,
-            cf,
-            mAlvo,
-            ...(rateProfile === 'CUSTOM'
-              ? { tCbs2027, tIbs2027, rateProfile: 'CUSTOM' as const }
-              : rateProfile === 'REDUCTION_60'
-                ? {
-                    tCbs2027: REDUCTION_CBS_PCT,
-                    tIbs2027: REDUCTION_IBS_PCT,
-                    rateProfile: 'REDUCTION_60' as const,
-                  }
-                : {
-                    tCbs2027: OFFICIAL_CBS_PCT,
-                    tIbs2027: OFFICIAL_IBS_PCT,
-                    rateProfile: 'STANDARD' as const,
-                  }),
-          },
-        ],
-      });
+      const cbsPct =
+        rateProfile === 'REDUCTION_60'
+          ? REDUCTION_CBS_PCT
+          : rateProfile === 'STANDARD'
+            ? OFFICIAL_CBS_PCT
+            : tCbs2027;
+      const ibsPct =
+        rateProfile === 'REDUCTION_60'
+          ? REDUCTION_IBS_PCT
+          : rateProfile === 'STANDARD'
+            ? OFFICIAL_IBS_PCT
+            : tIbs2027;
+      return pricingApi.simulate(
+        buildPricingSimulateRequest({
+          clientId: activeClientId,
+          competence,
+          title: `Precificação 2027 · ${REGIME_PRESETS[regime].label}`,
+          rateProfile,
+          pAtual,
+          tPcPct: tPc,
+          tIcmsPct: tIcms,
+          cCompraBruto,
+          credAtualPct,
+          cf,
+          mAlvo,
+          tCbs2027Pct: cbsPct,
+          tIbs2027Pct: ibsPct,
+          descricao: `Simulação ${REGIME_PRESETS[regime].label}`,
+        }),
+      );
     },
     onSuccess: (result) => {
       if (result.clientId !== activeClientId || result.competence !== competence) {

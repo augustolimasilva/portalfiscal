@@ -19,14 +19,16 @@ import {
   canRunSimulations,
   isReadOnlySession,
 } from '@/lib/impersonation';
+import { buildSimplesCompareRequest } from '@/lib/simples-request';
 
 type SimplesViewProps = {
   me: AuthMeResponse;
   initialClientId?: string;
 };
 
-const DEFAULT_CBS_REGULAR = '10.4';
-const DEFAULT_IBS_REGULAR = '0.1';
+/** Percentuais exibidos na UI (CBS/IBS regular viram fração no payload). */
+export const DEFAULT_CBS_REGULAR = '10.4';
+export const DEFAULT_IBS_REGULAR = '0.1';
 
 export function SimplesView({ me, initialClientId }: SimplesViewProps) {
   const tenantId = me.tenant.id;
@@ -62,21 +64,23 @@ export function SimplesView({ me, initialClientId }: SimplesViewProps) {
   const compareMutation = useMutation({
     mutationFn: () => {
       if (!activeClientId) throw new Error('Selecione um estabelecimento');
-      return simplesApi.compare({
-        clientId: activeClientId,
-        referenceYear,
-        premises: {
-          faturamentoBrl,
-          comprasComCreditoBrl,
-          outrosCustosBrl,
-          aliquotaEfetivaDas,
-          pCbsSn,
-          pIbsSn,
-          percentualClientesB2b,
-          tCbsRegular,
-          tIbsRegular,
-        },
-      });
+      return simplesApi.compare(
+        buildSimplesCompareRequest({
+          clientId: activeClientId,
+          referenceYear,
+          premises: {
+            faturamentoBrl,
+            comprasComCreditoBrl,
+            outrosCustosBrl,
+            aliquotaEfetivaDasPct: aliquotaEfetivaDas,
+            pCbsSnPct: pCbsSn,
+            pIbsSnPct: pIbsSn,
+            percentualClientesB2bPct: percentualClientesB2b,
+            tCbsRegularPct: tCbsRegular,
+            tIbsRegularPct: tIbsRegular,
+          },
+        }),
+      );
     },
     onSuccess: (data) => {
       if (data.clientId !== activeClientId || data.referenceYear !== referenceYear) {
