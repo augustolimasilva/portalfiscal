@@ -144,11 +144,11 @@ describe('GestaoDashboard (#21)', () => {
     expect(screen.getByText('Clientes GREEN')).toBeInTheDocument();
 
     const clientes = screen.getByRole('link', { name: /Ir para Clientes/i });
-    const pareto = screen.getByRole('link', {
-      name: /Abrir Semáforo Pareto/i,
+    const prioridades = screen.getByRole('link', {
+      name: /Abrir Prioridades/i,
     });
     expect(clientes.getAttribute('href')).toMatch(/competence=/);
-    expect(pareto.getAttribute('href')).toMatch(/\/app\/pareto/);
+    expect(prioridades.getAttribute('href')).toMatch(/\/app\/prioridades/);
     expect(document.getElementById('competence')).toHaveAttribute(
       'type',
       'month',

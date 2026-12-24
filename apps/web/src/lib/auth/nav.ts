@@ -8,7 +8,7 @@ export type AppNavItem = {
 
 export const APP_NAV_ITEMS: AppNavItem[] = [
   { href: '/app/gestao', label: 'Gestão', ownerOnly: true },
-  { href: '/app/pareto', label: 'Pareto' },
+  { href: '/app/prioridades', label: 'Prioridades' },
   { href: '/app/clientes', label: 'Clientes' },
   { href: '/app/catalogo', label: 'Catálogo' },
   { href: '/app/precificacao', label: 'Precificação' },

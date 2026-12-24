@@ -23,13 +23,14 @@ export type ParetoFindingsParams = {
   signal?: AbortSignal;
 };
 
+/** Cliente da API canônica `/api/prioridades/*` (alias `/api/pareto/*` permanece no backend). */
 export const paretoApi = {
   summary(params: ParetoSummaryParams) {
     const search = new URLSearchParams();
     search.set('competence', params.competence);
     if (params.clientId) search.set('clientId', params.clientId);
     return apiRequest<ParetoSummaryResponse>(
-      `/api/pareto/summary?${search.toString()}`,
+      `/api/prioridades/summary?${search.toString()}`,
       { signal: params.signal },
     );
   },
@@ -44,15 +45,17 @@ export const paretoApi = {
     if (params.severity) search.set('severity', params.severity);
     const qs = search.toString();
     return apiRequest<ParetoFindingsResponse>(
-      `/api/pareto/findings${qs ? `?${qs}` : ''}`,
+      `/api/prioridades/findings${qs ? `?${qs}` : ''}`,
       { signal: params.signal },
     );
   },
 
   updateStatus(findingId: string, body: UpdateFindingStatusRequest) {
     return apiRequest<UpdateFindingStatusResponse>(
-      `/api/pareto/findings/${findingId}/status`,
+      `/api/prioridades/findings/${findingId}/status`,
       { method: 'PATCH', body },
     );
   },
 };
+
+export const prioridadesApi = paretoApi;

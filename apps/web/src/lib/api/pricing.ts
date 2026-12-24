@@ -41,7 +41,7 @@ export const pricingApi = {
 
   async exportAndDownload(
     simulationId: string,
-    format: 'csv' | 'xlsx',
+    format: 'csv' | 'xlsx' | 'pdf',
     signal?: AbortSignal,
   ) {
     const { blob, filename } = await apiDownload(

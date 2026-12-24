@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 
 import { AuthErrorBanner } from '@/components/auth/auth-error';
 import { BatchUpload } from '@/components/clientes/batch-upload';
+import { CaptureIntegrations } from '@/components/clientes/capture-integrations';
 import { CompetenceSelector } from '@/components/fiscal/competence-selector';
 import { EmptyBlock, LoadingBlock } from '@/components/fiscal/loading-block';
 import { ReadOnlyNotice } from '@/components/fiscal/read-only-notice';
@@ -17,7 +18,11 @@ import {
   formatCnpj,
   isValidCompetence,
 } from '@/lib/format';
-import { canMutateBatches, isReadOnlySession } from '@/lib/impersonation';
+import {
+  canManageIntegrations,
+  canMutateBatches,
+  isReadOnlySession,
+} from '@/lib/impersonation';
 import { batchStatusLabel } from '@/lib/pareto-ui';
 
 type ClientesViewProps = {
@@ -32,6 +37,7 @@ export function ClientesView({
   const tenantId = me.tenant.id;
   const readOnly = isReadOnlySession(me);
   const uploadLocked = !canMutateBatches(me);
+  const showIntegrations = canManageIntegrations(me);
   const queryClient = useQueryClient();
   const [competence, setCompetence] = useState(
     initialCompetence && isValidCompetence(initialCompetence)
@@ -178,6 +184,14 @@ export function ClientesView({
               });
             }}
           />
+
+          {showIntegrations ? (
+            <CaptureIntegrations
+              tenantId={tenantId}
+              clientId={effectiveClientId}
+              locked={readOnly}
+            />
+          ) : null}
 
           <section aria-label="Lotes recentes" className="space-y-2">
             <h2 className="text-sm font-semibold uppercase tracking-wide text-text2">

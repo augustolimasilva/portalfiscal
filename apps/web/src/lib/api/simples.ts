@@ -1,6 +1,10 @@
 import type { SimplesCompareRequest } from '@saas-fiscal/shared';
 
-import { apiRequest } from './client';
+import {
+  apiDownload,
+  apiRequest,
+  triggerBrowserDownload,
+} from './client';
 import type { SimplesCompareResponse } from './types-fiscal';
 
 export const simplesApi = {
@@ -9,5 +13,17 @@ export const simplesApi = {
       method: 'POST',
       body,
     });
+  },
+
+  async downloadPdf(simulationId: string, signal?: AbortSignal) {
+    const { blob, filename } = await apiDownload(
+      `/api/simples/simulations/${simulationId}/pdf`,
+      {
+        signal,
+        fallbackFilename: `simples-vs-regular-${simulationId}.pdf`,
+      },
+    );
+    triggerBrowserDownload(blob, filename);
+    return { filename };
   },
 };

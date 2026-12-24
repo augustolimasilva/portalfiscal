@@ -32,6 +32,18 @@ export function canRunSimulations(me: AuthMeResponse): boolean {
   return me.user.role !== 'VIEWER';
 }
 
+/** Upload de apuração CBS / geração de relatório / envio de alertas. */
+export function canWriteFiscalActions(me: AuthMeResponse): boolean {
+  if (isReadOnlySession(me)) return false;
+  return me.user.role !== 'VIEWER';
+}
+
+/** Integrações de captura: apenas TENANT_OWNER e FISCAL_ADMIN. */
+export function canManageIntegrations(me: AuthMeResponse): boolean {
+  if (isReadOnlySession(me)) return false;
+  return me.user.role === 'TENANT_OWNER' || me.user.role === 'FISCAL_ADMIN';
+}
+
 export function impersonationModeLabel(
   mode: ImpersonationMode | undefined,
 ): string {

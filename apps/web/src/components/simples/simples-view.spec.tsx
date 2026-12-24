@@ -15,6 +15,7 @@ vi.mock('@/lib/api/clients', () => ({
 vi.mock('@/lib/api/simples', () => ({
   simplesApi: {
     compare: vi.fn(),
+    downloadPdf: vi.fn(),
   },
 }));
 
@@ -152,7 +153,7 @@ describe('SimplesView (#32)', () => {
     // UI permanece em percentual (0,1%); a fração 0.001 vai só no payload.
     expect(screen.getByTestId('input-tcbs-regular')).toHaveValue('10.4');
     expect(screen.getByTestId('input-tibs-regular')).toHaveValue('0.1');
-    expect(screen.getByTestId('simples-pdf-soon')).toBeDisabled();
+    expect(screen.getByTestId('simples-export-pdf')).toBeDisabled();
 
     await waitFor(() => {
       expect(screen.getByTestId('simples-compare')).not.toBeDisabled();
@@ -194,6 +195,7 @@ describe('SimplesView (#32)', () => {
     expect(screen.getByTestId('crc-disclaimer')).toHaveTextContent(
       CRC_DISCLAIMER,
     );
+    expect(screen.getByTestId('simples-export-pdf')).not.toBeDisabled();
   });
 
   it('limpa o comparativo ao trocar o estabelecimento', async () => {

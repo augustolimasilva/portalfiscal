@@ -468,3 +468,231 @@ export type SimplesCompareResponse = {
     regularEngineVersion: string;
   };
 };
+
+export type ReconciliationRowStatus =
+  | 'CONCILIADA'
+  | 'DIVERGENTE'
+  | 'AUSENTE_NO_SISTEMA';
+
+export type ReconciliationRowResult = {
+  chave: string;
+  status: ReconciliationRowStatus;
+  apuradoCbsBrl: string;
+  declaradoCbsBrl: string | null;
+  diffBrl: string | null;
+  riskBrl: string;
+  reason?: string;
+  competenceSistema?: string | null;
+};
+
+export type ReconciliationSummary = {
+  sourceKind: 'debitos' | 'creditos';
+  fiscalRuleVersionId: string;
+  matchedCount: number;
+  divergentCount: number;
+  missingInSystemCount: number;
+  totalRiskBrl: string;
+  rows: ReconciliationRowResult[];
+  naoCruzaveis: Array<{ chave: string; motivo: string }>;
+  foraDoEstabelecimento: Array<{ chave: string; cnpjChave: string }>;
+  ausentesNaApuracao: Array<{
+    chave: string;
+    declaradoCbsBrl: string;
+    competence: string;
+  }>;
+};
+
+export type CbsReconciliationCreateResponse = {
+  id: string;
+  clientId: string;
+  competence: string;
+  matchedCount: number;
+  divergentCount: number;
+  missingInSystemCount: number;
+  totalRiskBrl: string;
+  summary: ReconciliationSummary;
+  createdAt: string;
+  meta: FiscalDisclaimerMeta;
+};
+
+export type ReconciliationListItem = {
+  id: string;
+  clientId: string;
+  cnpj: string;
+  razaoSocial: string;
+  competence: string;
+  matchedCount: number;
+  divergentCount: number;
+  missingInSystemCount: number;
+  totalRiskBrl: string;
+  createdAt: string;
+  createdBy: string;
+};
+
+export type ReconciliationListResponse = {
+  data: ReconciliationListItem[];
+  meta: PaginatedMeta & FiscalDisclaimerMeta;
+};
+
+export type ReportTypeName =
+  | 'APURACAO_ASSISTIDA_PDF'
+  | 'PRECIFICACAO_2027_PDF'
+  | 'PRECIFICACAO_2027_ERP_CSV'
+  | 'PRECIFICACAO_2027_ERP_XLSX'
+  | 'SIMPLES_VS_REGULAR_PDF';
+
+export type ReportDeliveryStatus =
+  | 'QUEUED'
+  | 'GENERATED'
+  | 'SENT_WHATSAPP'
+  | 'SENT_EMAIL'
+  | 'DOWNLOADED';
+
+export type ReportListItem = {
+  id: string;
+  clientId: string;
+  competence: string;
+  type: ReportTypeName;
+  title: string;
+  version: number;
+  deliveryStatus: ReportDeliveryStatus;
+  fiscalRuleVersionId: string;
+  generatedBy: string;
+  createdAt: string;
+};
+
+export type ReportListResponse = {
+  data: ReportListItem[];
+  meta: PaginatedMeta & FiscalDisclaimerMeta;
+};
+
+export type GenerateReportAccepted = {
+  accepted: true;
+  reportId: string;
+  jobId: string;
+  meta: FiscalDisclaimerMeta;
+};
+
+export type ReportPreviewResponse = {
+  id: string;
+  title: string;
+  type: ReportTypeName;
+  competence: string;
+  version: number;
+  deliveryStatus: ReportDeliveryStatus;
+  whiteLabel: {
+    tenantName: string;
+    logoUrl: string | null;
+    primaryColorHex: string;
+  };
+  kpis: Array<{ label: string; value: string }>;
+  bodyLines: string[];
+  notices: string[];
+  aiSummaryText: string | null;
+  fiscalRuleVersionId: string;
+  meta: {
+    fiscalRuleVersionId: string;
+    disclaimer: string;
+  };
+};
+
+export type ReportDownloadResponse = {
+  reportId: string;
+  url: string;
+  expiresInSeconds: number;
+  meta: {
+    fiscalRuleVersionId: string;
+    disclaimer: string;
+  };
+};
+
+export type IntegrationProviderName =
+  | 'SIEG'
+  | 'QIVE'
+  | 'FOCUS_NFE'
+  | 'NUVEM_FISCAL'
+  | 'WHATSAPP_META';
+
+export type IntegrationPublic = {
+  id: string;
+  provider: IntegrationProviderName;
+  label: string;
+  clientId: string | null;
+  lastNsu: string | null;
+  active: boolean;
+  lastSyncedAt: string | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type IntegrationListResponse = {
+  data: IntegrationPublic[];
+};
+
+export type IntegrationSyncAccepted = {
+  accepted: true;
+  jobId: string;
+  captureJobId: string;
+};
+
+export type CaptureJobListItem = {
+  id: string;
+  clientId: string | null;
+  credentialId: string | null;
+  status: string;
+  cursorBefore: string | null;
+  cursorAfter: string | null;
+  docsFound: number | null;
+  docsImported: number | null;
+  errorMessage: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string;
+};
+
+export type CaptureJobListResponse = {
+  data: CaptureJobListItem[];
+  meta: PaginatedMeta;
+};
+
+export type NotificationChannelName = 'WHATSAPP' | 'EMAIL';
+
+export type NotificationPreviewResponse = {
+  id: string;
+  channel: NotificationChannelName;
+  templateName: string;
+  recipient: string;
+  bodyPreview: string;
+  status: 'PENDING_CONFIRMATION';
+  meta: { disclaimer: string };
+};
+
+export type NotificationConfirmSendResponse = {
+  id: string;
+  status: 'QUEUED';
+  confirmedBy: string;
+  confirmedAt: string | null;
+  jobId: string;
+};
+
+export type NotificationListItem = {
+  id: string;
+  clientId: string;
+  channel: string;
+  templateName: string;
+  recipient: string;
+  bodyPreview: string;
+  status: string;
+  providerMessageId: string | null;
+  confirmedBy: string | null;
+  confirmedAt: string | null;
+  sentAt: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+};
+
+export type NotificationListResponse = {
+  data: NotificationListItem[];
+  meta: PaginatedMeta & { disclaimer: string };
+};

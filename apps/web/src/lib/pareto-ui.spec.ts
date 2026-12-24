@@ -18,7 +18,7 @@ describe('pareto-ui (#21)', () => {
     ).toEqual({ RED: 2, AMBER: 1, GREEN: 1 });
   });
 
-  it('identifica faixa Pareto 80%', () => {
+  it('identifica faixa 80%', () => {
     expect(
       isInPareto80Band({ cumulativeRiskPercent: 42.5, riskBrl: '1000.00' }),
     ).toBe(true);

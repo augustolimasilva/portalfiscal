@@ -11,6 +11,9 @@ describe('sanitizeNextPath', () => {
   });
 
   it('mantém paths internos válidos do realm', () => {
+    expect(sanitizeNextPath('/app/prioridades', 'tenant')).toBe(
+      '/app/prioridades',
+    );
     expect(sanitizeNextPath('/app/pareto', 'tenant')).toBe('/app/pareto');
     expect(sanitizeNextPath('/admin/tenants', 'platform')).toBe(
       '/admin/tenants',

@@ -1,10 +1,28 @@
-import { PlaceholderPage } from '@/components/app/placeholder-page';
+import { RelatoriosView } from '@/components/relatorios/relatorios-view';
+import { requireTenantSession } from '@/lib/api/server';
 
-export default function RelatoriosPage() {
+type RelatoriosPageProps = {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+};
+
+function firstParam(
+  value: string | string[] | undefined,
+): string | undefined {
+  if (Array.isArray(value)) return value[0];
+  return value;
+}
+
+export default async function RelatoriosPage({
+  searchParams,
+}: RelatoriosPageProps) {
+  const me = await requireTenantSession();
+  const params = searchParams ? await searchParams : {};
+
   return (
-    <PlaceholderPage
-      title="Central de relatórios"
-      description="Prévia interativa e geração de PDF white-label com disclaimer CRC."
+    <RelatoriosView
+      me={me}
+      initialCompetence={firstParam(params.competence)}
+      initialClientId={firstParam(params.clientId)}
     />
   );
 }

@@ -1,10 +1,26 @@
-import { PlaceholderPage } from '@/components/app/placeholder-page';
+import { ApuracaoView } from '@/components/apuracao/apuracao-view';
+import { requireTenantSession } from '@/lib/api/server';
 
-export default function ApuracaoPage() {
+type ApuracaoPageProps = {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+};
+
+function firstParam(
+  value: string | string[] | undefined,
+): string | undefined {
+  if (Array.isArray(value)) return value[0];
+  return value;
+}
+
+export default async function ApuracaoPage({ searchParams }: ApuracaoPageProps) {
+  const me = await requireTenantSession();
+  const params = searchParams ? await searchParams : {};
+
   return (
-    <PlaceholderPage
-      title="Apuração assistida"
-      description="Cruzamento da Apuração Assistida CBS com os achados do motor fiscal."
+    <ApuracaoView
+      me={me}
+      initialCompetence={firstParam(params.competence)}
+      initialClientId={firstParam(params.clientId)}
     />
   );
 }

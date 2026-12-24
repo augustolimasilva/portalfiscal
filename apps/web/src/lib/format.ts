@@ -61,6 +61,20 @@ export function formatIsoDate(value: string | null | undefined): string {
   return `${match[3]}/${match[2]}/${match[1]}`;
 }
 
+/** Data/hora ISO → `dd/mm/aaaa HH:mm` (pt-BR). */
+export function formatIsoDateTime(value: string | null | undefined): string {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 /** Competência atual no fuso local: `YYYY-MM`. */
 export function currentCompetence(now = new Date()): string {
   const year = now.getFullYear();

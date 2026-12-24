@@ -179,7 +179,7 @@ export function PrecificacaoView({
   });
 
   const exportMutation = useMutation({
-    mutationFn: (format: 'csv' | 'xlsx') => {
+    mutationFn: (format: 'csv' | 'xlsx' | 'pdf') => {
       if (!simulation) throw new Error('Simule antes de exportar');
       return pricingApi.exportAndDownload(simulation.id, format);
     },
@@ -551,11 +551,13 @@ export function PrecificacaoView({
             <Button
               type="button"
               variant="secondary"
-              disabled
-              title="Em breve — Sprint 4"
-              data-testid="pricing-export-pdf-soon"
+              disabled={simLocked || exportMutation.isPending || !simulation}
+              data-testid="pricing-export-pdf"
+              onClick={() => exportMutation.mutate('pdf')}
             >
-              PDF · Em breve
+              {exportMutation.isPending && exportMutation.variables === 'pdf'
+                ? 'Gerando PDF…'
+                : 'Exportar PDF Consultivo'}
             </Button>
           </div>
 

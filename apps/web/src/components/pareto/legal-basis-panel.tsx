@@ -7,6 +7,10 @@ import { useEffect, useId, useState } from 'react';
 import { AuthErrorBanner } from '@/components/auth/auth-error';
 import { CrcDisclaimerBlock } from '@/components/fiscal/crc-disclaimer-block';
 import { SemaphoreBadge } from '@/components/fiscal/semaphore-badge';
+import {
+  AlertConfirmModal,
+  type AlertConfirmDefaults,
+} from '@/components/notifications/alert-confirm-modal';
 import { Button } from '@/components/ui/button';
 import {
   AI_CREDITS_INSUFFICIENT_MESSAGE,
@@ -43,6 +47,8 @@ type LegalBasisPanelProps = {
   onClose: () => void;
   readOnly: boolean;
   aiLocked?: boolean;
+  alertLocked?: boolean;
+  tenantId?: string;
   statusUpdating?: boolean;
   onStatusChange: (status: 'IN_REVIEW' | 'RESOLVED' | 'IGNORED') => void;
 };
@@ -55,12 +61,17 @@ export function LegalBasisPanel({
   onClose,
   readOnly,
   aiLocked = false,
+  alertLocked = false,
+  tenantId = '',
   statusUpdating = false,
   onStatusChange,
 }: LegalBasisPanelProps) {
   const titleId = useId();
   const [draft, setDraft] = useState<AiExplainFindingDraft | null>(null);
   const [creditsAlert, setCreditsAlert] = useState<string | null>(null);
+  const [alertOpen, setAlertOpen] = useState(false);
+  const [alertDefaults, setAlertDefaults] =
+    useState<AlertConfirmDefaults | null>(null);
 
   const explainMutation = useMutation({
     mutationFn: (findingId: string) => aiApi.explainFinding(findingId),
@@ -138,7 +149,7 @@ export function LegalBasisPanel({
                 data-testid="pareto-80-tag"
                 className="rounded-md border border-indigo bg-[color:var(--indigo-soft)] px-2 py-1 text-xs font-medium text-indigo"
               >
-                Faixa Pareto 80%
+                Faixa 80%
                 {clientRow
                   ? ` · ${clientRow.cumulativeRiskPercent.toLocaleString('pt-BR')}%`
                   : ''}
@@ -294,15 +305,36 @@ export function LegalBasisPanel({
                 ? 'Gerando explicação…'
                 : 'Explicar com IA'}
             </Button>
+            {alertLocked ? (
+              <p className="text-xs text-amber" data-testid="alert-locked">
+                Envio de alerta bloqueado: perfil visualizador ou sessão somente
+                leitura.
+              </p>
+            ) : null}
             <Button
               type="button"
               variant="secondary"
               fullWidth
-              disabled
-              title="Em breve — Sprint 4"
-              data-testid="alert-whatsapp-soon"
+              disabled={alertLocked}
+              data-testid="alert-whatsapp-email"
+              onClick={() => {
+                if (!finding) return;
+                setAlertDefaults({
+                  clientId: finding.clientId,
+                  channel: 'WHATSAPP',
+                  templateName: 'alerta_divergencia_ibs_cbs_v1',
+                  recipient: '',
+                  variables: {
+                    clienteNome: clientRow?.razaoSocial,
+                    competencia: finding.competence,
+                    riscoBrl: finding.riskBrl,
+                    resumo: draft?.plainExplanationPtBr ?? finding.title,
+                  },
+                });
+                setAlertOpen(true);
+              }}
             >
-              Enviar Alerta WhatsApp/E-mail · Em breve
+              Enviar Alerta WhatsApp/E-mail
             </Button>
           </section>
 
@@ -353,6 +385,14 @@ export function LegalBasisPanel({
           />
         </div>
       </aside>
+
+      <AlertConfirmModal
+        open={alertOpen}
+        onClose={() => setAlertOpen(false)}
+        tenantId={tenantId}
+        defaults={alertDefaults}
+        locked={alertLocked}
+      />
     </>
   );
 }
