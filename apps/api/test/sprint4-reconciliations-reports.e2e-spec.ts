@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { AppModule } from '../src/app.module';
 import { ApiExceptionFilter } from '../src/common/errors/api-exception.filter';
+import { buildAccessKey44 } from '../src/modules/reconciliations/cbs-reconciliation.engine';
 import { cookieHeader, parseCookies } from './helpers';
 
 const migrationUrl = process.env.DATABASE_MIGRATION_URL;
@@ -180,8 +181,14 @@ describe('Sprint 4 — Reconciliações CBS E2E (B1/B2/M1/O2)', () => {
           ni: clientCnpj.slice(0, 8),
           pa: '12/2026',
           debitos: [
-            { chave: 'ausente-ok-1', cbs: { apurado: '10.00' } },
-            { chave: 'ausente-ok-2', cbs: { apurado: '5.00' } },
+            {
+              chave: buildAccessKey44(clientCnpj, '000000001'),
+              cbs: { apurado: '10.00' },
+            },
+            {
+              chave: buildAccessKey44(clientCnpj, '000000002'),
+              cbs: { apurado: '5.00' },
+            },
           ],
         },
       })
@@ -204,6 +211,7 @@ describe('Sprint 4 — Reconciliações CBS E2E (B1/B2/M1/O2)', () => {
     const row = await admin.report.findFirst({
       where: { id: report.body.reportId as string, tenantId },
     });
-    expect(row?.deliveryStatus).toBe('QUEUED');
+    // O1: create grava QUEUED; o worker pode já ter promovido a GENERATED.
+    expect(['QUEUED', 'GENERATED']).toContain(row?.deliveryStatus);
   });
 });
