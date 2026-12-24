@@ -299,8 +299,10 @@ export function extractXmlFromSiegZip(zipBytes: Buffer): string | null {
     }
   }
 
-  // Fallback: qualquer entrada com conteúdo XML
+  // Fallback: qualquer entrada com conteúdo XML (mesma barreira de path traversal)
   for (const entry of entries) {
+    const name = entry.entryName.replace(/\\/g, '/');
+    if (name.includes('..') || name.startsWith('/')) continue;
     try {
       const text = entry.getData().toString('utf8');
       if (text.includes('<')) return text;

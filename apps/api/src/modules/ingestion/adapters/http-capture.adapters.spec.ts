@@ -14,6 +14,49 @@ import {
 const SAMPLE_XML =
   '<?xml version="1.0"?><nfeProc><chNFe>35251212345678000199550010000000011123456789</chNFe></nfeProc>';
 
+/** ZIP stored (sem compressão) com nome de entrada literal (permite `../`). */
+function buildStoredZipWithEntryName(entryName: string, content: string): Buffer {
+  const nameBuf = Buffer.from(entryName, 'utf8');
+  const data = Buffer.from(content, 'utf8');
+  let crc = ~0;
+  for (let i = 0; i < data.length; i++) {
+    crc ^= data[i]!;
+    for (let k = 0; k < 8; k++) {
+      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+    }
+  }
+  crc = (~crc) >>> 0;
+
+  const local = Buffer.alloc(30 + nameBuf.length + data.length);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(0, 8); // method store
+  local.writeUInt32LE(crc, 14);
+  local.writeUInt32LE(data.length, 18);
+  local.writeUInt32LE(data.length, 22);
+  local.writeUInt16LE(nameBuf.length, 26);
+  nameBuf.copy(local, 30);
+  data.copy(local, 30 + nameBuf.length);
+
+  const central = Buffer.alloc(46 + nameBuf.length);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt32LE(crc, 16);
+  central.writeUInt32LE(data.length, 20);
+  central.writeUInt32LE(data.length, 24);
+  central.writeUInt16LE(nameBuf.length, 28);
+  nameBuf.copy(central, 46);
+
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(central.length, 12);
+  end.writeUInt32LE(local.length, 16);
+  return Buffer.concat([local, central, end]);
+}
+
 describe('HTTP capture adapters (mocked fetch)', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -131,6 +174,15 @@ describe('HTTP capture adapters (mocked fetch)', () => {
     });
     const parsed = await parseSiegDownloadBody(asResponse);
     expect(parsed).toContain('chNFe');
+  });
+
+  it('O3: extractXmlFromSiegZip ignora path traversal no fallback', () => {
+    // AdmZip normaliza addFile('../x'); montamos ZIP cru com nome literal.
+    const zipBytes = buildStoredZipWithEntryName('../evil.xml', SAMPLE_XML);
+    const reopened = new AdmZip(zipBytes);
+    expect(reopened.getEntries()[0]?.entryName).toBe('../evil.xml');
+    const xml = extractXmlFromSiegZip(zipBytes);
+    expect(xml).toBeNull();
   });
 
   it('Qive pagina com Paginator e decodifica XML base64', async () => {

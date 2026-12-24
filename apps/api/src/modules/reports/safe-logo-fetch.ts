@@ -1,23 +1,53 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
+import {
+  Agent,
+  fetch as undiciFetch,
+  type Dispatcher,
+  type RequestInfo as UndiciRequestInfo,
+  type RequestInit as UndiciRequestInit,
+} from 'undici';
 
 export const LOGO_MAX_BYTES = 2_000_000;
 export const LOGO_FETCH_TIMEOUT_MS = 3_000;
 
+export type LogoDnsAddress = { address: string; family: number };
+
+/** Assinatura compatível com `dns.lookup` / undici `connect.lookup`. */
+export type PinnedConnectLookup = (
+  hostname: string,
+  options: unknown,
+  callback: (
+    err: Error | null,
+    address: string,
+    family: number,
+  ) => void,
+) => void;
+
 export type SafeLogoFetchDeps = {
+  /**
+   * Substitui o HTTP após a validação DNS (testes de redirect/corpo).
+   * Em produção não é usado — o fetch passa por Agent com IP pinado.
+   */
   fetchImpl?: typeof fetch;
-  /** DNS lookup injetável (testes SSRF). */
-  lookup?: (
-    hostname: string,
-  ) => Promise<Array<{ address: string; family: number }>>;
+  /** DNS lookup injetável (validação SSRF). Chamado uma vez por URL. */
+  lookup?: (hostname: string) => Promise<LogoDnsAddress[]>;
+  /** undici fetch injetável (testes N1-R3). */
+  undiciFetch?: (
+    input: UndiciRequestInfo,
+    init?: UndiciRequestInit,
+  ) => Promise<Response>;
+  /** Constrói o lookup de connect a partir dos IPs já validados. */
+  buildConnectLookup?: (addresses: readonly LogoDnsAddress[]) => PinnedConnectLookup;
 };
 
 /**
- * Baixa logo de forma segura contra SSRF.
+ * Baixa logo de forma segura contra SSRF (incl. DNS rebinding).
  * Aceita apenas `https:` e `data:image/...`.
- * Resolve DNS e bloqueia IPs privados/loopback/link-local (IPv4 e IPv6).
- * `redirect: 'error'` — não segue redirects.
- * Lê o corpo em stream e aborta acima de 2 MB.
+ * Resolve DNS uma vez, exige que todos os IPs sejam públicos, e conecta
+ * somente a esses IPs via `undici.Agent({ connect: { lookup } })`
+ * (Host/SNI continuam no hostname original).
+ * `redirect: 'error'`; corpo em stream com limite 2 MB.
  */
 export async function safeFetchLogoImage(
   logoUrl: string | null | undefined,
@@ -48,9 +78,10 @@ export async function safeFetchLogoImage(
     return null;
   }
 
-  // Hostname literal IP
-  if (isIP(hostname) && isBlockedIp(hostname)) {
-    return null;
+  // Hostname literal IP (WHATWG pode omitir colchetes; remove se presentes).
+  const ipLiteral = stripIpv6Brackets(hostname);
+  if (isIP(ipLiteral)) {
+    if (isBlockedIp(ipLiteral)) return null;
   }
 
   const lookupFn =
@@ -60,49 +91,140 @@ export async function safeFetchLogoImage(
       return rows.map((r) => ({ address: r.address, family: r.family }));
     });
 
-  let addresses: Array<{ address: string; family: number }>;
+  let addresses: LogoDnsAddress[];
   try {
     addresses = await lookupFn(hostname);
   } catch {
     return null;
   }
   if (addresses.length === 0) return null;
+
+  // Todos os IPs resolvidos precisam ser públicos (IPv4 e IPv6).
+  const pinned: LogoDnsAddress[] = [];
   for (const row of addresses) {
-    if (isBlockedIp(row.address)) {
+    const addr = stripIpv6Brackets(row.address);
+    if (isBlockedIp(addr)) {
       return null;
     }
+    pinned.push({
+      address: addr,
+      family: row.family === 6 || addr.includes(':') ? 6 : 4,
+    });
   }
 
-  const fetchImpl = deps.fetchImpl ?? fetch;
+  const buildLookup = deps.buildConnectLookup ?? createPinnedConnectLookup;
+  const connectLookup = buildLookup(pinned);
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), LOGO_FETCH_TIMEOUT_MS);
+  let agent: Agent | undefined;
   try {
-    const res = await fetchImpl(parsed.toString(), {
+    // Caminho de teste legado: fetchImpl após validação (sem rede real).
+    if (deps.fetchImpl) {
+      const res = await deps.fetchImpl(parsed.toString(), {
+        method: 'GET',
+        redirect: 'error',
+        signal: controller.signal,
+        headers: { Accept: 'image/*,*/*;q=0.8' },
+      });
+      return await consumeLogoResponse(res);
+    }
+
+    // Produção / N1-R3: undici com lookup pinado — não reconsulta DNS.
+    agent = new Agent({
+      connect: {
+        lookup: connectLookup,
+      },
+    });
+    const requestFetch = deps.undiciFetch ?? undiciFetch;
+    const res = (await requestFetch(parsed.toString(), {
       method: 'GET',
       redirect: 'error',
       signal: controller.signal,
+      dispatcher: agent as Dispatcher,
       headers: { Accept: 'image/*,*/*;q=0.8' },
-    });
-    if (!res.ok || !res.body) return null;
+    })) as Response;
 
-    const contentType = res.headers.get('content-type') ?? '';
-    if (
-      contentType &&
-      !contentType.toLowerCase().startsWith('image/') &&
-      !contentType.toLowerCase().includes('octet-stream')
-    ) {
-      // Ainda pode ser imagem sem content-type correto; só rejeita HTML óbvio.
-      if (contentType.toLowerCase().includes('text/html')) return null;
-    }
-
-    const bytes = await readBodyWithLimit(res, LOGO_MAX_BYTES);
-    if (!bytes || bytes.byteLength === 0) return null;
-    return bytes;
+    return await consumeLogoResponse(res);
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
+    if (agent) {
+      try {
+        await agent.close();
+      } catch {
+        // ignore
+      }
+    }
   }
+}
+
+/**
+ * Lookup de connect que só devolve IPs já validados (anti DNS rebinding).
+ * Nunca chama o resolvedor de sistema de novo.
+ */
+export function createPinnedConnectLookup(
+  addresses: readonly LogoDnsAddress[],
+): PinnedConnectLookup {
+  const frozen = addresses.map((a) => ({
+    address: stripIpv6Brackets(a.address),
+    family: a.family === 6 || a.address.includes(':') ? 6 : 4,
+  }));
+
+  return (_hostname, options, callback) => {
+    if (frozen.length === 0) {
+      callback(new Error('Nenhum IP pinado para conexão'), '', 4);
+      return;
+    }
+
+    const familyHint = extractFamilyHint(options);
+    const pick =
+      (familyHint === 4 || familyHint === 6
+        ? frozen.find((a) => a.family === familyHint)
+        : undefined) ?? frozen[0];
+
+    if (!pick || isBlockedIp(pick.address)) {
+      callback(new Error('IP pinado bloqueado'), '', 4);
+      return;
+    }
+
+    callback(null, pick.address, pick.family);
+  };
+}
+
+/** Remove colchetes de hostname IPv6 literal (`[::1]` → `::1`). */
+export function stripIpv6Brackets(hostname: string): string {
+  if (hostname.startsWith('[') && hostname.endsWith(']')) {
+    return hostname.slice(1, -1);
+  }
+  return hostname;
+}
+
+function extractFamilyHint(options: unknown): number {
+  if (typeof options === 'number') return options;
+  if (options && typeof options === 'object' && 'family' in options) {
+    const family = (options as { family?: number }).family;
+    return typeof family === 'number' ? family : 0;
+  }
+  return 0;
+}
+
+async function consumeLogoResponse(res: Response): Promise<Buffer | null> {
+  if (!res.ok || !res.body) return null;
+
+  const contentType = res.headers.get('content-type') ?? '';
+  if (
+    contentType &&
+    !contentType.toLowerCase().startsWith('image/') &&
+    !contentType.toLowerCase().includes('octet-stream')
+  ) {
+    if (contentType.toLowerCase().includes('text/html')) return null;
+  }
+
+  const bytes = await readBodyWithLimit(res, LOGO_MAX_BYTES);
+  if (!bytes || bytes.byteLength === 0) return null;
+  return bytes;
 }
 
 function parseDataImage(logoUrl: string): Buffer | null {
@@ -128,7 +250,6 @@ async function readBodyWithLimit(
   const body = res.body;
   if (!body) return null;
 
-  // Prefer streaming quando disponível.
   if (typeof body.getReader === 'function') {
     const reader = body.getReader();
     const chunks: Uint8Array[] = [];
@@ -148,10 +269,12 @@ async function readBodyWithLimit(
       }
       chunks.push(value);
     }
-    return Buffer.concat(chunks.map((c) => Buffer.from(c)), total);
+    return Buffer.concat(
+      chunks.map((c) => Buffer.from(c)),
+      total,
+    );
   }
 
-  // Fallback (sem stream): checa Content-Length quando presente.
   const lenHeader = res.headers.get('content-length');
   if (lenHeader) {
     const declared = Number(lenHeader);
@@ -164,7 +287,7 @@ async function readBodyWithLimit(
 
 /** Exportado para testes unitários. */
 export function isBlockedIp(address: string): boolean {
-  const ip = normalizeIp(address);
+  const ip = normalizeIp(stripIpv6Brackets(address));
   if (!ip) return true;
 
   if (ip.includes(':')) {
@@ -176,52 +299,42 @@ export function isBlockedIp(address: string): boolean {
 function normalizeIp(address: string): string {
   const trimmed = address.trim().toLowerCase();
   if (!trimmed) return '';
-  // Remove zona IPv6 (%eth0)
   const withoutZone = trimmed.split('%')[0] ?? trimmed;
   return withoutZone;
 }
 
 function isBlockedIpv4(ip: string): boolean {
   const parts = ip.split('.').map((p) => Number(p));
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+  if (
+    parts.length !== 4 ||
+    parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)
+  ) {
     return true;
   }
   const [a, b] = parts as [number, number, number, number];
 
-  // 0.0.0.0/8
   if (a === 0) return true;
-  // 10.0.0.0/8
   if (a === 10) return true;
-  // 127.0.0.0/8 loopback
   if (a === 127) return true;
-  // 169.254.0.0/16 link-local (inclui metadata 169.254.169.254)
   if (a === 169 && b === 254) return true;
-  // 172.16.0.0/12
   if (a === 172 && b >= 16 && b <= 31) return true;
-  // 192.168.0.0/16
   if (a === 192 && b === 168) return true;
-  // 100.64.0.0/10 CGNAT
   if (a === 100 && b >= 64 && b <= 127) return true;
-  // 192.0.0.0/24, 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24 docs/special
   if (a === 192 && b === 0) return true;
   if (a === 198 && (b === 18 || b === 19 || b === 51)) return true;
   if (a === 203 && b === 0) return true;
-  // multicast / reserved
   if (a >= 224) return true;
 
   return false;
 }
 
 function isBlockedIpv6(ip: string): boolean {
-  // IPv4-mapped / IPv4-compatible
   const mapped = extractIpv4FromMappedIpv6(ip);
   if (mapped) {
     return isBlockedIpv4(mapped);
   }
 
-  // ::1 loopback
   if (ip === '::1') return true;
-  // :: / unspecified
   if (ip === '::' || ip === '0:0:0:0:0:0:0:0') return true;
 
   const expanded = expandIpv6(ip);
@@ -229,20 +342,15 @@ function isBlockedIpv6(ip: string): boolean {
   const first = expanded[0] ?? 0;
   const second = expanded[1] ?? 0;
 
-  // fe80::/10 link-local
   if ((first & 0xffc0) === 0xfe80) return true;
-  // fc00::/7 unique local
   if ((first & 0xfe00) === 0xfc00) return true;
-  // ff00::/8 multicast
   if ((first & 0xff00) === 0xff00) return true;
-  // 2001:db8::/32 documentation
   if (first === 0x2001 && second === 0x0db8) return true;
 
   return false;
 }
 
 function extractIpv4FromMappedIpv6(ip: string): string | null {
-  // ::ffff:127.0.0.1 or ::ffff:7f00:1
   const dotted = ip.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i);
   if (dotted?.[1]) return dotted[1];
 
@@ -254,7 +362,6 @@ function extractIpv4FromMappedIpv6(ip: string): string | null {
     return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
   }
 
-  // ::127.0.0.1 (deprecated IPv4-compatible)
   const compat = ip.match(/^::(\d{1,3}(?:\.\d{1,3}){3})$/);
   if (compat?.[1]) return compat[1];
 
@@ -264,13 +371,15 @@ function extractIpv4FromMappedIpv6(ip: string): string | null {
 function expandIpv6(ip: string): number[] | null {
   const lower = ip.toLowerCase();
   if (lower.includes('.')) {
-    // Already handled mapped forms above; reject mixed here.
     return null;
   }
   const halves = lower.split('::');
   if (halves.length > 2) return null;
   const left = halves[0] ? halves[0].split(':').filter(Boolean) : [];
-  const right = halves.length === 2 && halves[1] ? halves[1].split(':').filter(Boolean) : [];
+  const right =
+    halves.length === 2 && halves[1]
+      ? halves[1].split(':').filter(Boolean)
+      : [];
   if (left.length + right.length > 8) return null;
   const missing = 8 - (left.length + right.length);
   const full = [

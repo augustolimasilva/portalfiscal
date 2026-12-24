@@ -2,8 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   LOGO_MAX_BYTES,
+  createPinnedConnectLookup,
   isBlockedIp,
   safeFetchLogoImage,
+  stripIpv6Brackets,
 } from './safe-logo-fetch';
 
 const TINY_PNG = Buffer.from(
@@ -80,6 +82,18 @@ describe('safeFetchLogoImage (SSRF)', () => {
     expect(isBlockedIp('::ffff:10.1.2.3')).toBe(true);
   });
 
+  it('O2: rejeita URL com IPv6 literal em colchetes (loopback)', async () => {
+    expect(stripIpv6Brackets('[::1]')).toBe('::1');
+    expect(isBlockedIp('[::1]')).toBe(true);
+
+    const fetchImpl = vi.fn();
+    const buf = await safeFetchLogoImage('https://[::1]/logo.png', {
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+    expect(buf).toBeNull();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('não segue redirect (redirect: error)', async () => {
     const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
       expect(init?.redirect).toBe('error');
@@ -135,5 +149,79 @@ describe('safeFetchLogoImage (SSRF)', () => {
       lookup: async () => [{ address: '93.184.216.34', family: 4 }],
     });
     expect(buf?.equals(TINY_PNG)).toBe(true);
+  });
+
+  it('N1-R3: conexão usa o IP validado mesmo se o DNS mudar depois', async () => {
+    let validationCalls = 0;
+    const connectIps: string[] = [];
+
+    const lookup = vi.fn(async (_hostname?: string) => {
+      validationCalls += 1;
+      // 1ª resolução (validação): IP público. Qualquer nova consulta → metadata.
+      if (validationCalls === 1) {
+        return [{ address: '93.184.216.34', family: 4 }];
+      }
+      return [{ address: '169.254.169.254', family: 4 }];
+    });
+
+    let connectLookup = createPinnedConnectLookup([
+      { address: '93.184.216.34', family: 4 },
+    ]);
+
+    const buf = await safeFetchLogoImage('https://cdn.example/logo.png', {
+      lookup,
+      buildConnectLookup: (addresses) => {
+        const pinned = createPinnedConnectLookup(addresses);
+        connectLookup = (hostname, options, callback) => {
+          pinned(hostname, options, (err, address, family) => {
+            if (typeof address === 'string' && address.length > 0) {
+              connectIps.push(address);
+            }
+            callback(err, address, family);
+          });
+        };
+        return connectLookup;
+      },
+      undiciFetch: async (_url, init) => {
+        expect(init?.redirect).toBe('error');
+        expect(init?.dispatcher).toBeDefined();
+
+        // Simula o undici chamando connect.lookup na conexão TCP/TLS.
+        const connectedIp = await new Promise<string>((resolve, reject) => {
+          connectLookup('cdn.example', { family: 4 }, (err, address) => {
+            if (err) reject(err);
+            else resolve(String(address));
+          });
+        });
+        expect(connectedIp).toBe('93.184.216.34');
+
+        // Se a conexão reconsultasse o resolvedor injetado, pegaria o metadata IP.
+        const rebound = await lookup('cdn.example');
+        expect(rebound[0]?.address).toBe('169.254.169.254');
+
+        return new Response(TINY_PNG, {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        }) as never;
+      },
+    });
+
+    expect(buf?.equals(TINY_PNG)).toBe(true);
+    // Validação DNS uma vez + a chamada explícita no teste para provar rebinding.
+    expect(lookup.mock.calls.length).toBe(2);
+    expect(connectIps).toEqual(['93.184.216.34']);
+    expect(connectIps).not.toContain('169.254.169.254');
+  });
+
+  it('createPinnedConnectLookup nunca devolve IP fora do conjunto validado', () => {
+    const pinned = createPinnedConnectLookup([
+      { address: '93.184.216.34', family: 4 },
+    ]);
+    let resolved: string | null = null;
+    pinned('evil.example', { family: 0 }, (err, address) => {
+      expect(err).toBeNull();
+      resolved = String(address);
+    });
+    expect(resolved).toBe('93.184.216.34');
   });
 });
