@@ -90,4 +90,58 @@ describe('IntegrationsService.retryCaptureJob (N3)', () => {
       ),
     ).rejects.toMatchObject({ code: 'IMPERSONATION_FORBIDDEN' });
   });
+
+  it('aceita DIAGNOSTIC_RETRY e grava audit_logs sem credenciais', async () => {
+    const failedId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    prisma.withTenant = vi.fn(async (_tenantId: string, fn: (tx: unknown) => unknown) => {
+      const tx = {
+        captureJob: {
+          findFirst: vi.fn(async () => ({
+            id: failedId,
+            tenantId: 't1',
+            credentialId: 'cred-1',
+            cursorBefore: '10',
+            status: 'FAILED',
+          })),
+          create: vi.fn(async () => ({})),
+        },
+        integrationCredential: {
+          findFirst: vi.fn(async () => ({
+            id: 'cred-1',
+            tenantId: 't1',
+            clientId: 'client-1',
+            lastNsu: '10',
+            active: true,
+            credentialsEnc: 'nao-deve-vazar',
+          })),
+        },
+      };
+      return fn(tx);
+    });
+    captureQueue.add = vi.fn(async () => ({ id: 'bull-1' }));
+
+    const result = await service.retryCaptureJob(
+      {
+        realm: 'tenant',
+        userId: 'platform-1',
+        tenantId: 't1',
+        role: 'TENANT_OWNER',
+        email: 'support@example.com',
+        impersonationId: 'imp-1',
+        impersonationMode: 'DIAGNOSTIC_RETRY',
+        platformUserId: 'platform-1',
+      },
+      failedId,
+    );
+
+    expect(result.accepted).toBe(true);
+    expect(auditLog.append).toHaveBeenCalledOnce();
+    const payload = auditLog.append.mock.calls[0]?.[0] as {
+      action: string;
+      payloadJson: Record<string, unknown>;
+    };
+    expect(payload.action).toBe('CAPTURE_JOB_DIAGNOSTIC_RETRY');
+    expect(JSON.stringify(payload.payloadJson)).not.toContain('nao-deve-vazar');
+    expect(payload.payloadJson).not.toHaveProperty('credentialsEnc');
+  });
 });
