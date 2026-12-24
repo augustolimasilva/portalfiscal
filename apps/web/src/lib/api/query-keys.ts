@@ -21,4 +21,12 @@ export const queryKeys = {
     tenantId: string,
     filters: Record<string, string | number | undefined>,
   ) => ['pareto-findings', tenantId, filters] as const,
+  catalog: (
+    tenantId: string,
+    filters: Record<string, string | number | undefined>,
+  ) => ['catalog', tenantId, filters] as const,
+  pricingSimulations: (
+    tenantId: string,
+    filters: Record<string, string | number | undefined>,
+  ) => ['pricing-simulations', tenantId, filters] as const,
 };

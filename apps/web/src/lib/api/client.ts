@@ -156,3 +156,63 @@ export async function apiUpload<T>(
 export function getLoginPath(realm: AuthRealm): string {
   return realm === 'platform' ? '/admin-login' : '/login';
 }
+
+type DownloadOptions = {
+  signal?: AbortSignal;
+  skipRefresh?: boolean;
+  realm?: AuthRealm;
+  fallbackFilename?: string;
+};
+
+/**
+ * Download binário (CSV/XLSX) com cookies de sessão e tratamento de envelope JSON de erro.
+ */
+export async function apiDownload(
+  path: string,
+  options: DownloadOptions = {},
+): Promise<{ blob: Blob; filename: string }> {
+  const realm = options.realm ?? 'tenant';
+  const response = await fetch(path, {
+    method: 'GET',
+    credentials: 'include',
+    headers: { Accept: '*/*' },
+    signal: options.signal,
+  });
+
+  if (
+    response.status === 401 &&
+    !options.skipRefresh &&
+    !path.endsWith('/refresh')
+  ) {
+    const refreshed = await refreshSession(realm);
+    if (refreshed) {
+      return apiDownload(path, { ...options, skipRefresh: true });
+    }
+  }
+
+  const disposition = response.headers.get('Content-Disposition') ?? '';
+  const matched = /filename="([^"]+)"/i.exec(disposition);
+  const filename =
+    matched?.[1] ?? options.fallbackFilename ?? 'download.bin';
+
+  if (!response.ok) {
+    const payload = await parseJson(response);
+    throw toApiError(response.status, payload);
+  }
+
+  const blob = await response.blob();
+  return { blob, filename };
+}
+
+/** Dispara o download no browser a partir de um Blob. */
+export function triggerBrowserDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.rel = 'noopener';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}

@@ -24,6 +24,7 @@ import {
 } from '@/lib/format';
 import {
   canUpdateFindingStatus,
+  canUseAiMutations,
   isReadOnlySession,
 } from '@/lib/impersonation';
 import {
@@ -48,6 +49,7 @@ export function ParetoView({
   const tenantId = me.tenant.id;
   const readOnly = isReadOnlySession(me);
   const statusLocked = !canUpdateFindingStatus(me);
+  const aiLocked = !canUseAiMutations(me);
   const queryClient = useQueryClient();
 
   const [competence, setCompetence] = useState(
@@ -445,6 +447,7 @@ export function ParetoView({
 
           {panelOpen && selectedFinding ? (
             <LegalBasisPanel
+              key={selectedFinding.id}
               finding={selectedFinding}
               meta={
                 findingsQuery.data?.meta ?? summaryQuery.data?.meta ?? null
@@ -453,6 +456,7 @@ export function ParetoView({
               open={panelOpen}
               onClose={() => setPanelOpen(false)}
               readOnly={statusLocked}
+              aiLocked={aiLocked}
               statusUpdating={statusMutation.isPending}
               onStatusChange={(nextStatus) => {
                 if (statusLocked || !selectedFinding) return;
