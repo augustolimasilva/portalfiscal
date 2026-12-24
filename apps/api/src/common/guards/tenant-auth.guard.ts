@@ -132,7 +132,7 @@ export class TenantAuthGuard implements CanActivate {
     const isDiagnosticCaptureRetry =
       mode === 'DIAGNOSTIC_RETRY' &&
       method === 'POST' &&
-      /\/api\/integrations\/capture-jobs\/[^/]+\/retry\/?$/i.test(normalized);
+      /^\/api\/integrations\/capture-jobs\/[^/]+\/retry\/?$/i.test(normalized);
 
     if (isSecretRoute && !isDiagnosticCaptureRetry) {
       throw ApiException.forbidden(

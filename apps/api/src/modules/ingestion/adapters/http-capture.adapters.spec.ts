@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import AdmZip from 'adm-zip';
+
 import {
   FocusNfeCaptureAdapter,
   NuvemFiscalCaptureAdapter,
   QiveCaptureAdapter,
   SiegCaptureAdapter,
+  extractXmlFromSiegZip,
+  parseSiegDownloadBody,
 } from './http-capture.adapters';
 
 const SAMPLE_XML =
@@ -37,7 +41,10 @@ describe('HTTP capture adapters (mocked fetch)', () => {
       if (url.endsWith('/api/v1/baixar-xml/nsu')) {
         return new Response(
           JSON.stringify({ Data: { Xml: SAMPLE_XML } }),
-          { status: 200 },
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          },
         );
       }
       return new Response('not found', { status: 404 });
@@ -63,6 +70,67 @@ describe('HTTP capture adapters (mocked fetch)', () => {
     expect(result.documents).toHaveLength(1);
     expect(result.nextNsu).toBe('11');
     expect(result.documents[0]?.xmlUtf8).toContain('chNFe');
+  });
+
+  it('SIEG extrai XML de resposta ZIP (documentação .ZIP)', async () => {
+    const zip = new AdmZip();
+    zip.addFile('nota.xml', Buffer.from(SAMPLE_XML, 'utf8'));
+    const zipBytes = zip.toBuffer();
+
+    const fetchImpl = vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/buscar-xmls/nsu')) {
+        return new Response(
+          JSON.stringify({
+            Data: {
+              ListaNsuConsulta: [
+                {
+                  NumeroNsu: 20,
+                  TipoXml: 'Nfe',
+                  ChaveAcesso:
+                    '35251212345678000199550010000000011123456789',
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/api/v1/baixar-xml/nsu')) {
+        return new Response(zipBytes, {
+          status: 200,
+          headers: { 'Content-Type': 'application/zip' },
+        });
+      }
+      return new Response('nf', { status: 404 });
+    });
+
+    const adapter = new SiegCaptureAdapter({
+      fetchImpl: fetchImpl as typeof fetch,
+      baseUrl: 'https://api.sieg.test',
+    });
+    const result = await adapter.fetchSinceCursor({
+      cnpj: '12345678000199',
+      credentials: { jwt: 'jwt', apiKey: 'key' },
+      lastNsu: '19',
+      limit: 5,
+    });
+    expect(result.documents).toHaveLength(1);
+    expect(result.documents[0]?.xmlUtf8).toContain('chNFe');
+  });
+
+  it('extractXmlFromSiegZip lê ZIP de exemplo', async () => {
+    const zip = new AdmZip();
+    zip.addFile('doc.xml', Buffer.from(SAMPLE_XML, 'utf8'));
+    const xml = extractXmlFromSiegZip(zip.toBuffer());
+    expect(xml).toContain('chNFe');
+
+    const asResponse = new Response(zip.toBuffer(), {
+      status: 200,
+      headers: { 'Content-Type': 'application/zip' },
+    });
+    const parsed = await parseSiegDownloadBody(asResponse);
+    expect(parsed).toContain('chNFe');
   });
 
   it('Qive pagina com Paginator e decodifica XML base64', async () => {

@@ -683,8 +683,15 @@ function resolveOutputFormat(
 /** Formata valores monetários/numéricos salvos — sem recalcular. */
 function formatResultLines(value: unknown, prefix = ''): string[] {
   if (value == null) return [`${prefix || 'valor'}: —`];
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    return [`${prefix || 'valor'}: ${formatScalar(value)}`];
+  if (
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+  ) {
+    const leafKey = prefix.includes('.')
+      ? (prefix.split('.').pop() ?? prefix)
+      : prefix.replace(/\[\d+\]/g, '');
+    return [`${prefix || 'valor'}: ${formatScalar(value, leafKey)}`];
   }
   if (Array.isArray(value)) {
     return value.flatMap((item, idx) =>
@@ -700,15 +707,51 @@ function formatResultLines(value: unknown, prefix = ''): string[] {
   return [`${prefix}: —`];
 }
 
-function formatScalar(value: string | number | boolean): string {
+/**
+ * Monetário (BRL) → 2 casas; alíquotas/percentuais → precisão original da simulação.
+ * Exportado para testes (N2).
+ */
+export function formatScalar(
+  value: string | number | boolean,
+  fieldKey = '',
+): string {
   if (typeof value === 'boolean') return value ? 'sim' : 'não';
   if (typeof value === 'number') {
-    return Number.isFinite(value) ? value.toFixed(2) : String(value);
+    if (!Number.isFinite(value)) return String(value);
+    return isMonetaryFieldKey(fieldKey) ? value.toFixed(2) : stringifyNumber(value);
   }
   const trimmed = value.trim();
-  if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
+  if (!/^-?\d+(\.\d+)?$/.test(trimmed)) return value;
+  if (isMonetaryFieldKey(fieldKey)) {
     const n = Number(trimmed);
-    if (Number.isFinite(n)) return n.toFixed(2);
+    return Number.isFinite(n) ? n.toFixed(2) : trimmed;
   }
-  return value;
+  // Alíquota/percentual: preserva a string salva (ex.: 0.015, 0.088).
+  return trimmed;
+}
+
+function stringifyNumber(value: number): string {
+  // Evita notação científica e arredondamento indevido de alíquotas.
+  return value.toLocaleString('en-US', {
+    useGrouping: false,
+    maximumFractionDigits: 20,
+  });
+}
+
+function isMonetaryFieldKey(fieldKey: string): boolean {
+  const key = fieldKey.toLowerCase();
+  if (!key) return false;
+  if (
+    /(aliquota|rate|pct|percent|taxa)/.test(key) ||
+    /^(p|t)[a-z0-9_]*$/.test(key) ||
+    key.startsWith('pcbs') ||
+    key.startsWith('pibs') ||
+    key.startsWith('tcbs') ||
+    key.startsWith('tibs')
+  ) {
+    return false;
+  }
+  return /(brl|valor|preco|preço|custo|margem|despesa|credito|crédito|debito|débito|risco|total|resultado|^das$|dasbrl)/.test(
+    key,
+  );
 }

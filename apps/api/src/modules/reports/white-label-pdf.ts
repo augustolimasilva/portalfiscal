@@ -1,6 +1,8 @@
 import { CRC_DISCLAIMER } from '@saas-fiscal/shared';
 import PDFDocument from 'pdfkit';
 
+import { safeFetchLogoImage } from './safe-logo-fetch';
+
 export type WhiteLabelPdfInput = {
   title: string;
   tenantName: string;
@@ -214,25 +216,8 @@ export function countPdfPages(pdf: Buffer): number {
 }
 
 async function tryFetchLogo(logoUrl: string | null): Promise<Buffer | null> {
-  if (!logoUrl) return null;
-  if (logoUrl.startsWith('data:image/')) {
-    const base64 = logoUrl.split(',')[1];
-    if (!base64) return null;
-    return Buffer.from(base64, 'base64');
-  }
-  if (!/^https?:\/\//i.test(logoUrl)) return null;
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3_000);
-    const res = await fetch(logoUrl, { signal: controller.signal });
-    clearTimeout(timer);
-    if (!res.ok) return null;
-    const bytes = Buffer.from(await res.arrayBuffer());
-    if (bytes.byteLength === 0 || bytes.byteLength > 2_000_000) return null;
-    return bytes;
-  } catch {
-    return null;
-  }
+  // SSRF-safe: só https:/data:image, DNS bloqueando privados, sem redirect, stream ≤2MB.
+  return safeFetchLogoImage(logoUrl);
 }
 
 function normalizeHex(hex: string | null | undefined): string | null {

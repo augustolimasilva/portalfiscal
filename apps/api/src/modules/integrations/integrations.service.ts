@@ -195,14 +195,15 @@ export class IntegrationsService {
     captureJobId: string,
     meta?: { ipAddress?: string | null; userAgent?: string | null },
   ) {
-    // Impersonação DIAGNOSTIC_RETRY: TenantAuthGuard já restringe a rota.
-    // Em sessão normal de escritório, mantém RBAC de admin.
-    if (!user.impersonationId) {
-      this.assertAdmin(user);
-    } else if (user.impersonationMode !== 'DIAGNOSTIC_RETRY') {
+    // #40: reprocessamento diagnóstico SOMENTE em impersonação DIAGNOSTIC_RETRY.
+    // Sessão normal do escritório (mesmo TENANT_OWNER/FISCAL_ADMIN) → 403.
+    if (
+      !user.impersonationId ||
+      user.impersonationMode !== 'DIAGNOSTIC_RETRY'
+    ) {
       throw ApiException.forbidden(
-        'Somente DIAGNOSTIC_RETRY pode reprocessar captura em impersonação',
-        ErrorCodes.IMPERSONATION_READ_ONLY,
+        'Reprocessamento de captura exige impersonação DIAGNOSTIC_RETRY',
+        ErrorCodes.IMPERSONATION_FORBIDDEN,
       );
     }
 

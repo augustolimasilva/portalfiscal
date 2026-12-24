@@ -1,3 +1,5 @@
+import AdmZip from 'adm-zip';
+
 import type {
   CapturedDocument,
   CaptureDocType,
@@ -5,6 +7,11 @@ import type {
   FetchSinceCursorResult,
   XmlCaptureAdapter,
 } from './xml-capture.adapter';
+
+/** Limites de ZIP SIEG (proteção zip bomb). */
+export const SIEG_ZIP_MAX_ENTRIES = 50;
+export const SIEG_ZIP_MAX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024; // 20 MiB
+export const SIEG_ZIP_MAX_SINGLE_FILE_BYTES = 5 * 1024 * 1024; // 5 MiB
 
 export type HttpFetch = (
   input: string | URL,
@@ -172,8 +179,7 @@ export class SiegCaptureAdapter implements XmlCaptureAdapter {
       if (!download.ok) {
         throw new Error(`SIEG baixar-xml/nsu HTTP ${download.status}`);
       }
-      const payload = await download.json();
-      const xmlUtf8 = extractSiegXml(payload);
+      const xmlUtf8 = await parseSiegDownloadBody(download);
       if (!xmlUtf8) continue;
       documents.push({
         accessKey44: extractAccessKey(xmlUtf8, item.ChaveAcesso),
@@ -191,7 +197,121 @@ export class SiegCaptureAdapter implements XmlCaptureAdapter {
   }
 }
 
-function extractSiegXml(payload: unknown): string | null {
+/**
+ * Parse da resposta SIEG `baixar-xml/nsu`:
+ * - application/zip (ou assinatura PK) → extrai XML do ZIP
+ * - application/json → campos Xml/base64
+ * - application/xml / text → XML direto
+ */
+export async function parseSiegDownloadBody(
+  response: Response,
+): Promise<string | null> {
+  const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.byteLength === 0) return null;
+
+  const looksZip =
+    contentType.includes('zip') ||
+    contentType.includes('octet-stream') ||
+    isZipMagic(bytes);
+
+  if (looksZip && isZipMagic(bytes)) {
+    return extractXmlFromSiegZip(bytes);
+  }
+
+  if (
+    contentType.includes('json') ||
+    bytes.toString('utf8', 0, 1) === '{' ||
+    bytes.toString('utf8', 0, 1) === '['
+  ) {
+    try {
+      const payload = JSON.parse(bytes.toString('utf8')) as unknown;
+      return extractSiegXmlFromJson(payload);
+    } catch {
+      // cai para XML/texto
+    }
+  }
+
+  const asText = bytes.toString('utf8');
+  if (asText.includes('<')) return asText;
+  return null;
+}
+
+export function isZipMagic(bytes: Buffer): boolean {
+  // PK\x03\x04 (local file) ou PK\x05\x06 (empty) ou PK\x07\x08
+  return (
+    bytes.byteLength >= 4 &&
+    bytes[0] === 0x50 &&
+    bytes[1] === 0x4b &&
+    (bytes[2] === 0x03 || bytes[2] === 0x05 || bytes[2] === 0x07)
+  );
+}
+
+/**
+ * Extrai o primeiro XML de um ZIP SIEG com limites anti zip-bomb.
+ * Exportado para testes.
+ */
+export function extractXmlFromSiegZip(zipBytes: Buffer): string | null {
+  if (!isZipMagic(zipBytes)) return null;
+  if (zipBytes.byteLength > SIEG_ZIP_MAX_UNCOMPRESSED_BYTES) {
+    throw new Error('SIEG ZIP excede tamanho máximo');
+  }
+
+  let zip: AdmZip;
+  try {
+    zip = new AdmZip(zipBytes);
+  } catch {
+    throw new Error('SIEG ZIP inválido');
+  }
+
+  const entries = zip.getEntries().filter((e) => !e.isDirectory);
+  if (entries.length > SIEG_ZIP_MAX_ENTRIES) {
+    throw new Error('SIEG ZIP com demasiadas entradas');
+  }
+
+  let totalUncompressed = 0;
+  for (const entry of entries) {
+    const headerSize = entry.header?.size ?? 0;
+    totalUncompressed += headerSize;
+    if (headerSize > SIEG_ZIP_MAX_SINGLE_FILE_BYTES) {
+      throw new Error('SIEG ZIP: arquivo individual excede limite');
+    }
+    if (totalUncompressed > SIEG_ZIP_MAX_UNCOMPRESSED_BYTES) {
+      throw new Error('SIEG ZIP: descompressão excede limite');
+    }
+  }
+
+  for (const entry of entries) {
+    const name = entry.entryName.replace(/\\/g, '/');
+    if (name.includes('..') || name.startsWith('/')) continue;
+    let data: Buffer;
+    try {
+      data = entry.getData();
+    } catch {
+      throw new Error('SIEG ZIP: falha ao descompactar entrada');
+    }
+    if (data.byteLength > SIEG_ZIP_MAX_SINGLE_FILE_BYTES) {
+      throw new Error('SIEG ZIP: arquivo descompactado excede limite');
+    }
+    const text = data.toString('utf8');
+    if (text.includes('<') && (name.toLowerCase().endsWith('.xml') || text.includes('<?xml') || text.includes('<nfe') || text.includes('<NFe'))) {
+      return text;
+    }
+  }
+
+  // Fallback: qualquer entrada com conteúdo XML
+  for (const entry of entries) {
+    try {
+      const text = entry.getData().toString('utf8');
+      if (text.includes('<')) return text;
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
+function extractSiegXmlFromJson(payload: unknown): string | null {
   if (!payload || typeof payload !== 'object') return null;
   const root = payload as Record<string, unknown>;
   const data = (root.Data ?? root) as Record<string, unknown>;

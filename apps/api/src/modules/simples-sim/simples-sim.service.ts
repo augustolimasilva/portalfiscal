@@ -257,7 +257,10 @@ function formatSavedResultLines(value: unknown, prefix = ''): string[] {
     typeof value === 'number' ||
     typeof value === 'boolean'
   ) {
-    return [`${prefix || 'valor'}: ${formatSavedScalar(value)}`];
+    const leafKey = prefix.includes('.')
+      ? (prefix.split('.').pop() ?? prefix)
+      : prefix.replace(/\[\d+\]/g, '');
+    return [`${prefix || 'valor'}: ${formatSavedScalar(value, leafKey)}`];
   }
   if (Array.isArray(value)) {
     return value.flatMap((item, idx) =>
@@ -273,15 +276,44 @@ function formatSavedResultLines(value: unknown, prefix = ''): string[] {
   return [`${prefix}: —`];
 }
 
-function formatSavedScalar(value: string | number | boolean): string {
+/** Monetário → 2 casas; alíquotas/percentuais → precisão salva (N2). */
+export function formatSavedScalar(
+  value: string | number | boolean,
+  fieldKey = '',
+): string {
   if (typeof value === 'boolean') return value ? 'sim' : 'não';
   if (typeof value === 'number') {
-    return Number.isFinite(value) ? value.toFixed(2) : String(value);
+    if (!Number.isFinite(value)) return String(value);
+    return isMonetaryKey(fieldKey)
+      ? value.toFixed(2)
+      : value.toLocaleString('en-US', {
+          useGrouping: false,
+          maximumFractionDigits: 20,
+        });
   }
   const trimmed = value.trim();
-  if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
+  if (!/^-?\d+(\.\d+)?$/.test(trimmed)) return value;
+  if (isMonetaryKey(fieldKey)) {
     const n = Number(trimmed);
-    if (Number.isFinite(n)) return n.toFixed(2);
+    return Number.isFinite(n) ? n.toFixed(2) : trimmed;
   }
-  return value;
+  return trimmed;
+}
+
+function isMonetaryKey(fieldKey: string): boolean {
+  const key = fieldKey.toLowerCase();
+  if (!key) return false;
+  if (
+    /(aliquota|rate|pct|percent|taxa)/.test(key) ||
+    /^(p|t)[a-z0-9_]*$/.test(key) ||
+    key.startsWith('pcbs') ||
+    key.startsWith('pibs') ||
+    key.startsWith('tcbs') ||
+    key.startsWith('tibs')
+  ) {
+    return false;
+  }
+  return /(brl|valor|preco|preço|custo|margem|despesa|credito|crédito|debito|débito|risco|total|resultado|^das$|dasbrl)/.test(
+    key,
+  );
 }
