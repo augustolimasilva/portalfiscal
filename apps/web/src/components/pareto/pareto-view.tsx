@@ -25,6 +25,7 @@ import {
 import {
   canUpdateFindingStatus,
   canUseAiMutations,
+  canWriteFiscalActions,
   isReadOnlySession,
 } from '@/lib/impersonation';
 import {
@@ -50,6 +51,7 @@ export function ParetoView({
   const readOnly = isReadOnlySession(me);
   const statusLocked = !canUpdateFindingStatus(me);
   const aiLocked = !canUseAiMutations(me);
+  const alertLocked = !canWriteFiscalActions(me);
   const queryClient = useQueryClient();
 
   const [competence, setCompetence] = useState(
@@ -194,7 +196,7 @@ export function ParetoView({
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
       <header className="flex flex-col gap-3 laptop:flex-row laptop:items-end laptop:justify-between">
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold text-text">Semáforo Pareto</h1>
+          <h1 className="text-2xl font-semibold text-text">Prioridades</h1>
           <p className="mt-1 text-sm text-text2">
             Achados ordenados por risco (R$) · faixa dos 80%
           </p>
@@ -229,7 +231,7 @@ export function ParetoView({
 
       <section className="grid grid-cols-1 gap-3 tablet:grid-cols-2 desktop:grid-cols-4">
         <label className="text-sm text-text2">
-          Filtrar por CNPJ (Pareto)
+          Filtrar por CNPJ
           <input
             type="search"
             value={cnpjSearch}
@@ -285,14 +287,14 @@ export function ParetoView({
         </label>
       </section>
 
-      {loading ? <LoadingBlock label="Carregando Pareto…" /> : null}
+      {loading ? <LoadingBlock label="Carregando Prioridades…" /> : null}
 
       {!loading && !error ? (
         <div className="flex min-w-0 flex-col gap-4 desktop:flex-row desktop:items-start">
           <div className="min-w-0 flex-1 space-y-4">
-            <section aria-label="Ranking Pareto 80%" className="space-y-2">
+            <section aria-label="Ranking 80%" className="space-y-2">
               <h2 className="text-sm font-semibold uppercase tracking-wide text-text2">
-                Clientes na faixa Pareto 80%
+                Clientes na faixa 80%
               </h2>
               {filteredClients.length === 0 ? (
                 <EmptyBlock
@@ -334,7 +336,7 @@ export function ParetoView({
                             <td className="px-3 py-2">
                               {isInPareto80Band(row) ? (
                                 <span className="text-xs text-indigo">
-                                  Pareto 80%
+                                  Faixa 80%
                                 </span>
                               ) : (
                                 <span className="text-xs text-text3">—</span>
@@ -372,7 +374,7 @@ export function ParetoView({
                         </p>
                         {isInPareto80Band(row) ? (
                           <p className="mt-1 text-xs text-indigo">
-                            Faixa Pareto 80%
+                            Faixa 80%
                           </p>
                         ) : null}
                       </li>
@@ -423,7 +425,7 @@ export function ParetoView({
                               ) : null}
                               {clientMeta && isInPareto80Band(clientMeta) ? (
                                 <span className="text-xs text-indigo">
-                                  Pareto 80%
+                                  Faixa 80%
                                 </span>
                               ) : null}
                             </div>
@@ -457,6 +459,8 @@ export function ParetoView({
               onClose={() => setPanelOpen(false)}
               readOnly={statusLocked}
               aiLocked={aiLocked}
+              alertLocked={alertLocked}
+              tenantId={tenantId}
               statusUpdating={statusMutation.isPending}
               onStatusChange={(nextStatus) => {
                 if (statusLocked || !selectedFinding) return;

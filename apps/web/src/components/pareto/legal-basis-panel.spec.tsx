@@ -95,7 +95,7 @@ afterEach(() => {
 });
 
 describe('LegalBasisPanel (#32)', () => {
-  it('habilita Explicar com IA e mantém WhatsApp Em breve', async () => {
+  it('habilita Explicar com IA e abre modal de alerta WhatsApp/E-mail', async () => {
     vi.mocked(aiApi.explainFinding).mockResolvedValue({
       findingId: finding.id,
       sent: false,
@@ -112,16 +112,16 @@ describe('LegalBasisPanel (#32)', () => {
       },
     });
 
-    renderPanel();
+    renderPanel({ tenantId: 't1' });
 
     expect(screen.getByTestId('crc-disclaimer')).toHaveTextContent(
       CRC_DISCLAIMER,
     );
     const ai = screen.getByTestId('explain-ai');
-    const alert = screen.getByTestId('alert-whatsapp-soon');
+    const alert = screen.getByTestId('alert-whatsapp-email');
     expect(ai).not.toBeDisabled();
-    expect(alert).toBeDisabled();
-    expect(alert).toHaveTextContent(/Em breve/i);
+    expect(alert).not.toBeDisabled();
+    expect(alert).toHaveTextContent(/Enviar Alerta WhatsApp\/E-mail/i);
 
     fireEvent.click(ai);
 
@@ -135,6 +135,11 @@ describe('LegalBasisPanel (#32)', () => {
       screen.getByText('Divergência fiscal — revisão necessária'),
     ).toBeInTheDocument();
     expect(aiApi.explainFinding).toHaveBeenCalledWith(finding.id);
+
+    fireEvent.click(alert);
+    expect(screen.getByTestId('alert-confirm-modal')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('alert-cancel'));
+    expect(screen.queryByTestId('alert-confirm-modal')).not.toBeInTheDocument();
   });
 
   it('limpa o rascunho de IA ao trocar de achado', async () => {
@@ -205,10 +210,17 @@ describe('LegalBasisPanel (#32)', () => {
 
   it('bloqueia Explicar com IA em READ_ONLY/VIEWER e PATCH em readOnly', () => {
     const onStatusChange = vi.fn();
-    renderPanel({ readOnly: true, aiLocked: true, onStatusChange });
+    renderPanel({
+      readOnly: true,
+      aiLocked: true,
+      alertLocked: true,
+      onStatusChange,
+    });
 
     expect(screen.getByTestId('explain-ai')).toBeDisabled();
     expect(screen.getByTestId('explain-ai-locked')).toBeInTheDocument();
+    expect(screen.getByTestId('alert-whatsapp-email')).toBeDisabled();
+    expect(screen.getByTestId('alert-locked')).toBeInTheDocument();
     const resolved = screen.getByTestId('finding-status-RESOLVED');
     expect(resolved).toBeDisabled();
     fireEvent.click(resolved);

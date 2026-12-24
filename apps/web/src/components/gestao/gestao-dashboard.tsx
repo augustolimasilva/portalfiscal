@@ -185,10 +185,10 @@ export function GestaoDashboard({ me }: GestaoDashboardProps) {
               Ir para Clientes
             </Link>
             <Link
-              href={`/app/pareto?competence=${encodeURIComponent(competence)}`}
+              href={`/app/prioridades?competence=${encodeURIComponent(competence)}`}
               className="inline-flex min-h-touch items-center justify-center rounded-md border border-border2 bg-surface3 px-4 text-sm font-semibold text-text hover:bg-surface2"
             >
-              Abrir Semáforo Pareto
+              Abrir Prioridades
             </Link>
             <Button
               type="button"
@@ -206,9 +206,9 @@ export function GestaoDashboard({ me }: GestaoDashboardProps) {
               description="Faça upload de XML/ZIP em Clientes ou escolha outra competência para ver o risco da carteira."
             />
           ) : (
-            <section aria-label="Faixa Pareto 80%" className="space-y-3">
+            <section aria-label="Faixa 80%" className="space-y-3">
               <h2 className="text-sm font-semibold uppercase tracking-wide text-text2">
-                Concentração de risco (Pareto 80%)
+                Concentração de risco (80%)
               </h2>
               <div className="overflow-x-auto rounded-lg border border-border">
                 <table className="min-w-full text-left text-sm">

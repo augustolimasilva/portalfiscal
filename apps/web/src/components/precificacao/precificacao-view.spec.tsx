@@ -186,9 +186,9 @@ describe('PrecificacaoView (#32)', () => {
     );
     expect(screen.getByTestId('result-p-final')).toHaveTextContent('R$');
     expect(screen.getByTestId('result-keep-price-margin')).toBeInTheDocument();
-    expect(screen.getByTestId('pricing-export-pdf-soon')).toBeDisabled();
-    expect(screen.getByTestId('pricing-export-pdf-soon')).toHaveTextContent(
-      /Em breve/i,
+    expect(screen.getByTestId('pricing-export-pdf')).not.toBeDisabled();
+    expect(screen.getByTestId('pricing-export-pdf')).toHaveTextContent(
+      /Exportar PDF Consultivo/i,
     );
   });
 

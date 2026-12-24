@@ -3,10 +3,12 @@ import { describe, expect, it } from 'vitest';
 import type { AuthMeResponse } from '@/lib/api/types';
 
 import {
+  canManageIntegrations,
   canMutateBatches,
   canRunSimulations,
   canUpdateFindingStatus,
   canUseAiMutations,
+  canWriteFiscalActions,
   isReadOnlySession,
 } from './impersonation';
 
@@ -81,6 +83,8 @@ describe('isReadOnlySession (#21)', () => {
     viewer.user.role = 'VIEWER';
     expect(canUseAiMutations(viewer)).toBe(false);
     expect(canRunSimulations(viewer)).toBe(false);
+    expect(canWriteFiscalActions(viewer)).toBe(false);
+    expect(canManageIntegrations(viewer)).toBe(false);
 
     const readOnly = me({
       id: 'i1',
@@ -91,7 +95,20 @@ describe('isReadOnlySession (#21)', () => {
     });
     expect(canUseAiMutations(readOnly)).toBe(false);
     expect(canRunSimulations(readOnly)).toBe(false);
+    expect(canWriteFiscalActions(readOnly)).toBe(false);
+    expect(canManageIntegrations(readOnly)).toBe(false);
     expect(canUseAiMutations(me())).toBe(true);
     expect(canRunSimulations(me())).toBe(true);
+    expect(canWriteFiscalActions(me())).toBe(true);
+    expect(canManageIntegrations(me())).toBe(true);
+
+    const admin = me();
+    admin.user.role = 'FISCAL_ADMIN';
+    expect(canManageIntegrations(admin)).toBe(true);
+
+    const analyst = me();
+    analyst.user.role = 'FISCAL_ANALYST';
+    expect(canManageIntegrations(analyst)).toBe(false);
+    expect(canWriteFiscalActions(analyst)).toBe(true);
   });
 });

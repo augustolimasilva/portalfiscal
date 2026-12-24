@@ -90,7 +90,15 @@ export function SimplesView({ me, initialClientId }: SimplesViewProps) {
     },
   });
 
-  const error = clientsQuery.error ?? compareMutation.error;
+  const pdfMutation = useMutation({
+    mutationFn: () => {
+      if (!result) throw new Error('Compare antes de exportar o PDF');
+      return simplesApi.downloadPdf(result.id);
+    },
+  });
+
+  const error =
+    clientsQuery.error ?? compareMutation.error ?? pdfMutation.error;
   const betterResultado =
     result &&
     Number(result.regular.resultadoBrl) > Number(result.simples.resultadoBrl)
@@ -238,11 +246,11 @@ export function SimplesView({ me, initialClientId }: SimplesViewProps) {
         <Button
           type="button"
           variant="secondary"
-          disabled
-          title="Em breve — Sprint 4"
-          data-testid="simples-pdf-soon"
+          disabled={simLocked || !result || pdfMutation.isPending}
+          data-testid="simples-export-pdf"
+          onClick={() => pdfMutation.mutate()}
         >
-          PDF · Em breve
+          {pdfMutation.isPending ? 'Gerando PDF…' : 'Exportar PDF'}
         </Button>
       </div>
 

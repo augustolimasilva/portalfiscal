@@ -29,4 +29,23 @@ export const queryKeys = {
     tenantId: string,
     filters: Record<string, string | number | undefined>,
   ) => ['pricing-simulations', tenantId, filters] as const,
+  reconciliations: (
+    tenantId: string,
+    filters: Record<string, string | number | undefined>,
+  ) => ['reconciliations', tenantId, filters] as const,
+  reports: (
+    tenantId: string,
+    filters: Record<string, string | number | undefined>,
+  ) => ['reports', tenantId, filters] as const,
+  reportPreview: (tenantId: string, reportId: string) =>
+    ['report-preview', tenantId, reportId] as const,
+  integrations: (tenantId: string) => ['integrations', tenantId] as const,
+  captureJobs: (
+    tenantId: string,
+    filters: Record<string, string | number | undefined>,
+  ) => ['capture-jobs', tenantId, filters] as const,
+  notifications: (
+    tenantId: string,
+    filters: Record<string, string | number | undefined>,
+  ) => ['notifications', tenantId, filters] as const,
 };

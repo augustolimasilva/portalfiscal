@@ -93,10 +93,10 @@ export function BatchProgressPanel({
             Processamento finalizado ({batchStatusLabel(progress.status)}).
           </p>
           <Link
-            href={`/app/pareto?competence=${encodeURIComponent(competence)}&clientId=${encodeURIComponent(clientId)}`}
+            href={`/app/prioridades?competence=${encodeURIComponent(competence)}&clientId=${encodeURIComponent(clientId)}`}
             className="inline-flex min-h-touch items-center rounded-md bg-indigo px-3 text-sm font-semibold text-white hover:brightness-110"
           >
-            Ver resultado no Pareto
+            Ver resultado nas Prioridades
           </Link>
         </div>
       ) : (

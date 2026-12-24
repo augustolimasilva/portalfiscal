@@ -1,7 +1,6 @@
-import { ParetoView } from '@/components/pareto/pareto-view';
-import { requireTenantSession } from '@/lib/api/server';
+import { redirect } from 'next/navigation';
 
-type ParetoPageProps = {
+type ParetoRedirectPageProps = {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 };
 
@@ -12,15 +11,16 @@ function firstParam(
   return value;
 }
 
-export default async function ParetoPage({ searchParams }: ParetoPageProps) {
-  const me = await requireTenantSession();
+/** Alias legado: /app/pareto → /app/prioridades. */
+export default async function ParetoRedirectPage({
+  searchParams,
+}: ParetoRedirectPageProps) {
   const params = searchParams ? await searchParams : {};
-
-  return (
-    <ParetoView
-      me={me}
-      initialCompetence={firstParam(params.competence)}
-      initialClientId={firstParam(params.clientId)}
-    />
-  );
+  const qs = new URLSearchParams();
+  const competence = firstParam(params.competence);
+  const clientId = firstParam(params.clientId);
+  if (competence) qs.set('competence', competence);
+  if (clientId) qs.set('clientId', clientId);
+  const q = qs.toString();
+  redirect(q ? `/app/prioridades?${q}` : '/app/prioridades');
 }
