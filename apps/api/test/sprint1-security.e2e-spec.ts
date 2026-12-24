@@ -618,7 +618,7 @@ describe('Sprint 1 security E2E', () => {
     expect(expired.body.code).toBe('AUTH_CROSS_REALM');
   });
 
-  it('B1: rejeita DIAGNOSTIC_RETRY na impersonação (schema)', async () => {
+  it('B1: aceita DIAGNOSTIC_RETRY na impersonação e bloqueia escrita genérica', async () => {
     const login = await request(app.getHttpServer())
       .post('/api/admin/auth/login')
       .send({ email: platformEmail, password })
@@ -632,15 +632,25 @@ describe('Sprint 1 security E2E', () => {
       .expect(201);
     platformCookies = parseCookies(verify);
 
-    const rejected = await request(app.getHttpServer())
+    const started = await request(app.getHttpServer())
       .post(`/api/admin/impersonate/${tenantId}`)
       .set('Cookie', cookieHeader(platformCookies))
       .send({
-        reason: 'Ticket #3001 - tentativa de DIAGNOSTIC_RETRY',
+        reason: 'Ticket #3001 - reprocessamento diagnóstico de captura',
         mode: 'DIAGNOSTIC_RETRY',
       })
-      .expect(400);
-    expect(rejected.body.code).toBe('VALIDATION_FAILED');
+      .expect(201);
+    expect(started.body.mode).toBe('DIAGNOSTIC_RETRY');
+
+    const writeBlocked = await request(app.getHttpServer())
+      .post('/api/clients')
+      .set('Cookie', cookieHeader(platformCookies))
+      .send({
+        cnpj: '11222333000181',
+        razaoSocial: 'Não deve criar',
+      })
+      .expect(403);
+    expect(writeBlocked.body.code).toBe('IMPERSONATION_READ_ONLY');
   });
 
   it('B2: login multi-tenant não enumera escritórios sem senha válida', async () => {

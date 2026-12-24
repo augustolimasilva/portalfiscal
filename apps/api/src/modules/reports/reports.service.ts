@@ -18,6 +18,10 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { RagPipelineService } from '../ai-copilot/rag/rag-pipeline.service';
 import { StorageService } from '../ingestion/storage.service';
+import {
+  PRICING_EXPORT_COLUMNS,
+  type PricingExportRow,
+} from '../pricing/pricing-export';
 import type { ReportPdfJobData } from './report-pdf.processor';
 import { renderWhiteLabelPdf } from './white-label-pdf';
 
@@ -70,7 +74,8 @@ export class ReportsService {
     }
 
     const reportId = randomUUID();
-    const r2FileKey = `${user.tenantId}/${body.clientId}/${body.competence}/reports/${reportId}.pdf`;
+    const outputFormat = resolveOutputFormat(body.type);
+    const r2FileKey = `${user.tenantId}/${body.clientId}/${body.competence}/reports/${reportId}.${outputFormat === 'pdf' ? 'pdf' : outputFormat}`;
 
     const version = await this.nextVersion(
       user.tenantId,
@@ -92,7 +97,8 @@ export class ReportsService {
           aiSummaryText,
           fiscalRuleVersionId: fiscalMeta.fiscalRuleVersionId,
           generatedBy: user.userId,
-          deliveryStatus: 'GENERATED',
+          // QUEUED até o worker gerar o arquivo (O1).
+          deliveryStatus: 'QUEUED',
           version,
           metadataJson: {
             kpis: built.kpis,
@@ -101,6 +107,9 @@ export class ReportsService {
             footerExtra: built.footerExtra,
             aggregates: built.aggregates,
             source: built.source,
+            outputFormat,
+            singlePage: body.type === 'APURACAO_ASSISTIDA_PDF',
+            exportRows: built.exportRows ?? [],
           } as Prisma.InputJsonValue,
         },
       });
@@ -374,6 +383,7 @@ export class ReportsService {
         totalRiskBrl: run.totalRiskBrl.toFixed(2),
       },
       source: { reconciliationId: run.id },
+      exportRows: [] as PricingExportRow[],
     };
   }
 
@@ -386,22 +396,29 @@ export class ReportsService {
         'pricingSimulationId é obrigatório para relatórios de precificação',
       );
     }
-    const sim = await this.prisma.withTenant(user.tenantId, async (tx) => {
-      return tx.pricingSimulation.findFirst({
+    const loaded = await this.prisma.withTenant(user.tenantId, async (tx) => {
+      const sim = await tx.pricingSimulation.findFirst({
         where: {
           id: body.pricingSimulationId,
           tenantId: user.tenantId,
           clientId: body.clientId,
         },
       });
+      if (!sim) return null;
+      const client = await tx.client.findFirst({
+        where: { id: body.clientId, tenantId: user.tenantId },
+        select: { cnpj: true },
+      });
+      return { sim, cnpj: client?.cnpj ?? '' };
     });
-    if (!sim) {
+    if (!loaded) {
       throw new ApiException(
         ErrorCodes.PRICING_SIMULATION_NOT_FOUND,
         'Simulação de precificação não encontrada',
         HttpStatus.NOT_FOUND,
       );
     }
+    const { sim, cnpj } = loaded;
 
     const result =
       sim.resultJson && typeof sim.resultJson === 'object'
@@ -417,6 +434,38 @@ export class ReportsService {
     const ibs = String(first.ibs2027 ?? first.ibs_2027 ?? '');
     const pFinal = String(first.pFinal2027 ?? first.p_final_2027 ?? '');
 
+    const exportRows: PricingExportRow[] = items.map((item) => {
+      const line = item as Record<string, unknown>;
+      const row = {
+        cnpj,
+        codigo_produto: String(line.codigoProduto ?? ''),
+        descricao: String(line.descricao ?? ''),
+        ncm: String(line.ncm ?? ''),
+        cclasstrib: String(line.cClassTrib ?? ''),
+        preco_atual_brl: String(line.pAtual ?? ''),
+        tributos_atuais_por_dentro_pct: String(
+          line.tributosAtuaisPorDentroPct ?? '',
+        ),
+        custo_liquido_brl: String(line.cLiqAtual ?? ''),
+        despesa_fixa_brl: String(line.cf ?? ''),
+        margem_alvo_brl: String(line.mAlvo ?? ''),
+        preco_base_2027_brl: String(line.pBase2027 ?? ''),
+        cbs_2027_brl: String(line.cbs2027 ?? ''),
+        ibs_2027_brl: String(line.ibs2027 ?? ''),
+        preco_final_2027_brl: String(line.pFinal2027 ?? ''),
+        variacao_preco_pct: String(line.variacaoPrecoPct ?? ''),
+        versao_regra_fiscal: sim.fiscalRuleVersionId,
+        status_aprovacao_crc: 'PENDENTE',
+      } satisfies PricingExportRow;
+      // Garante todas as colunas conhecidas.
+      for (const col of PRICING_EXPORT_COLUMNS) {
+        if (!(col in row)) {
+          (row as Record<string, string>)[col] = '';
+        }
+      }
+      return row;
+    });
+
     return {
       title: sim.title || 'Precificação 2027',
       kpis: [
@@ -430,7 +479,7 @@ export class ReportsService {
         return `${idx + 1}. P_base=${String(line.pBase2027 ?? '')} CBS=${String(line.cbs2027 ?? '')} IBS=${String(line.ibs2027 ?? '')} P_final=${String(line.pFinal2027 ?? '')}`;
       }),
       notices: [
-        'PDF consultivo: reproduz os números da simulação salva (sem recalcular).',
+        'Relatório consultivo: reproduz os números da simulação salva (sem recalcular).',
       ],
       footerExtra: [] as string[],
       aggregates: {
@@ -441,6 +490,7 @@ export class ReportsService {
         pFinal2027: pFinal,
       },
       source: { pricingSimulationId: sim.id },
+      exportRows,
     };
   }
 
@@ -485,20 +535,23 @@ export class ReportsService {
       bodyLines: [
         'Premissas: informadas pelo contador (não calculadas pela plataforma).',
         `Recomendação (apoio): ${sim.recommendationSummary ?? '—'}`,
-        `simplesResult: ${JSON.stringify(sim.simplesResultJson)}`,
-        `regularResult: ${JSON.stringify(sim.regularResultJson)}`,
+        '— Resultado Simples —',
+        ...formatResultLines(sim.simplesResultJson),
+        '— Resultado Regime Regular —',
+        ...formatResultLines(sim.regularResultJson),
+        '— Premissas —',
+        ...formatResultLines(sim.premisesJson),
       ],
       notices: [
         'A recomendação é apoio à decisão do contador (CRC), não substitui análise técnica.',
       ],
-      footerExtra: [
-        `Premissas (JSON): ${JSON.stringify(sim.premisesJson)}`,
-      ],
+      footerExtra: [] as string[],
       aggregates: {
         competence: body.competence,
         referenceYear: sim.referenceYear,
       },
       source: { simplesSimulationId: sim.id },
+      exportRows: [] as PricingExportRow[],
     };
   }
 
@@ -617,4 +670,45 @@ export class ReportsService {
       disclaimer: CRC_DISCLAIMER,
     };
   }
+}
+
+function resolveOutputFormat(
+  type: ReportTypeName,
+): 'pdf' | 'csv' | 'xlsx' {
+  if (type === 'PRECIFICACAO_2027_ERP_CSV') return 'csv';
+  if (type === 'PRECIFICACAO_2027_ERP_XLSX') return 'xlsx';
+  return 'pdf';
+}
+
+/** Formata valores monetários/numéricos salvos — sem recalcular. */
+function formatResultLines(value: unknown, prefix = ''): string[] {
+  if (value == null) return [`${prefix || 'valor'}: —`];
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return [`${prefix || 'valor'}: ${formatScalar(value)}`];
+  }
+  if (Array.isArray(value)) {
+    return value.flatMap((item, idx) =>
+      formatResultLines(item, prefix ? `${prefix}[${idx}]` : `[${idx}]`),
+    );
+  }
+  if (typeof value === 'object') {
+    return Object.entries(value as Record<string, unknown>).flatMap(
+      ([key, nested]) =>
+        formatResultLines(nested, prefix ? `${prefix}.${key}` : key),
+    );
+  }
+  return [`${prefix}: —`];
+}
+
+function formatScalar(value: string | number | boolean): string {
+  if (typeof value === 'boolean') return value ? 'sim' : 'não';
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value.toFixed(2) : String(value);
+  }
+  const trimmed = value.trim();
+  if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
+    const n = Number(trimmed);
+    if (Number.isFinite(n)) return n.toFixed(2);
+  }
+  return value;
 }

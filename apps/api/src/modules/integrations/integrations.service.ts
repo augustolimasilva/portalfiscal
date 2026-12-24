@@ -190,6 +190,118 @@ export class IntegrationsService {
     };
   }
 
+  async retryCaptureJob(
+    user: TenantAuthContext,
+    captureJobId: string,
+    meta?: { ipAddress?: string | null; userAgent?: string | null },
+  ) {
+    // Impersonação DIAGNOSTIC_RETRY: TenantAuthGuard já restringe a rota.
+    // Em sessão normal de escritório, mantém RBAC de admin.
+    if (!user.impersonationId) {
+      this.assertAdmin(user);
+    } else if (user.impersonationMode !== 'DIAGNOSTIC_RETRY') {
+      throw ApiException.forbidden(
+        'Somente DIAGNOSTIC_RETRY pode reprocessar captura em impersonação',
+        ErrorCodes.IMPERSONATION_READ_ONLY,
+      );
+    }
+
+    const failed = await this.prisma.withTenant(user.tenantId, async (tx) => {
+      return tx.captureJob.findFirst({
+        where: {
+          id: captureJobId,
+          tenantId: user.tenantId,
+          status: 'FAILED',
+        },
+      });
+    });
+    if (!failed) {
+      throw new ApiException(
+        ErrorCodes.CAPTURE_JOB_NOT_FOUND,
+        'Job de captura FAILED não encontrado',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    if (!failed.credentialId) {
+      throw ApiException.validation(
+        'Job de captura sem credencial associada',
+      );
+    }
+
+    const credential = await this.prisma.withTenant(user.tenantId, async (tx) => {
+      return tx.integrationCredential.findFirst({
+        where: {
+          id: failed.credentialId!,
+          tenantId: user.tenantId,
+        },
+      });
+    });
+    if (!credential || !credential.active) {
+      throw new ApiException(
+        ErrorCodes.INTEGRATION_NOT_FOUND,
+        'Integração associada não encontrada ou inativa',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const newJobId = randomUUID();
+    await this.prisma.withTenant(user.tenantId, async (tx) => {
+      await tx.captureJob.create({
+        data: {
+          id: newJobId,
+          tenantId: user.tenantId,
+          clientId: credential.clientId,
+          credentialId: credential.id,
+          status: 'QUEUED',
+          cursorBefore: failed.cursorBefore ?? credential.lastNsu,
+        },
+      });
+    });
+
+    const job = await this.captureQueue.add(
+      'sync',
+      {
+        tenantId: user.tenantId,
+        captureJobId: newJobId,
+        credentialId: credential.id,
+        clientId: credential.clientId,
+      } satisfies CaptureSyncJobData,
+      {
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 30_000 },
+        removeOnComplete: 1000,
+        removeOnFail: 5000,
+      },
+    );
+
+    await this.auditLog.append({
+      actorType: user.impersonationId ? 'PLATFORM_USER' : 'TENANT_USER',
+      actorId: user.platformUserId ?? user.userId,
+      tenantId: user.tenantId,
+      action: 'CAPTURE_JOB_DIAGNOSTIC_RETRY',
+      targetType: 'capture_job',
+      targetId: newJobId,
+      payloadJson: {
+        previousCaptureJobId: failed.id,
+        jobId: String(job.id),
+        credentialId: credential.id,
+        impersonationId: user.impersonationId ?? null,
+        impersonationMode: user.impersonationMode ?? null,
+        // Nunca incluir credentials
+      },
+      ipAddress: meta?.ipAddress,
+      userAgent: meta?.userAgent,
+      usePlatformClient: Boolean(user.impersonationId),
+    });
+
+    return {
+      accepted: true,
+      jobId: String(job.id),
+      captureJobId: newJobId,
+      previousCaptureJobId: failed.id,
+    };
+  }
+
   async listCaptureJobs(user: TenantAuthContext, query: ListCaptureJobsQuery) {
     this.assertAdmin(user);
     return this.prisma.withTenant(user.tenantId, async (tx) => {

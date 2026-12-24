@@ -47,7 +47,17 @@ export type ReconciliationSummary = {
 };
 
 function d(value: string | number | Decimal): Decimal {
-  return value instanceof Decimal ? value : new Decimal(value);
+  if (value instanceof Decimal) {
+    if (value.isNeg()) {
+      throw new Error('valor monetário negativo não permitido');
+    }
+    return value;
+  }
+  const raw = typeof value === 'number' ? String(value) : String(value).trim();
+  if (!/^\d+(\.\d+)?$/.test(raw)) {
+    throw new Error(`valor monetário inválido: ${raw}`);
+  }
+  return new Decimal(raw);
 }
 
 export function moneyStr(value: Decimal): string {

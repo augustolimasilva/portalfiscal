@@ -89,4 +89,22 @@ export class IntegrationsController {
       userAgent: getUserAgent(req),
     });
   }
+
+  /**
+   * Reprocessamento diagnóstico de job de captura FAILED.
+   * Em impersonação, somente DIAGNOSTIC_RETRY (guard) + auditoria.
+   */
+  @Post('capture-jobs/:jobId/retry')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Roles('TENANT_OWNER', 'FISCAL_ADMIN')
+  retryCaptureJob(
+    @CurrentUser() user: TenantAuthContext,
+    @Param('jobId', ParseUUIDPipe) jobId: string,
+    @Req() req: AuthedRequest,
+  ) {
+    return this.integrations.retryCaptureJob(this.asTenant(user), jobId, {
+      ipAddress: getRequestIp(req),
+      userAgent: getUserAgent(req),
+    });
+  }
 }

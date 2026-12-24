@@ -176,13 +176,17 @@ export class SimplesSimService {
       bodyLines: [
         'Premissas: informadas pelo contador (não calculadas pela plataforma).',
         `Recomendação (apoio): ${sim.recommendationSummary ?? '—'}`,
-        `Resultado Simples: ${JSON.stringify(sim.simplesResultJson)}`,
-        `Resultado Regular: ${JSON.stringify(sim.regularResultJson)}`,
+        '— Resultado Simples —',
+        ...formatSavedResultLines(sim.simplesResultJson),
+        '— Resultado Regime Regular —',
+        ...formatSavedResultLines(sim.regularResultJson),
+        '— Premissas —',
+        ...formatSavedResultLines(sim.premisesJson),
       ],
       notices: [
         'A recomendação é apoio à decisão do contador (CRC), não substitui análise técnica.',
       ],
-      footerExtra: [`Premissas: ${JSON.stringify(sim.premisesJson)}`],
+      footerExtra: [],
     });
 
     return {
@@ -244,4 +248,40 @@ export class SimplesSimService {
       disclaimer: CRC_DISCLAIMER,
     };
   }
+}
+
+function formatSavedResultLines(value: unknown, prefix = ''): string[] {
+  if (value == null) return [`${prefix || 'valor'}: —`];
+  if (
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+  ) {
+    return [`${prefix || 'valor'}: ${formatSavedScalar(value)}`];
+  }
+  if (Array.isArray(value)) {
+    return value.flatMap((item, idx) =>
+      formatSavedResultLines(item, prefix ? `${prefix}[${idx}]` : `[${idx}]`),
+    );
+  }
+  if (typeof value === 'object') {
+    return Object.entries(value as Record<string, unknown>).flatMap(
+      ([key, nested]) =>
+        formatSavedResultLines(nested, prefix ? `${prefix}.${key}` : key),
+    );
+  }
+  return [`${prefix}: —`];
+}
+
+function formatSavedScalar(value: string | number | boolean): string {
+  if (typeof value === 'boolean') return value ? 'sim' : 'não';
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value.toFixed(2) : String(value);
+  }
+  const trimmed = value.trim();
+  if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
+    const n = Number(trimmed);
+    if (Number.isFinite(n)) return n.toFixed(2);
+  }
+  return value;
 }

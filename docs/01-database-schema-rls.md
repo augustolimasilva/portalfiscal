@@ -123,6 +123,7 @@ enum ReportType {
 }
 
 enum ReportDeliveryStatus {
+  QUEUED
   GENERATED
   SENT_WHATSAPP
   SENT_EMAIL
@@ -749,7 +750,7 @@ model Report {
   aiSummaryText       String?              @map("ai_summary_text")
   fiscalRuleVersionId String               @map("fiscal_rule_version_id") @db.Uuid
   generatedBy         String               @map("generated_by") @db.Uuid
-  deliveryStatus      ReportDeliveryStatus @default(GENERATED) @map("delivery_status")
+  deliveryStatus      ReportDeliveryStatus @default(QUEUED) @map("delivery_status")
   version             Int                  @default(1)
   metadataJson        Json                 @default("{}") @map("metadata_json")
   createdAt           DateTime             @default(now()) @map("created_at")

@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export interface WhatsAppMetaAdapter {
   sendApprovedTemplate(input: {
@@ -96,6 +96,12 @@ export class LiveWhatsAppMetaAdapter implements WhatsAppMetaAdapter {
       createHmac('sha256', this.config.appSecret)
         .update(rawBody)
         .digest('hex');
-    return expected === xHubSignature256;
+    const provided = xHubSignature256 ?? '';
+    const expectedBuf = Buffer.from(expected, 'utf8');
+    const providedBuf = Buffer.from(provided, 'utf8');
+    if (expectedBuf.length !== providedBuf.length) {
+      return false;
+    }
+    return timingSafeEqual(expectedBuf, providedBuf);
   }
 }
