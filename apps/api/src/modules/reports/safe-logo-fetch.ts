@@ -13,14 +13,14 @@ export const LOGO_FETCH_TIMEOUT_MS = 3_000;
 
 export type LogoDnsAddress = { address: string; family: number };
 
-/** Assinatura compatível com `dns.lookup` / undici `connect.lookup`. */
+/** Assinatura compatível com `dns.lookup` / undici `connect.lookup` (Node 22 `all`). */
 export type PinnedConnectLookup = (
   hostname: string,
   options: unknown,
   callback: (
     err: Error | null,
-    address: string,
-    family: number,
+    addressOrList: string | LogoDnsAddress[],
+    family?: number,
   ) => void,
 ) => void;
 
@@ -39,6 +39,11 @@ export type SafeLogoFetchDeps = {
   ) => Promise<Response>;
   /** Constrói o lookup de connect a partir dos IPs já validados. */
   buildConnectLookup?: (addresses: readonly LogoDnsAddress[]) => PinnedConnectLookup;
+  /**
+   * Cria o Agent undici (testes: self-signed com `rejectUnauthorized: false`).
+   * Em produção: `new Agent({ connect: { lookup } })`.
+   */
+  createAgent?: (connectLookup: PinnedConnectLookup) => Agent;
 };
 
 /**
@@ -131,11 +136,16 @@ export async function safeFetchLogoImage(
     }
 
     // Produção / N1-R3: undici com lookup pinado — não reconsulta DNS.
-    agent = new Agent({
-      connect: {
-        lookup: connectLookup,
-      },
-    });
+    const createAgent =
+      deps.createAgent ??
+      ((lookupFn: PinnedConnectLookup) =>
+        new Agent({
+          connect: {
+            // undici tipa LookupFunction de forma estrita; nossa assinatura cobre `all`.
+            lookup: lookupFn as never,
+          },
+        }));
+    agent = createAgent(connectLookup);
     const requestFetch = deps.undiciFetch ?? undiciFetch;
     const res = (await requestFetch(parsed.toString(), {
       method: 'GET',
@@ -163,6 +173,10 @@ export async function safeFetchLogoImage(
 /**
  * Lookup de connect que só devolve IPs já validados (anti DNS rebinding).
  * Nunca chama o resolvedor de sistema de novo.
+ *
+ * Node 22 (`autoSelectFamily`) chama o lookup com `options.all === true` e
+ * espera `callback(null, Array<{ address, family }>)`. Com `all` falso,
+ * usa a forma clássica `callback(null, address, family)`.
  */
 export function createPinnedConnectLookup(
   addresses: readonly LogoDnsAddress[],
@@ -174,21 +188,39 @@ export function createPinnedConnectLookup(
 
   return (_hostname, options, callback) => {
     if (frozen.length === 0) {
-      callback(new Error('Nenhum IP pinado para conexão'), '', 4);
+      callback(new Error('Nenhum IP pinado para conexão'), '');
       return;
+    }
+
+    // Conjunto pinado já passou pela validação SSRF; não reconsultar DNS.
+    // Ainda recusa se algum IP pinado for privado (defesa em profundidade).
+    for (const row of frozen) {
+      if (isBlockedIp(row.address)) {
+        callback(new Error('IP pinado bloqueado'), '');
+        return;
+      }
     }
 
     const familyHint = extractFamilyHint(options);
-    const pick =
-      (familyHint === 4 || familyHint === 6
-        ? frozen.find((a) => a.family === familyHint)
-        : undefined) ?? frozen[0];
+    const candidates =
+      familyHint === 4 || familyHint === 6
+        ? frozen.filter((a) => a.family === familyHint)
+        : frozen;
+    const list = candidates.length > 0 ? candidates : frozen;
 
-    if (!pick || isBlockedIp(pick.address)) {
-      callback(new Error('IP pinado bloqueado'), '', 4);
+    if (optionsWantsAll(options)) {
+      callback(
+        null,
+        list.map((a) => ({ address: a.address, family: a.family })),
+      );
       return;
     }
 
+    const pick = list[0];
+    if (!pick) {
+      callback(new Error('Nenhum IP pinado para conexão'), '');
+      return;
+    }
     callback(null, pick.address, pick.family);
   };
 }
@@ -208,6 +240,15 @@ function extractFamilyHint(options: unknown): number {
     return typeof family === 'number' ? family : 0;
   }
   return 0;
+}
+
+function optionsWantsAll(options: unknown): boolean {
+  return Boolean(
+    options &&
+      typeof options === 'object' &&
+      'all' in options &&
+      (options as { all?: boolean }).all === true,
+  );
 }
 
 async function consumeLogoResponse(res: Response): Promise<Buffer | null> {
