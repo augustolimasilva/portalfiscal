@@ -115,3 +115,42 @@ export {
   type SimplesCompareRequest,
   type SimplesPremises,
 } from './schemas/simples';
+export {
+  apuracaoCbsCreditosSchema,
+  apuracaoCbsDebitosSchema,
+  apuracaoCbsPayloadSchema,
+  createCbsReconciliationRequestSchema,
+  listReconciliationsQuerySchema,
+  reconciliationRowSchema,
+  reconciliationStatusSchema,
+  type ApuracaoCbsPayload,
+  type CreateCbsReconciliationRequest,
+  type ListReconciliationsQuery,
+  type ReconciliationStatus,
+} from './schemas/reconciliations';
+export {
+  generateReportRequestSchema,
+  listReportsQuerySchema,
+  reportTypeSchema,
+  type GenerateReportRequest,
+  type ListReportsQuery,
+  type ReportTypeName,
+} from './schemas/reports';
+export {
+  createIntegrationRequestSchema,
+  integrationProviderSchema,
+  listCaptureJobsQuerySchema,
+  type CreateIntegrationRequest,
+  type IntegrationProviderName,
+  type ListCaptureJobsQuery,
+} from './schemas/integrations';
+export {
+  listNotificationsQuerySchema,
+  notificationChannelSchema,
+  notificationPreviewRequestSchema,
+  notificationTemplateSchema,
+  type ListNotificationsQuery,
+  type NotificationChannelName,
+  type NotificationPreviewRequest,
+  type NotificationTemplateName,
+} from './schemas/notifications';

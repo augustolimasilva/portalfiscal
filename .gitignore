@@ -15,5 +15,6 @@ uploads/
 *.tsbuildinfo
 .DS_Store
 packages/database/src/generated/
+packages/database/.prisma-generate.lock/
 apps/web/.next/
 apps/api/dist/

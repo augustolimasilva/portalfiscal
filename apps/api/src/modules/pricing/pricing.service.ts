@@ -17,6 +17,7 @@ import {
   simulatePricing2027,
   type PricingCalcResult,
 } from './pricing-calculator';
+import { renderWhiteLabelPdf } from '../reports/white-label-pdf';
 import {
   toCsv,
   toXlsx,
@@ -185,17 +186,10 @@ export class PricingService {
     simulationId: string,
     format: 'csv' | 'xlsx' | 'pdf',
   ) {
-    if (format === 'pdf') {
-      throw new ApiException(
-        ErrorCodes.PRICING_PDF_NOT_IMPLEMENTED,
-        'Exportação PDF da precificação fica para a Sprint 4',
-        HttpStatus.NOT_IMPLEMENTED,
-      );
-    }
-    if (format !== 'csv' && format !== 'xlsx') {
+    if (format !== 'csv' && format !== 'xlsx' && format !== 'pdf') {
       throw new ApiException(
         ErrorCodes.PRICING_EXPORT_FORMAT_INVALID,
-        'Formato de exportação deve ser csv ou xlsx',
+        'Formato de exportação deve ser csv, xlsx ou pdf',
         HttpStatus.BAD_REQUEST,
       );
     }
@@ -215,11 +209,51 @@ export class PricingService {
         where: { id: simulation.clientId, tenantId: user.tenantId },
         select: { cnpj: true },
       });
-      return { simulation, cnpj: client?.cnpj ?? '' };
+      const tenant = await tx.tenant.findUnique({
+        where: { id: user.tenantId },
+        select: { name: true, logoUrl: true, primaryColorHex: true },
+      });
+      return { simulation, cnpj: client?.cnpj ?? '', tenant };
     });
 
     await this.assertClientScope(user, loaded.simulation.clientId);
     const meta = await this.requireFiscalMeta(user.tenantId);
+
+    if (format === 'pdf') {
+      const payload = loaded.simulation.resultJson as {
+        items?: StoredItemResult[];
+      };
+      const items = Array.isArray(payload.items) ? payload.items : [];
+      const first = items[0];
+      const pdf = await renderWhiteLabelPdf({
+        title: loaded.simulation.title || 'Precificação 2027',
+        tenantName: loaded.tenant?.name ?? 'Escritório',
+        logoUrl: loaded.tenant?.logoUrl ?? null,
+        primaryColorHex: loaded.tenant?.primaryColorHex ?? '#10B981',
+        fiscalRuleVersionId: loaded.simulation.fiscalRuleVersionId,
+        competence: loaded.simulation.competence,
+        kpis: [
+          { label: 'P_base', value: first?.pBase2027 ?? '' },
+          { label: 'CBS', value: first?.cbs2027 ?? '' },
+          { label: 'IBS', value: first?.ibs2027 ?? '' },
+          { label: 'P_final', value: first?.pFinal2027 ?? '' },
+        ],
+        bodyLines: items.map(
+          (item, idx) =>
+            `${idx + 1}. ${item.descricao} | P_base=${item.pBase2027} CBS=${item.cbs2027} IBS=${item.ibs2027} P_final=${item.pFinal2027}`,
+        ),
+        notices: [
+          'PDF consultivo: reproduz os números da simulação salva (sem recalcular).',
+        ],
+      });
+      return {
+        filename: `precificacao-2027-${simulationId}.pdf`,
+        contentType: 'application/pdf',
+        body: pdf,
+        meta,
+      };
+    }
+
     const rows = this.buildExportRows(
       loaded.cnpj,
       loaded.simulation.resultJson,

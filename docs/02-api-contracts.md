@@ -140,16 +140,18 @@ export interface UploadBatchResponse {
 }
 ```
 
-### 2.5 Semáforo Pareto & Achados Fiscais (`/api/pareto/*`)
+### 2.5 Prioridades & Achados Fiscais (`/api/prioridades/*`)
+
+Rotas canônicas sob `/api/prioridades/*`. O alias `/api/pareto/*` permanece durante a transição até o PR de frontend.
 
 | Método | Rota | Roles Permitidos | Descrição |
 | --- | --- | --- | --- |
-| `GET` | `/api/pareto/summary` | Todos (escopo de carteira) | Ranking dos clientes/itens que representam 80% do R$ em risco por competência. |
-| `GET` | `/api/pareto/findings` | Todos (escopo de carteira) | Lista paginada de `fiscal_findings` ordenada por `riskBrl DESC`, com `legalBasisRef`. |
-| `PATCH` | `/api/pareto/findings/:id/status` | `TENANT_OWNER`, `FISCAL_ADMIN`, `FISCAL_ANALYST` + `ClientScopeGuard` | Marca achado como `IN_REVIEW`, `RESOLVED` ou `IGNORED` (gravado em `audit_logs`). |
+| `GET` | `/api/prioridades/summary` | Todos (escopo de carteira) | Ranking dos clientes/itens que representam 80% do R$ em risco por competência. |
+| `GET` | `/api/prioridades/findings` | Todos (escopo de carteira) | Lista paginada de `fiscal_findings` ordenada por `riskBrl DESC`, com `legalBasisRef`. |
+| `PATCH` | `/api/prioridades/findings/:id/status` | `TENANT_OWNER`, `FISCAL_ADMIN`, `FISCAL_ANALYST` + `ClientScopeGuard` | Marca achado como `IN_REVIEW`, `RESOLVED` ou `IGNORED` (gravado em `audit_logs`). |
 
 ```typescript
-// GET /api/pareto/summary?competence=2026-12&clientId=... — Response
+// GET /api/prioridades/summary?competence=2026-12&clientId=... — Response
 export interface ParetoSummaryResponse {
   competence: string;
   totalRiskBrl: string;           // Decimal string "48250.90"

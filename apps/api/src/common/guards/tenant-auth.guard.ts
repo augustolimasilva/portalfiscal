@@ -128,17 +128,32 @@ export class TenantAuthGuard implements CanActivate {
       normalized.includes('/credenciais');
 
     // Billing/segredos são bloqueados em QUALQUER modo de impersonação.
-    if (isSecretRoute) {
+    // Exceção: retry diagnóstico de captura (sem ler credentialsEnc na resposta).
+    const isDiagnosticCaptureRetry =
+      mode === 'DIAGNOSTIC_RETRY' &&
+      method === 'POST' &&
+      /^\/api\/integrations\/capture-jobs\/[^/]+\/retry\/?$/i.test(normalized);
+
+    if (isSecretRoute && !isDiagnosticCaptureRetry) {
       throw ApiException.forbidden(
         'Impersonação bloqueia billing e leitura de segredos/API keys',
         ErrorCodes.IMPERSONATION_READ_ONLY,
       );
     }
 
+    if (mode === 'DIAGNOSTIC_RETRY') {
+      if (WRITE_METHODS.has(method) && !isDiagnosticCaptureRetry) {
+        throw ApiException.forbidden(
+          'DIAGNOSTIC_RETRY libera apenas reprocessamento diagnóstico de captura',
+          ErrorCodes.IMPERSONATION_READ_ONLY,
+        );
+      }
+      return;
+    }
+
     if (mode !== 'READ_ONLY') {
-      // Nesta sprint o schema/service rejeitam DIAGNOSTIC_RETRY; defesa em profundidade.
       throw ApiException.forbidden(
-        'Modo de impersonação não permitido nesta sprint',
+        'Modo de impersonação não permitido',
         ErrorCodes.IMPERSONATION_FORBIDDEN,
       );
     }

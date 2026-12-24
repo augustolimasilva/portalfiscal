@@ -31,7 +31,11 @@ import {
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { ParetoService } from './pareto.service';
 
-@Controller('pareto')
+/**
+ * Rotas canônicas: `/api/prioridades/*`.
+ * Alias `/api/pareto/*` mantido na transição até o PR de frontend (#42 / #37 web).
+ */
+@Controller(['prioridades', 'pareto'])
 @UseGuards(TenantAuthGuard, RolesGuard)
 export class ParetoController {
   constructor(private readonly pareto: ParetoService) {}
