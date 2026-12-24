@@ -5,6 +5,7 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { HttpStatus, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ErrorCodes } from '@saas-fiscal/shared';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -140,6 +141,42 @@ export class StorageService implements OnModuleInit {
 
   getMode(): 's3' | 'local' {
     return this.mode;
+  }
+
+  /**
+   * URL pré-assinada (S3) ou data-URL local com validade lógica de `expiresInSeconds`.
+   * Em modo local retorna um identificador `local://` + path (testes/dev).
+   */
+  async getPresignedDownloadUrl(
+    key: string,
+    expiresInSeconds = 300,
+  ): Promise<{ url: string; expiresInSeconds: number }> {
+    this.assertSafeObjectKey(key);
+    if (this.mode === 's3' && this.client) {
+      try {
+        const command = new GetObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+        });
+        const url = await getSignedUrl(this.client, command, {
+          expiresIn: expiresInSeconds,
+        });
+        return { url, expiresInSeconds };
+      } catch (error) {
+        throw new ApiException(
+          ErrorCodes.STORAGE_ERROR,
+          'Falha ao gerar URL pré-assinada',
+          HttpStatus.BAD_GATEWAY,
+          { key, cause: error instanceof Error ? error.message : String(error) },
+        );
+      }
+    }
+
+    // Local/dev: URL sintética — o download real usa getObject no handler se necessário.
+    return {
+      url: `local://${this.bucket}/${key}?expires=${expiresInSeconds}`,
+      expiresInSeconds,
+    };
   }
 
   private assertSafeObjectKey(key: string): void {

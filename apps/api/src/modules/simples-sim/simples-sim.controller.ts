@@ -5,8 +5,11 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Res,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { simplesCompareRequestSchema } from '@saas-fiscal/shared';
 
 import type { TenantAuthContext } from '../../common/auth/auth.types';
@@ -46,11 +49,22 @@ export class SimplesSimController {
 
   @Get('simulations/:id/pdf')
   @Roles('TENANT_OWNER', 'FISCAL_ADMIN', 'FISCAL_ANALYST', 'VIEWER')
-  pdf(
+  async pdf(
     @CurrentUser() user: TenantAuthContext,
-    @Param('id', ParseUUIDPipe) _id: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res({ passthrough: true }) res: Response,
   ) {
-    this.asTenant(user);
-    this.simples.pdfNotImplemented();
+    const file = await this.simples.exportPdf(this.asTenant(user), id);
+    res.setHeader('Content-Type', file.contentType);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${file.filename}"`,
+    );
+    res.setHeader(
+      'X-Fiscal-Rule-Version-Id',
+      file.meta.fiscalRuleVersionId,
+    );
+    res.setHeader('X-CRC-Disclaimer', encodeURIComponent(file.meta.disclaimer));
+    return new StreamableFile(file.body);
   }
 }

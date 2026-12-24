@@ -1,0 +1,620 @@
+import { InjectQueue } from '@nestjs/bullmq';
+import { HttpStatus, Injectable } from '@nestjs/common';
+import {
+  CRC_DISCLAIMER,
+  ErrorCodes,
+  type GenerateReportRequest,
+  type ListReportsQuery,
+  type ReportTypeName,
+} from '@saas-fiscal/shared';
+import type { Prisma } from '@saas-fiscal/database';
+import type { Queue } from 'bullmq';
+import { randomUUID } from 'node:crypto';
+
+import type { TenantAuthContext } from '../../common/auth/auth.types';
+import { ApiException } from '../../common/errors/api.exception';
+import { ClientScopeGuard } from '../../common/guards/client-scope.guard';
+import { PrismaService } from '../../common/prisma/prisma.service';
+import { AuditLogService } from '../audit-log/audit-log.service';
+import { RagPipelineService } from '../ai-copilot/rag/rag-pipeline.service';
+import { StorageService } from '../ingestion/storage.service';
+import type { ReportPdfJobData } from './report-pdf.processor';
+import { renderWhiteLabelPdf } from './white-label-pdf';
+
+@Injectable()
+export class ReportsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly clientScope: ClientScopeGuard,
+    private readonly storage: StorageService,
+    private readonly auditLog: AuditLogService,
+    private readonly rag: RagPipelineService,
+    @InjectQueue('report-pdf') private readonly reportPdfQueue: Queue,
+  ) {}
+
+  async generate(
+    user: TenantAuthContext,
+    body: GenerateReportRequest,
+    meta?: { ipAddress?: string | null; userAgent?: string | null },
+  ) {
+    this.assertNotViewer(user);
+    await this.assertClientScope(user, body.clientId);
+    await this.requireClient(user.tenantId, body.clientId);
+    const fiscalMeta = await this.requireFiscalMeta(user.tenantId);
+
+    const built = await this.buildReportContent(
+      user,
+      body,
+      fiscalMeta.fiscalRuleVersionId,
+    );
+
+    let aiSummaryText: string | null = null;
+    if (body.includeAiSummary) {
+      try {
+        const summary = await this.rag.executiveSummary({
+          tenantId: user.tenantId,
+          clientId: body.clientId,
+          userId: user.userId,
+          aggregates: built.aggregates,
+          piiContext: {},
+        });
+        aiSummaryText = [
+          summary.data.headline,
+          ...summary.data.paragraphs,
+          ...(summary.data.keyHighlights ?? []),
+        ].join('\n');
+      } catch {
+        // Falha da IA não impede a geração do relatório.
+        aiSummaryText = null;
+      }
+    }
+
+    const reportId = randomUUID();
+    const r2FileKey = `${user.tenantId}/${body.clientId}/${body.competence}/reports/${reportId}.pdf`;
+
+    const version = await this.nextVersion(
+      user.tenantId,
+      body.clientId,
+      body.competence,
+      body.type,
+    );
+
+    const report = await this.prisma.withTenant(user.tenantId, async (tx) => {
+      return tx.report.create({
+        data: {
+          id: reportId,
+          tenantId: user.tenantId,
+          clientId: body.clientId,
+          competence: body.competence,
+          type: body.type,
+          title: body.title ?? built.title,
+          r2FileKey,
+          aiSummaryText,
+          fiscalRuleVersionId: fiscalMeta.fiscalRuleVersionId,
+          generatedBy: user.userId,
+          deliveryStatus: 'GENERATED',
+          version,
+          metadataJson: {
+            kpis: built.kpis,
+            bodyLines: built.bodyLines,
+            notices: built.notices,
+            footerExtra: built.footerExtra,
+            aggregates: built.aggregates,
+            source: built.source,
+          } as Prisma.InputJsonValue,
+        },
+      });
+    });
+
+    const job = await this.reportPdfQueue.add(
+      'render',
+      { tenantId: user.tenantId, reportId: report.id } satisfies ReportPdfJobData,
+      {
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 5_000 },
+        removeOnComplete: 1000,
+        removeOnFail: 5000,
+      },
+    );
+
+    await this.auditLog.append({
+      actorType: 'TENANT_USER',
+      actorId: user.userId,
+      tenantId: user.tenantId,
+      action: 'REPORT_GENERATE_QUEUED',
+      targetType: 'report',
+      targetId: report.id,
+      payloadJson: { type: body.type, jobId: String(job.id) },
+      ipAddress: meta?.ipAddress,
+      userAgent: meta?.userAgent,
+    });
+
+    return {
+      accepted: true,
+      reportId: report.id,
+      jobId: String(job.id),
+      meta: fiscalMeta,
+    };
+  }
+
+  async list(user: TenantAuthContext, query: ListReportsQuery) {
+    const clientFilter = await this.resolveClientFilter(user, query.clientId);
+    return this.prisma.withTenant(user.tenantId, async (tx) => {
+      const where: Prisma.ReportWhereInput = {
+        tenantId: user.tenantId,
+        ...(clientFilter ? { clientId: clientFilter } : {}),
+        ...(query.competence ? { competence: query.competence } : {}),
+        ...(query.type ? { type: query.type } : {}),
+      };
+      const [total, rows, fiscalMeta] = await Promise.all([
+        tx.report.count({ where }),
+        tx.report.findMany({
+          where,
+          orderBy: [{ createdAt: 'desc' }, { version: 'desc' }],
+          skip: (query.page - 1) * query.pageSize,
+          take: query.pageSize,
+        }),
+        this.requireFiscalMeta(user.tenantId),
+      ]);
+      return {
+        data: rows.map((r) => ({
+          id: r.id,
+          clientId: r.clientId,
+          competence: r.competence,
+          type: r.type,
+          title: r.title,
+          version: r.version,
+          deliveryStatus: r.deliveryStatus,
+          fiscalRuleVersionId: r.fiscalRuleVersionId,
+          generatedBy: r.generatedBy,
+          createdAt: r.createdAt.toISOString(),
+        })),
+        meta: {
+          page: query.page,
+          pageSize: query.pageSize,
+          total,
+          totalPages: Math.max(1, Math.ceil(total / query.pageSize)),
+          ...fiscalMeta,
+        },
+      };
+    });
+  }
+
+  async preview(user: TenantAuthContext, reportId: string) {
+    const report = await this.loadScopedReport(user, reportId);
+    const tenant = await this.prisma.withTenant(user.tenantId, async (tx) => {
+      return tx.tenant.findUnique({
+        where: { id: user.tenantId },
+        select: { name: true, logoUrl: true, primaryColorHex: true },
+      });
+    });
+    const metadata =
+      report.metadataJson && typeof report.metadataJson === 'object'
+        ? (report.metadataJson as Record<string, unknown>)
+        : {};
+
+    return {
+      id: report.id,
+      title: report.title,
+      type: report.type,
+      competence: report.competence,
+      version: report.version,
+      deliveryStatus: report.deliveryStatus,
+      whiteLabel: {
+        tenantName: tenant?.name ?? '',
+        logoUrl: tenant?.logoUrl ?? null,
+        primaryColorHex: tenant?.primaryColorHex ?? '#10B981',
+      },
+      kpis: metadata.kpis ?? [],
+      bodyLines: metadata.bodyLines ?? [],
+      notices: metadata.notices ?? [],
+      aiSummaryText: report.aiSummaryText,
+      fiscalRuleVersionId: report.fiscalRuleVersionId,
+      meta: {
+        fiscalRuleVersionId: report.fiscalRuleVersionId,
+        disclaimer: CRC_DISCLAIMER,
+      },
+    };
+  }
+
+  async download(
+    user: TenantAuthContext,
+    reportId: string,
+    meta?: { ipAddress?: string | null; userAgent?: string | null },
+  ) {
+    const report = await this.loadScopedReport(user, reportId);
+    const signed = await this.storage.getPresignedDownloadUrl(
+      report.r2FileKey,
+      300,
+    );
+
+    await this.prisma.withTenant(user.tenantId, async (tx) => {
+      await tx.report.update({
+        where: { id: report.id },
+        data: { deliveryStatus: 'DOWNLOADED' },
+      });
+    });
+
+    await this.auditLog.append({
+      actorType: 'TENANT_USER',
+      actorId: user.userId,
+      tenantId: user.tenantId,
+      action: 'REPORT_DOWNLOADED',
+      targetType: 'report',
+      targetId: report.id,
+      payloadJson: { r2FileKey: report.r2FileKey },
+      ipAddress: meta?.ipAddress,
+      userAgent: meta?.userAgent,
+    });
+
+    return {
+      reportId: report.id,
+      url: signed.url,
+      expiresInSeconds: signed.expiresInSeconds,
+      meta: {
+        fiscalRuleVersionId: report.fiscalRuleVersionId,
+        disclaimer: CRC_DISCLAIMER,
+      },
+    };
+  }
+
+  /**
+   * PDF síncrono a partir de simulação salva (enfileira job e/ou gera buffer).
+   * Usado por pricing/simples export — números da simulação, sem recalcular.
+   */
+  async renderSimulationPdf(input: {
+    tenantId: string;
+    clientId: string;
+    title: string;
+    competence: string;
+    fiscalRuleVersionId: string;
+    kpis: Array<{ label: string; value: string }>;
+    bodyLines: string[];
+    notices?: string[];
+    footerExtra?: string[];
+    aiSummaryText?: string | null;
+  }): Promise<Buffer> {
+    const tenant = await this.prisma.withTenant(input.tenantId, async (tx) => {
+      return tx.tenant.findUnique({
+        where: { id: input.tenantId },
+        select: { name: true, logoUrl: true, primaryColorHex: true },
+      });
+    });
+
+    return renderWhiteLabelPdf({
+      title: input.title,
+      tenantName: tenant?.name ?? 'Escritório',
+      logoUrl: tenant?.logoUrl ?? null,
+      primaryColorHex: tenant?.primaryColorHex ?? '#10B981',
+      fiscalRuleVersionId: input.fiscalRuleVersionId,
+      competence: input.competence,
+      kpis: input.kpis,
+      bodyLines: input.bodyLines,
+      notices: input.notices,
+      footerExtra: input.footerExtra,
+      aiSummaryText: input.aiSummaryText,
+    });
+  }
+
+  private async buildReportContent(
+    user: TenantAuthContext,
+    body: GenerateReportRequest,
+    fiscalRuleVersionId: string,
+  ) {
+    switch (body.type) {
+      case 'APURACAO_ASSISTIDA_PDF':
+        return this.buildApuracaoPdf(user, body, fiscalRuleVersionId);
+      case 'PRECIFICACAO_2027_PDF':
+      case 'PRECIFICACAO_2027_ERP_CSV':
+      case 'PRECIFICACAO_2027_ERP_XLSX':
+        return this.buildPricingPdf(user, body);
+      case 'SIMPLES_VS_REGULAR_PDF':
+        return this.buildSimplesPdf(user, body);
+      default:
+        throw ApiException.validation('Tipo de relatório não suportado');
+    }
+  }
+
+  private async buildApuracaoPdf(
+    user: TenantAuthContext,
+    body: GenerateReportRequest,
+    fiscalRuleVersionId: string,
+  ) {
+    if (!body.reconciliationId) {
+      throw ApiException.validation(
+        'reconciliationId é obrigatório para APURACAO_ASSISTIDA_PDF',
+      );
+    }
+    const run = await this.prisma.withTenant(user.tenantId, async (tx) => {
+      return tx.reconciliationRun.findFirst({
+        where: {
+          id: body.reconciliationId,
+          tenantId: user.tenantId,
+          clientId: body.clientId,
+        },
+      });
+    });
+    if (!run) {
+      throw new ApiException(
+        ErrorCodes.RECONCILIATION_NOT_FOUND,
+        'Batimento não encontrado',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const summary =
+      run.summaryJson && typeof run.summaryJson === 'object'
+        ? (run.summaryJson as Record<string, unknown>)
+        : {};
+
+    return {
+      title: 'PDF Executivo — Apuração Assistida CBS',
+      kpis: [
+        { label: 'Conciliadas', value: String(run.matchedCount) },
+        { label: 'Divergentes', value: String(run.divergentCount) },
+        {
+          label: 'Ausentes no Sistema',
+          value: String(run.missingInSystemCount),
+        },
+        { label: 'Risco total (R$)', value: run.totalRiskBrl.toFixed(2) },
+      ],
+      bodyLines: [
+        `sourceKind: ${String(summary.sourceKind ?? '')}`,
+        `fiscalRuleVersionId: ${String(summary.fiscalRuleVersionId ?? fiscalRuleVersionId)}`,
+      ],
+      notices: [
+        'Aviso: o retorno oficial da Apuração Assistida CBS é incremental. Notas presentes no sistema e ausentes no arquivo são apenas informativas e não entram no risco.',
+      ],
+      footerExtra: [] as string[],
+      aggregates: {
+        competence: run.competence,
+        matchedCount: run.matchedCount,
+        divergentCount: run.divergentCount,
+        missingInSystemCount: run.missingInSystemCount,
+        totalRiskBrl: run.totalRiskBrl.toFixed(2),
+      },
+      source: { reconciliationId: run.id },
+    };
+  }
+
+  private async buildPricingPdf(
+    user: TenantAuthContext,
+    body: GenerateReportRequest,
+  ) {
+    if (!body.pricingSimulationId) {
+      throw ApiException.validation(
+        'pricingSimulationId é obrigatório para relatórios de precificação',
+      );
+    }
+    const sim = await this.prisma.withTenant(user.tenantId, async (tx) => {
+      return tx.pricingSimulation.findFirst({
+        where: {
+          id: body.pricingSimulationId,
+          tenantId: user.tenantId,
+          clientId: body.clientId,
+        },
+      });
+    });
+    if (!sim) {
+      throw new ApiException(
+        ErrorCodes.PRICING_SIMULATION_NOT_FOUND,
+        'Simulação de precificação não encontrada',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const result =
+      sim.resultJson && typeof sim.resultJson === 'object'
+        ? (sim.resultJson as Record<string, unknown>)
+        : {};
+    const items = Array.isArray(result.items)
+      ? (result.items as Array<Record<string, unknown>>)
+      : [];
+    const first = items[0] ?? result;
+
+    const pBase = String(first.pBase2027 ?? first.p_base_2027 ?? '');
+    const cbs = String(first.cbs2027 ?? first.cbs_2027 ?? '');
+    const ibs = String(first.ibs2027 ?? first.ibs_2027 ?? '');
+    const pFinal = String(first.pFinal2027 ?? first.p_final_2027 ?? '');
+
+    return {
+      title: sim.title || 'Precificação 2027',
+      kpis: [
+        { label: 'P_base', value: pBase },
+        { label: 'CBS', value: cbs },
+        { label: 'IBS', value: ibs },
+        { label: 'P_final', value: pFinal },
+      ],
+      bodyLines: items.slice(0, 30).map((item, idx) => {
+        const line = item as Record<string, unknown>;
+        return `${idx + 1}. P_base=${String(line.pBase2027 ?? '')} CBS=${String(line.cbs2027 ?? '')} IBS=${String(line.ibs2027 ?? '')} P_final=${String(line.pFinal2027 ?? '')}`;
+      }),
+      notices: [
+        'PDF consultivo: reproduz os números da simulação salva (sem recalcular).',
+      ],
+      footerExtra: [] as string[],
+      aggregates: {
+        competence: sim.competence,
+        pBase2027: pBase,
+        cbs2027: cbs,
+        ibs2027: ibs,
+        pFinal2027: pFinal,
+      },
+      source: { pricingSimulationId: sim.id },
+    };
+  }
+
+  private async buildSimplesPdf(
+    user: TenantAuthContext,
+    body: GenerateReportRequest,
+  ) {
+    if (!body.simplesSimulationId) {
+      throw ApiException.validation(
+        'simplesSimulationId é obrigatório para SIMPLES_VS_REGULAR_PDF',
+      );
+    }
+    const sim = await this.prisma.withTenant(user.tenantId, async (tx) => {
+      return tx.simplesSimulation.findFirst({
+        where: {
+          id: body.simplesSimulationId,
+          tenantId: user.tenantId,
+          clientId: body.clientId,
+        },
+      });
+    });
+    if (!sim) {
+      throw new ApiException(
+        ErrorCodes.SIMPLES_SIMULATION_NOT_FOUND,
+        'Simulação Simples vs Regular não encontrada',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    return {
+      title: 'Simples vs. Regime Regular',
+      kpis: [
+        {
+          label: 'Motor Simples',
+          value: sim.simplesEngineVersion,
+        },
+        {
+          label: 'Motor Regular',
+          value: sim.regularEngineVersion,
+        },
+      ],
+      bodyLines: [
+        'Premissas: informadas pelo contador (não calculadas pela plataforma).',
+        `Recomendação (apoio): ${sim.recommendationSummary ?? '—'}`,
+        `simplesResult: ${JSON.stringify(sim.simplesResultJson)}`,
+        `regularResult: ${JSON.stringify(sim.regularResultJson)}`,
+      ],
+      notices: [
+        'A recomendação é apoio à decisão do contador (CRC), não substitui análise técnica.',
+      ],
+      footerExtra: [
+        `Premissas (JSON): ${JSON.stringify(sim.premisesJson)}`,
+      ],
+      aggregates: {
+        competence: body.competence,
+        referenceYear: sim.referenceYear,
+      },
+      source: { simplesSimulationId: sim.id },
+    };
+  }
+
+  private async nextVersion(
+    tenantId: string,
+    clientId: string,
+    competence: string,
+    type: ReportTypeName,
+  ): Promise<number> {
+    const last = await this.prisma.withTenant(tenantId, async (tx) => {
+      return tx.report.findFirst({
+        where: { tenantId, clientId, competence, type },
+        orderBy: { version: 'desc' },
+        select: { version: true },
+      });
+    });
+    return (last?.version ?? 0) + 1;
+  }
+
+  private async loadScopedReport(user: TenantAuthContext, reportId: string) {
+    const report = await this.prisma.withTenant(user.tenantId, async (tx) => {
+      return tx.report.findFirst({
+        where: { id: reportId, tenantId: user.tenantId },
+      });
+    });
+    if (!report) {
+      throw new ApiException(
+        ErrorCodes.REPORT_NOT_FOUND,
+        'Relatório não encontrado',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    await this.assertClientScope(user, report.clientId);
+    return report;
+  }
+
+  private assertNotViewer(user: TenantAuthContext): void {
+    if (user.role === 'VIEWER') {
+      throw ApiException.forbidden('VIEWER não pode gerar relatórios');
+    }
+  }
+
+  private async assertClientScope(
+    user: TenantAuthContext,
+    clientId: string,
+  ): Promise<void> {
+    if (user.role !== 'FISCAL_ANALYST') return;
+    const allowed = await this.clientScope.isAssigned(user, clientId);
+    if (!allowed) {
+      throw ApiException.forbidden(
+        'Cliente fora da carteira atribuída ao analista',
+        ErrorCodes.CLIENT_NOT_ASSIGNED,
+      );
+    }
+  }
+
+  private async resolveClientFilter(
+    user: TenantAuthContext,
+    clientId?: string,
+  ): Promise<string | { in: string[] } | undefined> {
+    if (clientId) {
+      await this.assertClientScope(user, clientId);
+      return clientId;
+    }
+    if (user.role !== 'FISCAL_ANALYST') return undefined;
+    return this.prisma.withTenant(user.tenantId, async (tx) => {
+      const tenant = await tx.tenant.findUnique({
+        where: { id: user.tenantId },
+        select: { openQueueEnabled: true },
+      });
+      if (tenant?.openQueueEnabled) return undefined;
+      const assignments = await tx.clientAssignment.findMany({
+        where: { tenantId: user.tenantId, userId: user.userId },
+        select: { clientId: true },
+      });
+      return { in: assignments.map((a) => a.clientId) };
+    });
+  }
+
+  private async requireClient(tenantId: string, clientId: string) {
+    const client = await this.prisma.withTenant(tenantId, async (tx) => {
+      return tx.client.findFirst({
+        where: { id: clientId, tenantId },
+        select: { id: true },
+      });
+    });
+    if (!client) {
+      throw new ApiException(
+        ErrorCodes.CLIENT_NOT_FOUND,
+        'Cliente não encontrado',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    return client;
+  }
+
+  private async requireFiscalMeta(tenantId: string) {
+    const active = await this.prisma.withTenant(tenantId, async (tx) => {
+      return tx.fiscalRuleVersion.findFirst({
+        where: { isActive: true },
+        orderBy: { deployedAt: 'desc' },
+      });
+    });
+    if (!active) {
+      throw new ApiException(
+        ErrorCodes.INTERNAL_ERROR,
+        'Nenhuma versão de regra fiscal ativa',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+    return {
+      fiscalRuleVersionId: active.id,
+      rtcRegularVersion: active.rtcRegularVersion,
+      cclasstribDate: active.cclasstribDate.toISOString().slice(0, 10),
+      siscomexNcmDate: active.siscomexNcmDate.toISOString().slice(0, 10),
+      disclaimer: CRC_DISCLAIMER,
+    };
+  }
+}

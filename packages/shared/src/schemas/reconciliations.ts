@@ -1,0 +1,91 @@
+import { z } from 'zod';
+
+import { CRC_DISCLAIMER } from '../constants';
+import { fiscalDisclaimerMetaSchema } from './pareto';
+
+const moneyNumber = z.union([z.number(), z.string()]);
+
+/** Item de débito/crédito da Apuração Assistida CBS (Receita). */
+export const apuracaoCbsItemSchema = z.object({
+  chave: z.string().min(1),
+  cbs: z.object({
+    apurado: moneyNumber,
+  }),
+  /** Códigos 30–34 = cancelamento → valor da Apuração = 0,00. */
+  origem: z.union([z.number(), z.string()]).optional(),
+  /** Timestamp ISO ou similar; chave repetida no mesmo PA usa a mais recente. */
+  atualizacao: z.string().optional(),
+  /** Ignorado no cruzamento — não usar para risco. */
+  saldoDevedor: moneyNumber.optional(),
+});
+
+const apuracaoBaseSchema = z.object({
+  /** Prefixo de 8 dígitos do CNPJ do estabelecimento. */
+  ni: z.string().min(8),
+  /** Período de apuração no formato oficial MM/AAAA. */
+  pa: z.string().regex(/^\d{2}\/\d{4}$/, 'pa deve ser MM/AAAA'),
+});
+
+export const apuracaoCbsDebitosSchema = apuracaoBaseSchema.extend({
+  debitos: z.array(apuracaoCbsItemSchema).min(1),
+});
+
+export const apuracaoCbsCreditosSchema = apuracaoBaseSchema.extend({
+  creditos: z.array(apuracaoCbsItemSchema).min(1),
+});
+
+/**
+ * Aceita somente retornos oficiais de débitos ou créditos (conteúdo).
+ * Pagamentos, recolhimentos ou JSON fora desses schemas → 4xx.
+ */
+export const apuracaoCbsPayloadSchema = z.union([
+  apuracaoCbsDebitosSchema,
+  apuracaoCbsCreditosSchema,
+]);
+
+export const createCbsReconciliationRequestSchema = z.object({
+  clientId: z.string().uuid(),
+  /** Competência do batimento no sistema (YYYY-MM). Deve casar com `pa` convertido. */
+  competence: z
+    .string()
+    .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'competence deve ser YYYY-MM'),
+  payload: apuracaoCbsPayloadSchema,
+});
+
+export const listReconciliationsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  clientId: z.string().uuid().optional(),
+  competence: z
+    .string()
+    .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+    .optional(),
+});
+
+export const reconciliationStatusSchema = z.enum([
+  'CONCILIADA',
+  'DIVERGENTE',
+  'AUSENTE_NO_SISTEMA',
+]);
+
+export const reconciliationRowSchema = z.object({
+  chave: z.string(),
+  status: reconciliationStatusSchema,
+  apuradoCbsBrl: z.string(),
+  declaradoCbsBrl: z.string().nullable(),
+  diffBrl: z.string().nullable(),
+  riskBrl: z.string(),
+  reason: z.string().optional(),
+  competenceSistema: z.string().nullable().optional(),
+});
+
+export type ApuracaoCbsPayload = z.infer<typeof apuracaoCbsPayloadSchema>;
+export type CreateCbsReconciliationRequest = z.infer<
+  typeof createCbsReconciliationRequestSchema
+>;
+export type ListReconciliationsQuery = z.infer<
+  typeof listReconciliationsQuerySchema
+>;
+export type ReconciliationStatus = z.infer<typeof reconciliationStatusSchema>;
+
+export { CRC_DISCLAIMER, fiscalDisclaimerMetaSchema };

@@ -11,6 +11,7 @@ import { ApiException } from '../../common/errors/api.exception';
 import { ClientScopeGuard } from '../../common/guards/client-scope.guard';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { FiscalEngineService } from '../fiscal-engine/fiscal-engine.service';
+import { renderWhiteLabelPdf } from '../reports/white-label-pdf';
 import { compareSimplesVsRegular } from './simples-calculator';
 
 @Injectable()
@@ -138,12 +139,58 @@ export class SimplesSimService {
     };
   }
 
-  pdfNotImplemented(): never {
-    throw new ApiException(
-      ErrorCodes.SIMPLES_PDF_NOT_IMPLEMENTED,
-      'PDF comparativo Simples vs Regular fica para a Sprint 4',
-      HttpStatus.NOT_IMPLEMENTED,
-    );
+  async exportPdf(user: TenantAuthContext, simulationId: string) {
+    const loaded = await this.prisma.withTenant(user.tenantId, async (tx) => {
+      const simulation = await tx.simplesSimulation.findFirst({
+        where: { id: simulationId, tenantId: user.tenantId },
+      });
+      if (!simulation) {
+        throw new ApiException(
+          ErrorCodes.SIMPLES_SIMULATION_NOT_FOUND,
+          'Simulação Simples vs Regular não encontrada',
+          HttpStatus.NOT_FOUND,
+        );
+      }
+      const tenant = await tx.tenant.findUnique({
+        where: { id: user.tenantId },
+        select: { name: true, logoUrl: true, primaryColorHex: true },
+      });
+      return { simulation, tenant };
+    });
+
+    await this.assertClientScope(user, loaded.simulation.clientId);
+    const meta = await this.requireFiscalMeta(user.tenantId);
+    const sim = loaded.simulation;
+
+    const pdf = await renderWhiteLabelPdf({
+      title: 'Simples vs. Regime Regular',
+      tenantName: loaded.tenant?.name ?? 'Escritório',
+      logoUrl: loaded.tenant?.logoUrl ?? null,
+      primaryColorHex: loaded.tenant?.primaryColorHex ?? '#10B981',
+      fiscalRuleVersionId: sim.fiscalRuleVersionId,
+      competence: String(sim.referenceYear),
+      kpis: [
+        { label: 'Motor Simples', value: sim.simplesEngineVersion },
+        { label: 'Motor Regular', value: sim.regularEngineVersion },
+      ],
+      bodyLines: [
+        'Premissas: informadas pelo contador (não calculadas pela plataforma).',
+        `Recomendação (apoio): ${sim.recommendationSummary ?? '—'}`,
+        `Resultado Simples: ${JSON.stringify(sim.simplesResultJson)}`,
+        `Resultado Regular: ${JSON.stringify(sim.regularResultJson)}`,
+      ],
+      notices: [
+        'A recomendação é apoio à decisão do contador (CRC), não substitui análise técnica.',
+      ],
+      footerExtra: [`Premissas: ${JSON.stringify(sim.premisesJson)}`],
+    });
+
+    return {
+      filename: `simples-vs-regular-${simulationId}.pdf`,
+      contentType: 'application/pdf',
+      body: pdf,
+      meta,
+    };
   }
 
   private async requireClient(tenantId: string, clientId: string) {

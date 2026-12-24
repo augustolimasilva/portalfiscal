@@ -588,7 +588,7 @@ describe('Sprint 2 — Auth hardening, ingestão e Pareto E2E', () => {
       expect(missing[0]?.severity).toBe('CRITICAL');
 
       const findingsApi = await request(app.getHttpServer())
-        .get('/api/pareto/findings')
+        .get('/api/prioridades/findings')
         .query({ competence: '2026-02', pageSize: 100 })
         .set('Cookie', cookieHeader(ownerCookies))
         .expect(200);
@@ -672,10 +672,19 @@ describe('Sprint 2 — Auth hardening, ingestão e Pareto E2E', () => {
     });
   });
 
-  describe('#20 Pareto / semáforo', () => {
-    it('summary e findings com meta CRC e ordenação por riskBrl DESC', async () => {
+  describe('#20 Prioridades / semáforo (#37)', () => {
+    it('alias /api/pareto/* continua respondendo durante a transição', async () => {
       const summary = await request(app.getHttpServer())
         .get('/api/pareto/summary')
+        .query({ competence: '2026-01' })
+        .set('Cookie', cookieHeader(ownerCookies))
+        .expect(200);
+      expect(summary.body.meta.disclaimer).toBe(CRC_DISCLAIMER);
+    });
+
+    it('summary e findings com meta CRC e ordenação por riskBrl DESC', async () => {
+      const summary = await request(app.getHttpServer())
+        .get('/api/prioridades/summary')
         .query({ competence: '2026-01' })
         .set('Cookie', cookieHeader(ownerCookies))
         .expect(200);
@@ -696,7 +705,7 @@ describe('Sprint 2 — Auth hardening, ingestão e Pareto E2E', () => {
       expect(clientRow.semaphore).toBe('RED');
 
       const findings = await request(app.getHttpServer())
-        .get('/api/pareto/findings')
+        .get('/api/prioridades/findings')
         .query({ competence: '2026-01', page: 1, pageSize: 20 })
         .set('Cookie', cookieHeader(ownerCookies))
         .expect(200);
@@ -715,20 +724,20 @@ describe('Sprint 2 — Auth hardening, ingestão e Pareto E2E', () => {
 
     it('exclui RESOLVED/IGNORED do risco ativo e respeita carteira', async () => {
       const list = await request(app.getHttpServer())
-        .get('/api/pareto/findings')
+        .get('/api/prioridades/findings')
         .query({ competence: '2026-01', pageSize: 100 })
         .set('Cookie', cookieHeader(ownerCookies))
         .expect(200);
 
       const findingId = list.body.data[0].id as string;
       await request(app.getHttpServer())
-        .patch(`/api/pareto/findings/${findingId}/status`)
+        .patch(`/api/prioridades/findings/${findingId}/status`)
         .set('Cookie', cookieHeader(ownerCookies))
         .send({ status: 'RESOLVED' })
         .expect(200);
 
       const after = await request(app.getHttpServer())
-        .get('/api/pareto/findings')
+        .get('/api/prioridades/findings')
         .query({ competence: '2026-01', pageSize: 100 })
         .set('Cookie', cookieHeader(ownerCookies))
         .expect(200);
@@ -739,14 +748,14 @@ describe('Sprint 2 — Auth hardening, ingestão e Pareto E2E', () => {
       ).toBe(true);
 
       const denied = await request(app.getHttpServer())
-        .get('/api/pareto/summary')
+        .get('/api/prioridades/summary')
         .query({ competence: '2026-01', clientId: otherClientId })
         .set('Cookie', cookieHeader(analystCookies))
         .expect(403);
       expect(denied.body.code).toBe('CLIENT_NOT_ASSIGNED');
 
       await request(app.getHttpServer())
-        .get('/api/pareto/summary')
+        .get('/api/prioridades/summary')
         .query({ competence: '2026-01', clientId: assignedClientId })
         .set('Cookie', cookieHeader(analystCookies))
         .expect(200);
@@ -761,13 +770,13 @@ describe('Sprint 2 — Auth hardening, ingestão e Pareto E2E', () => {
       const viewerCookies = parseCookies(login);
 
       const list = await request(app.getHttpServer())
-        .get('/api/pareto/findings')
+        .get('/api/prioridades/findings')
         .query({ competence: '2026-01' })
         .set('Cookie', cookieHeader(ownerCookies))
         .expect(200);
       if (list.body.data[0]) {
         await request(app.getHttpServer())
-          .patch(`/api/pareto/findings/${list.body.data[0].id}/status`)
+          .patch(`/api/prioridades/findings/${list.body.data[0].id}/status`)
           .set('Cookie', cookieHeader(viewerCookies))
           .send({ status: 'IGNORED' })
           .expect(403);
