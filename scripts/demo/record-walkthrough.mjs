@@ -570,28 +570,36 @@ async function main() {
   await page.getByText(/sessão ativa/i).waitFor({ timeout: 15000 });
   await page.waitForTimeout(1200);
 
+  // Esconde legenda anterior para não confundir waits de texto
+  await hideCaption(page);
   const openApp = page.getByRole('link', {
     name: /abrir portal do escritório/i,
   });
   await openApp.waitFor({ state: 'visible', timeout: 10000 });
-  await openApp.click();
-  await page.waitForURL(/\/app(\/|$)/, { timeout: 20000 });
-  // Banner é a prova de que a impersonação entrou (sem fp_access residual)
-  const banner = page.getByText(/impersonando:/i);
+  await Promise.all([
+    page.waitForURL(/\/app(\/gestao)?\/?$/, { timeout: 20000 }),
+    openApp.click(),
+  ]);
+  // Banner no AppShell — prova de impersonação via cookies de plataforma
+  const banner = page.locator('[role="status"]').filter({
+    hasText: /impersonando:/i,
+  });
   await banner.waitFor({ state: 'visible', timeout: 20000 });
-  await page.getByRole('button', { name: /encerrar sessão/i }).waitFor({
+  await banner.getByRole('button', { name: /encerrar sessão/i }).waitFor({
     state: 'visible',
     timeout: 10000,
   });
+  // Dwell para a legenda só começar com o banner já na tela
+  await page.waitForTimeout(1500);
   await caption(
     page,
     'Banner de impersonação no topo com cronômetro e Encerrar Sessão.',
-    6720,
+    7200,
     'Banner impersonação',
   );
-  await page.waitForTimeout(2800);
   const readOnly = page.locator('[data-testid="read-only-notice"]');
   await readOnly.first().waitFor({ state: 'visible', timeout: 10000 });
+  await readOnly.first().scrollIntoViewIfNeeded();
   await caption(
     page,
     'Modo READ_ONLY bloqueia mutações operacionais no portal do escritório.',
