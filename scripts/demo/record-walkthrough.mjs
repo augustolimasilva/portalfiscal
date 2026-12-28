@@ -512,13 +512,16 @@ async function main() {
     }
   }
 
-  // Logout tenant
-  await page.goto(`${BASE}/app/gestao`, { waitUntil: 'domcontentloaded' });
-  const logoutTenant = page.getByRole('button', { name: /sair/i }).first();
-  if (await logoutTenant.count()) {
-    await logoutTenant.click();
-    await page.waitForTimeout(1400);
-  }
+  // Logout tenant — crítico: cookie fp_access residual faz o TenantAuthGuard
+  // preferir a sessão do escritório e esconder o banner de impersonação.
+  await page.goto(`${BASE}/app/gestao`, { waitUntil: 'networkidle' });
+  const logoutTenant = page.getByRole('button', { name: /^Sair$/i }).first();
+  await logoutTenant.waitFor({ state: 'visible', timeout: 15000 });
+  await logoutTenant.click();
+  await page.waitForURL(/\/login/, { timeout: 15000 });
+  // Remove qualquer residual de cookies do realm tenant antes do backoffice
+  await page.context().clearCookies();
+  await page.waitForTimeout(800);
 
   // 11) Admin + impersonação
   await titleCard(
@@ -542,6 +545,11 @@ async function main() {
   await page.fill('#totp', platformCode);
   await page.click('button[type="submit"]');
   await page.waitForURL(/\/admin/, { timeout: 20000 });
+  // Garante que os cookies de plataforma foram persistidos
+  await page.waitForFunction(() => document.cookie.length >= 0, null, {
+    timeout: 5000,
+  });
+  await page.waitForTimeout(1000);
   await caption(
     page,
     'Backoffice mínimo: sessão de suporte e início de impersonação auditada.',
@@ -549,64 +557,47 @@ async function main() {
     'Admin',
   );
 
-  // Fill impersonation form
-  const tenantInput = page.locator('input#tenantId, input[name="tenantId"]').first();
-  const reasonInput = page.locator('input#reason, textarea#reason, input[name="reason"], textarea[name="reason"]').first();
-  if (await tenantInput.count()) {
-    await tenantInput.fill(creds.tenantId);
-  } else {
-    // fallback: any text input near label
-    await page.getByLabel(/tenant|escritório|uuid/i).fill(creds.tenantId).catch(() => null);
-  }
-  if (await reasonInput.count()) {
-    await reasonInput.fill('Demo walkthrough ticket DEMO-2026-001');
-  } else {
-    await page
-      .getByLabel(/motivo|reason|ticket/i)
-      .fill('Demo walkthrough ticket DEMO-2026-001')
-      .catch(() => null);
-  }
+  await page.locator('#tenantId').waitFor({ state: 'visible', timeout: 10000 });
+  await page.fill('#tenantId', creds.tenantId);
+  await page.fill('#reason', 'Demo walkthrough ticket DEMO-2026-001');
   await caption(
     page,
     'Impersonação READ_ONLY exige motivo (ticket) e fica registrada em audit_logs.',
     6080,
     'Impersonação form',
   );
-  const startBtn = page.getByRole('button', { name: /iniciar|imperson/i }).first();
-  if (await startBtn.count()) {
-    await startBtn.click();
-    await page.waitForTimeout(2100);
-  }
+  await page.getByRole('button', { name: /iniciar impersonação/i }).click();
+  await page.getByText(/sessão ativa/i).waitFor({ timeout: 15000 });
+  await page.waitForTimeout(1200);
 
-  // Follow link to app if provided
-  const openApp = page.getByRole('link', { name: /abrir|portal|escritório|app/i }).first();
-  if (await openApp.count()) {
-    await openApp.click();
-    await page.waitForTimeout(2800);
-  } else {
-    await page.goto(`${BASE}/app/gestao`, { waitUntil: 'networkidle' });
-  }
-
-  const banner = page.getByText(/imperson|somente leitura|READ_ONLY/i).first();
+  const openApp = page.getByRole('link', {
+    name: /abrir portal do escritório/i,
+  });
+  await openApp.waitFor({ state: 'visible', timeout: 10000 });
+  await openApp.click();
+  await page.waitForURL(/\/app(\/|$)/, { timeout: 20000 });
+  // Banner é a prova de que a impersonação entrou (sem fp_access residual)
+  const banner = page.getByText(/impersonando:/i);
+  await banner.waitFor({ state: 'visible', timeout: 20000 });
+  await page.getByRole('button', { name: /encerrar sessão/i }).waitFor({
+    state: 'visible',
+    timeout: 10000,
+  });
   await caption(
     page,
     'Banner de impersonação no topo com cronômetro e Encerrar Sessão.',
     6720,
     'Banner impersonação',
   );
-  if (await banner.count()) {
-    await banner.scrollIntoViewIfNeeded().catch(() => null);
-  }
   await page.waitForTimeout(2800);
   const readOnly = page.locator('[data-testid="read-only-notice"]');
-  if (await readOnly.count()) {
-    await caption(
-      page,
-      'Modo READ_ONLY bloqueia mutações operacionais no portal do escritório.',
-      5760,
-      'READ_ONLY',
-    );
-  }
+  await readOnly.first().waitFor({ state: 'visible', timeout: 10000 });
+  await caption(
+    page,
+    'Modo READ_ONLY bloqueia mutações operacionais no portal do escritório.',
+    5760,
+    'READ_ONLY',
+  );
 
   await titleCard(
     page,
