@@ -10,24 +10,31 @@ Scripts auxiliares para gravar a demonstração local (não fazem parte do produ
   - `AI_GATEWAY_MODE=mock`
   - `STORAGE_MODE=local`
   - `CAPTURE_ADAPTER_MODE=mock`
+  - `NOTIFICATION_ADAPTER_MODE=mock`
 - `pnpm install`, `pnpm --filter @saas-fiscal/database build`, migrate deploy
 - API `:3001` e web `:3000`
-- `ffmpeg`, `espeak-ng`, Playwright Chromium
+- `ffmpeg`, `edge-tts` (`pip install edge-tts`), Playwright Chromium
 
-## Uso
+## Pipeline v3 (recomendado)
+
+Narração neural PT-BR (`pt-BR-AntonioNeural`), explicativa, 1 camada de legenda, loudnorm, upload ZIP + SSE ao vivo.
 
 ```bash
-# sobe API/web com as variáveis do .env
-pnpm --filter @saas-fiscal/api dev
-pnpm --filter @saas-fiscal/web dev
+source scripts/demo/load-env.sh
+python3 scripts/demo/generate-tts-v3.py
+node scripts/demo/seed-demo-v3.mjs
+node scripts/demo/record-walkthrough-v3.mjs
+python3 scripts/demo/sync-narration-to-marks.py
+bash scripts/demo/compose-demo-video-v3.sh
+```
 
-# popula tenant/clientes/XMLs/relatórios fictícios
+Artefatos: `/opt/cursor/artifacts/portalfiscal-demo-v3-*`
+
+## Pipeline v1 (legado espeak)
+
+```bash
 node scripts/demo/seed-demo.mjs
-
-# grava walkthrough (legendas on-screen + cues)
 node scripts/demo/record-walkthrough.mjs
-
-# queima legendas + narração TTS e gera MP4 em /opt/cursor/artifacts
 bash scripts/demo/compose-demo-video.sh
 ```
 
