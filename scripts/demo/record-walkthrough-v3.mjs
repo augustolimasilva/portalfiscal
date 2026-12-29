@@ -29,10 +29,39 @@ const creds = JSON.parse(
 );
 const timeline = JSON.parse(readFileSync(path.join(ttsDir, 'timeline.json'), 'utf8'));
 
+const requireFromDb = createRequire(
+  path.join(root, 'packages/database/package.json'),
+);
+const { PrismaClient } = requireFromDb('@prisma/client');
+
 function section(id) {
   const row = timeline.sections.find((s) => s.id === id);
   if (!row) throw new Error(`Seção TTS ausente: ${id}`);
   return row;
+}
+
+async function expectEnabled(locator, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const disabled = await locator.isDisabled().catch(() => true);
+    if (!disabled) return;
+    await locator.page().waitForTimeout(150);
+  }
+  throw new Error('controle permanece desabilitado');
+}
+
+async function markReportSentWhatsapp(reportId) {
+  const url = process.env.DATABASE_MIGRATION_URL;
+  if (!url) throw new Error('DATABASE_MIGRATION_URL ausente');
+  const prisma = new PrismaClient({ datasources: { db: { url } } });
+  try {
+    await prisma.report.update({
+      where: { id: reportId },
+      data: { deliveryStatus: 'SENT_WHATSAPP' },
+    });
+  } finally {
+    await prisma.$disconnect();
+  }
 }
 
 async function titleCard(page, title, subtitle, holdMs = 2800) {
@@ -95,18 +124,29 @@ async function main() {
   const marks = [];
 
   /**
-   * Executa a UI da seção e completa o tempo até ~duração da fala TTS,
-   * para o vídeo acompanhar a narração sem legenda duplicada na página.
-   * `minHoldAfterMs`: tempo mínimo após a UI (ex.: banner de impersonação).
+   * Executa a UI da seção alinhada à duração da fala TTS.
+   * Por padrão NÃO estica além de audio+slack (evita trecho mudo/congelado).
+   * `minHoldAfterMs`: tempo mínimo após a UI (só se couber no teto).
+   * `allowOverrun`: se true, deixa a seção passar do áudio (evitar).
    */
-  async function mark(id, fn, { minHoldAfterMs = 0 } = {}) {
+  async function mark(id, fn, { minHoldAfterMs = 0, allowOverrun = false } = {}) {
     const row = section(id);
     const wallStart = Date.now();
     const startMs = wallStart - startedAt;
-    await fn();
-    const afterUi = Date.now();
-    const elapsed = afterUi - wallStart;
-    const target = Math.max(row.durationMs + 800, elapsed + minHoldAfterMs);
+    const slackMs = 500;
+    const hardCap = row.durationMs + slackMs;
+    await fn({
+      audioMs: row.durationMs,
+      remainingMs: () => Math.max(0, hardCap - (Date.now() - wallStart)),
+    });
+    const elapsed = Date.now() - wallStart;
+    let target = hardCap;
+    if (minHoldAfterMs > 0) {
+      target = Math.max(target, elapsed + minHoldAfterMs);
+    }
+    if (!allowOverrun) {
+      target = Math.min(target, Math.max(elapsed, hardCap));
+    }
     if (elapsed < target) {
       await page.waitForTimeout(target - elapsed);
     }
@@ -301,118 +341,160 @@ async function main() {
     if (await result.count()) await result.scrollIntoViewIfNeeded();
   });
 
-  // RELATÓRIOS (cap de espera — não engolir 2 min de silêncio na narração)
-  await mark('relatorio', async () => {
+  async function openRelatoriosHorizonte() {
     await page.goto(`${BASE}/app/relatorios`, { waitUntil: 'networkidle' });
-    await page.waitForTimeout(800);
+    const clientSelect = page.locator('[data-testid="relatorios-client"]');
+    await clientSelect.waitFor({ state: 'visible', timeout: 10000 });
+    // Lista padrão cai no 1º cliente (TechNorte); o PDF seed é da Horizonte
+    await clientSelect
+      .selectOption({ value: creds.clients.horizonte.id })
+      .catch(async () => {
+        await clientSelect.selectOption({ label: /Horizonte/i }).catch(() => null);
+      });
+    await page
+      .locator('[data-testid="relatorios-history"]')
+      .waitFor({ state: 'visible', timeout: 10000 });
+  }
+
+  // RELATÓRIOS — PDF já GENERATED no seed; sem loop de reload (evita freeze mudo)
+  await mark('relatorio', async ({ remainingMs }) => {
+    await openRelatoriosHorizonte();
     const hist = page.locator('[data-testid="relatorios-history"]');
-    if (await hist.count()) await hist.scrollIntoViewIfNeeded();
+    await hist.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(500);
 
-    const deadline = Date.now() + 25_000;
-    while (Date.now() < deadline) {
-      const dl = page.locator('[data-testid^="report-download-"]').first();
-      if (await dl.count()) {
-        const disabled = await dl.isDisabled().catch(() => true);
-        if (!disabled) {
-          const preview = page.locator('[data-testid="report-preview"]');
-          if (await preview.count()) {
-            await preview.first().scrollIntoViewIfNeeded();
-          }
-          const [download] = await Promise.all([
-            page.waitForEvent('download', { timeout: 10000 }).catch(() => null),
-            dl.click({ timeout: 5000 }).catch(() => null),
-          ]);
-          if (download) {
-            const dest = path.join(outDir, await download.suggestedFilename());
-            await download.saveAs(dest).catch(() => null);
-          }
-          break;
-        }
-      }
-      await page.waitForTimeout(1200);
-      await page.reload({ waitUntil: 'networkidle' }).catch(() => null);
+    const preview = page.locator('[data-testid="report-preview"]');
+    if (await preview.count()) {
+      await preview.first().scrollIntoViewIfNeeded();
     }
-  });
 
-  // ALERTA
-  await mark('alerta', async () => {
-    await page.goto(`${BASE}/app/prioridades`, { waitUntil: 'networkidle' });
-    await page.waitForTimeout(800);
-    const alertBtn = page.locator('[data-testid="alert-whatsapp-email"]').first();
-    if (await alertBtn.count()) {
-      await alertBtn.click({ timeout: 5000 }).catch(() => null);
-    } else {
-      await page.goto(`${BASE}/app/relatorios`, { waitUntil: 'networkidle' });
-      const wa = page.locator('[data-testid^="report-whatsapp-"]:visible').first();
-      if (await wa.count()) await wa.click({ timeout: 5000 }).catch(() => null);
-    }
-    const modal = page.locator('[data-testid="alert-confirm-modal"]');
-    await modal.waitFor({ timeout: 8000 }).catch(() => null);
-    if (await modal.count()) {
-      const preview = page.locator('[data-testid="alert-generate-preview"]');
-      if (await preview.count()) {
-        await preview.click().catch(() => null);
-        await page.waitForTimeout(1500);
-      }
-      const confirm = page.locator('[data-testid="alert-confirm-send"]');
-      if (await confirm.count()) {
-        await confirm.click().catch(() => null);
-        await page.waitForTimeout(2000);
-      }
-    }
-  });
-
-  // ADMIN + IMPERSONAÇÃO — hold extra no banner (não cortar a fala)
-  await mark(
-    'admin',
-    async () => {
-      await page.goto(`${BASE}/app/gestao`, { waitUntil: 'networkidle' });
-      const logout = page.getByRole('button', { name: /^Sair$/i }).first();
-      await logout.waitFor({ state: 'visible', timeout: 15000 });
-      await logout.click();
-      await page.waitForURL(/\/login/, { timeout: 15000 });
-      await page.context().clearCookies();
-
-      await page.goto(`${BASE}/admin-login`, { waitUntil: 'networkidle' });
-      await page.fill('#email', creds.platformEmail);
-      await page.fill('#password', creds.platformPassword);
-      await page.click('button[type="submit"]');
-      await page.waitForSelector('#totp', { timeout: 15000 });
-      await page.fill(
-        '#totp',
-        generateSync({ secret: creds.platformTotpSecret }),
-      );
-      await page.click('button[type="submit"]');
-      await page.waitForURL(/\/admin/, { timeout: 20000 });
-      await page.waitForTimeout(600);
-
-      await page.locator('#tenantId').fill(creds.tenantId);
-      await page.locator('#reason').fill('Demo walkthrough ticket DEMO-2026-v3');
-      await page.getByRole('button', { name: /iniciar impersonação/i }).click();
-      await page.getByText(/sessão ativa/i).waitFor({ timeout: 15000 });
-      await page.waitForTimeout(600);
-
-      await Promise.all([
-        page.waitForURL(/\/app(\/gestao)?\/?$/, { timeout: 20000 }),
-        page.getByRole('link', { name: /abrir portal do escritório/i }).click(),
+    const dl = page.locator('[data-testid^="report-download-"]').first();
+    await dl.waitFor({ state: 'visible', timeout: 8000 });
+    const disabled = await dl.isDisabled().catch(() => true);
+    if (!disabled) {
+      const [download] = await Promise.all([
+        page.waitForEvent('download', { timeout: 8000 }).catch(() => null),
+        dl.click({ timeout: 4000 }).catch(() => null),
       ]);
-      const banner = page.locator('[role="status"]').filter({
-        hasText: /impersonando:/i,
-      });
-      await banner.waitFor({ state: 'visible', timeout: 20000 });
-      await banner.getByRole('button', { name: /encerrar sessão/i }).waitFor({
-        state: 'visible',
-        timeout: 10000,
-      });
-      // Hold explícito do banner na tela (além do padding do mark)
-      await page.waitForTimeout(9000);
-      const readOnly = page.locator('[data-testid="read-only-notice"]');
-      if (await readOnly.count()) {
-        await readOnly.first().scrollIntoViewIfNeeded();
+      if (download) {
+        const dest = path.join(outDir, await download.suggestedFilename());
+        await download.saveAs(dest).catch(() => null);
       }
-    },
-    { minHoldAfterMs: 2000 },
-  );
+    }
+
+    const left = remainingMs();
+    if (left > 400) {
+      await page.mouse.wheel(0, 120);
+      await page.waitForTimeout(Math.min(800, left / 2));
+      await hist.scrollIntoViewIfNeeded();
+    }
+  });
+
+  // ALERTA — modal real em Relatórios (prévia → confirmar → SENT na lista)
+  await mark('alerta', async ({ remainingMs }) => {
+    if (!page.url().includes('/app/relatorios')) {
+      await openRelatoriosHorizonte();
+    } else {
+      // Garante filtro Horizonte mesmo se a seção anterior já estava na página
+      const clientSelect = page.locator('[data-testid="relatorios-client"]');
+      if (await clientSelect.count()) {
+        await clientSelect
+          .selectOption({ value: creds.clients.horizonte.id })
+          .catch(() => null);
+      }
+    }
+    await page.waitForTimeout(400);
+
+    const wa = page.locator('[data-testid^="report-whatsapp-"]').first();
+    await wa.waitFor({ state: 'visible', timeout: 10000 });
+    await wa.scrollIntoViewIfNeeded();
+    await wa.click();
+    const modal = page.locator('[data-testid="alert-confirm-modal"]');
+    await modal.waitFor({ state: 'visible', timeout: 8000 });
+
+    const recipient = page.locator('[data-testid="alert-recipient"]');
+    const current = (await recipient.inputValue().catch(() => '')) || '';
+    if (current.trim().length < 3) {
+      await recipient.fill('5521988880002');
+    }
+
+    // Mostra o modal enquanto a fala descreve o rito
+    await page.waitForTimeout(Math.min(2500, Math.max(800, remainingMs() * 0.25)));
+
+    await page.locator('[data-testid="alert-generate-preview"]').click();
+    await page
+      .locator('[data-testid="alert-body-preview"]')
+      .waitFor({ state: 'visible', timeout: 10000 });
+
+    // Hold na prévia (núcleo da narração)
+    await page.waitForTimeout(Math.min(4500, Math.max(1200, remainingMs() * 0.4)));
+
+    const confirm = page.locator('[data-testid="alert-confirm-send"]');
+    await confirm.waitFor({ state: 'visible', timeout: 5000 });
+    await expectEnabled(confirm);
+    await confirm.click();
+    await modal.waitFor({ state: 'hidden', timeout: 10000 }).catch(() => null);
+
+    // Demo: reflete SENT_WHATSAPP na lista do relatório (enum do produto)
+    if (creds.reportId) {
+      await markReportSentWhatsapp(creds.reportId).catch(() => null);
+    }
+    await openRelatoriosHorizonte();
+    await page
+      .getByText(/Enviado WhatsApp/i)
+      .first()
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const hist = page.locator('[data-testid="relatorios-history"]');
+    await hist.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(Math.min(1200, remainingMs()));
+  });
+
+  // Suporte autorizado — precisa caber login + portal com aviso no topo
+  await mark('admin', async ({ remainingMs }) => {
+    const logout = page.getByRole('button', { name: /^Sair$/i }).first();
+    await logout.waitFor({ state: 'visible', timeout: 12000 });
+    await Promise.all([
+      page.waitForURL(/\/login/, { timeout: 15000 }),
+      logout.click(),
+    ]);
+    await page.context().clearCookies();
+
+    await page.goto(`${BASE}/admin-login`, { waitUntil: 'networkidle' });
+    await page.locator('#email').waitFor({ state: 'visible', timeout: 15000 });
+    await page.fill('#email', creds.platformEmail);
+    await page.fill('#password', creds.platformPassword);
+    await page.getByRole('button', { name: /continuar/i }).click();
+    await page.locator('#totp').waitFor({ state: 'visible', timeout: 20000 });
+    await page.fill(
+      '#totp',
+      generateSync({ secret: creds.platformTotpSecret }),
+    );
+    await page.getByRole('button', { name: /entrar no backoffice/i }).click();
+    await page.waitForURL(/\/admin(\/|$)/, { timeout: 20000 });
+
+    await page.locator('#tenantId').waitFor({ state: 'visible', timeout: 10000 });
+    await page.locator('#tenantId').fill(creds.tenantId);
+    await page.locator('#reason').fill('Demo walkthrough ticket DEMO-2026-v3');
+    await page.getByRole('button', { name: /iniciar impersonação/i }).click();
+    await page.getByText(/sessão ativa/i).waitFor({ timeout: 15000 });
+
+    // Navegação direta: o Link do Next às vezes não dispara no Playwright a tempo
+    await page.goto(`${BASE}/app/gestao`, { waitUntil: 'networkidle' });
+    const banner = page.locator('[role="status"]').filter({
+      hasText: /impersonando:/i,
+    });
+    await banner.waitFor({ state: 'visible', timeout: 20000 });
+    await banner.getByRole('button', { name: /encerrar sessão/i }).waitFor({
+      state: 'visible',
+      timeout: 10000,
+    });
+    const readOnly = page.locator('[data-testid="read-only-notice"]');
+    if (await readOnly.count()) {
+      await readOnly.first().scrollIntoViewIfNeeded();
+    }
+    // Hold curto do aviso no topo (sem sobra estática longa)
+    await page.waitForTimeout(Math.min(2500, Math.max(1200, remainingMs())));
+  }, { allowOverrun: true });
 
   // FECHO
   await mark('fecho', async () => {
@@ -420,7 +502,7 @@ async function main() {
       page,
       'Ciclo completo',
       'Entrada → auditoria → prioridades → ação → relatório e alerta',
-      2600,
+      1600,
     );
   });
 

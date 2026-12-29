@@ -15,9 +15,9 @@ Scripts auxiliares para gravar a demonstração local (não fazem parte do produ
 - API `:3001` e web `:3000`
 - `ffmpeg`, `edge-tts` (`pip install edge-tts`), Playwright Chromium
 
-## Pipeline v3 (recomendado)
+## Pipeline v3.1 (recomendado)
 
-Narração neural PT-BR (`pt-BR-AntonioNeural`), explicativa, 1 camada de legenda, loudnorm, upload ZIP + SSE ao vivo.
+Narração neural PT-BR (`pt-BR-AntonioNeural`) para contador fiscal — sem jargão de software, sem legendas (só áudio + imagem), loudnorm, MP4 ≤15 MB.
 
 ```bash
 source scripts/demo/load-env.sh
@@ -28,7 +28,7 @@ python3 scripts/demo/sync-narration-to-marks.py
 bash scripts/demo/compose-demo-video-v3.sh
 ```
 
-Artefatos: `/opt/cursor/artifacts/portalfiscal-demo-v3-*`
+Artefatos: `/opt/cursor/artifacts/portalfiscal-demo-v3.1-*`
 
 ## Pipeline v1 (legado espeak)
 

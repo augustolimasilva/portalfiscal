@@ -6,87 +6,87 @@
     {
       "id": "intro",
       "title": "Abertura",
-      "text": "Bom dia, Augusto. Este é o PortalFiscal: o copiloto fiscal de IBS e CBS feito para o dono do escritório e para o analista. A proposta é clara. Em vez de a equipe vasculhar nota a nota, o sistema traz primeiro o que coloca o cliente em risco, com a regra fiscal vigente e a trilha para o contador decidir."
+      "text": "Bom dia. Este é o PortalFiscal, feito para o contador e para o dono do escritório acompanharem a reforma do IBS e da CBS no dia a dia. A ideia é simples: em vez de vasculhar nota a nota, você vê primeiro o que coloca o cliente em risco, com a regra vigente e a fundamentação para decidir com tranquilidade."
     },
     {
       "id": "login",
-      "title": "Login com 2FA",
-      "text": "Começamos pelo login do escritório. O acesso é do tenant, separado do backoffice da plataforma, e o segundo fator protege a carteira fiscal. Depois do código, entramos na visão do dono."
+      "title": "Acesso do escritório",
+      "text": "O acesso é do escritório, com senha e segundo fator. Assim a carteira fiscal fica protegida. Depois do código, entramos na visão do dono."
     },
     {
       "id": "gestao_before",
-      "title": "Gestão — panorama",
-      "text": "A Gestão responde à pergunta do dono: onde está o dinheiro em risco nesta competência? Já temos estabelecimentos na carteira. Padaria Aurora aparece em amarelo por revisão de NCM. TechNorte está verde, sem divergência aberta. Horizonte ainda vai receber o lote pesado de notas — é nele que vamos concentrar a demonstração."
+      "title": "Visão do dono",
+      "text": "Aqui o dono responde à pergunta que importa: onde está o dinheiro em risco nesta competência? Já temos estabelecimentos na carteira. A Padaria Aurora pede atenção por classificação de NCM. A TechNorte está em dia, sem divergência aberta. A Horizonte ainda vai receber o lote principal de notas — é nela que vamos concentrar a demonstração."
     },
     {
       "id": "clientes_upload",
-      "title": "Importação ZIP",
-      "text": "O escritório resolve aqui o gargalo da entrada: em vez de digitar ou conferir XML um a um, sobe um ZIP. O PortalFiscal aceita o lote, responde na hora com o identificador do job, e o processamento segue na fila. Por trás, cada nota é lida, o IBS e a CBS são recalculados pela regra vigente, e qualquer divergência vira achado com valor em risco."
+      "title": "Entrada das notas",
+      "text": "O gargalo clássico do escritório é a entrada das notas. Em vez de conferir XML um a um, o contador envia um pacote com várias notas do cliente. O PortalFiscal recebe o lote na hora e segue o trabalho: cada XML é lido, o IBS e a CBS são recalculados pela regra vigente, e qualquer diferença vira um achado com o valor em risco em reais."
     },
     {
       "id": "clientes_sse",
-      "title": "Progresso SSE",
-      "text": "Enquanto o lote corre, o progresso chega em tempo real. O analista não fica no escuro: vê quantas notas já passaram, quantas faltam e se houve falha. Quando o lote fecha, a auditoria já alimentou Prioridades e o semáforo da carteira."
+      "title": "Acompanhamento do lote",
+      "text": "Enquanto o lote corre, o progresso aparece na tela. O analista vê quantas notas já passaram e se alguma falhou. Quando o lote fecha, a auditoria já atualizou as prioridades e o semáforo da carteira."
     },
     {
       "id": "captura",
-      "title": "Captura por integração",
-      "text": "Além do upload manual, a mesma esteira aceita captura por integração. Aqui o provedor está em modo mock local, sem credencial real. O ponto importante é o desenho: a nota entra por ZIP ou por captura, mas o caminho fiscal depois é o mesmo."
+      "title": "Notas pela integração",
+      "text": "Além do envio manual, as notas também podem chegar automaticamente da integração com o provedor do cliente. O caminho depois é o mesmo: leitura do XML, recálculo do IBS e da CBS, e achados com valor em risco."
     },
     {
       "id": "prioridades",
-      "title": "Prioridades e semáforo",
-      "text": "Prioridades é o Pareto do risco. Horizonte ficou vermelho porque a CBS e o IBS recalculados divergem do declarado — nesta demo, cerca de mil e quinhentos reais em risco aberto, por isso o semáforo fica vermelho. Padaria Aurora segue âmbar: NCM sem mapeamento oficial, precisa de olho humano, mas sem montante em risco. TechNorte permanece verde. O analista começa pelo vermelho."
+      "title": "Quem atacar primeiro",
+      "text": "Nesta tela você vê quais clientes atacar primeiro, pelo tamanho do risco em reais. A Horizonte ficou vermelha porque a CBS e o IBS recalculados divergem do que a nota declarou — nesta demo, cerca de mil e quinhentos reais em risco aberto. A Padaria Aurora segue em atenção: NCM sem mapeamento claro, precisa de olho humano, mas sem montante em risco. A TechNorte permanece em dia. O analista começa pelo vermelho."
     },
     {
       "id": "finding",
-      "title": "Achado declarado vs recalculado",
-      "text": "Abrindo o achado, o sistema mostra o que a nota declarou e o que a regra recalculou. A diferença vira o risco em reais, com a base legal de apoio e o aviso de que isso não substitui a validação do CRC. Daqui o analista decide: revisar, pedir correção ao cliente, ou seguir para o catálogo e para o relatório."
+      "title": "Achado e fundamentação",
+      "text": "Abrindo o achado, o sistema mostra o que a nota declarou e o que a regra recalculou. A diferença é o risco em reais, com a base legal de apoio — inclusive a LC 214 de 2025 — e o aviso de que isso não substitui a validação do CRC. Daqui o contador decide: revisar, pedir correção ao cliente, ou seguir para o cadastro e para o relatório."
     },
     {
       "id": "catalogo",
-      "title": "Catálogo e IA",
-      "text": "No catálogo, a IA só escolhe dentro dos candidatos oficiais da tabela vigente. Ela sugere CST e cClassTrib com confiança e fundamento. Nada grava sozinho no cadastro do cliente: a aprovação humana é obrigatória. É assim que o escritório ganha velocidade sem abrir mão do controle técnico."
+      "title": "Classificação tributária",
+      "text": "No cadastro de produtos, o sistema sugere a classificação tributária a partir das tabelas oficiais vigentes — CST e cClassTrib, quando couber. A sugestão vem com confiança e fundamentação. Nada grava sozinho no cadastro do cliente: o contador precisa aprovar. É velocidade com controle técnico."
     },
     {
       "id": "aprovacao",
-      "title": "Aprovação humana",
-      "text": "Confirmando a sugestão, a decisão fica auditada. O produto resolve o dilema clássico: usar assistência de modelo sem deixar a classificação tributária no piloto automático."
+      "title": "Aprovação do contador",
+      "text": "Ao confirmar a sugestão, a decisão fica registrada. O escritório ganha assistência na classificação sem deixar a tributação no piloto automático."
     },
     {
       "id": "precificacao",
       "title": "Precificação 2027",
-      "text": "Com a base fiscal mais clara, o simulador de 2027 responde outra dor do cliente: se a reforma mudar o custo tributário, o preço e a margem aguentam? Os números saem do motor determinístico, não da linguagem. A IA, se entrar, só explica o resultado já calculado."
+      "text": "Com a base fiscal mais clara, o simulador de 2027 responde outra dor do cliente: se a reforma mudar o custo tributário, o preço e a margem aguentam? Os números saem do cálculo oficial da regra vigente. A linguagem, se entrar, só explica o resultado já calculado."
     },
     {
       "id": "simples",
-      "title": "Simples versus Regular",
-      "text": "No comparativo Simples versus Regular, o escritório testa a tese de regime com as premissas do cliente. De novo: o cálculo é do motor, versionado, e o profissional interpreta o que convém manter ou migrar."
+      "title": "Simples versus regime regular",
+      "text": "No comparativo entre Simples Nacional e regime regular, o escritório testa a tese de regime com as premissas do cliente. De novo: o cálculo é da regra vigente, e o profissional interpreta o que convém manter ou migrar."
     },
     {
       "id": "apuracao",
-      "title": "Apuração CBS",
-      "text": "Na apuração assistida, o batimento confronta o que veio na apuração com o que o sistema já viu nas notas. Divergência e ausência viram fila objetiva. É a ponte entre a auditoria do dia a dia e o fechamento da competência."
+      "title": "Apuração da CBS",
+      "text": "Na apuração assistida, o batimento confronta o que veio na apuração com o que o sistema já viu nas notas. Divergência e ausência viram uma lista objetiva de pendências. É a ponte entre a auditoria do dia a dia e o fechamento da competência."
     },
     {
       "id": "relatorio",
-      "title": "Relatório white-label",
-      "text": "O relatório fecha o ciclo com o cliente. Geramos o PDF white-label com o resumo da apuração, a versão da regra fiscal e o disclaimer do CRC. O escritório entrega evidência, não só um print de tela."
+      "title": "Relatório para o cliente",
+      "text": "O relatório fecha o ciclo com o cliente. Geramos o PDF com a marca do escritório, o resumo da apuração, a versão da regra fiscal e o aviso do CRC. Você entrega evidência, não só um print de tela."
     },
     {
       "id": "alerta",
-      "title": "Alerta WhatsApp e e-mail",
-      "text": "Quando o analista precisa acionar o cliente, o alerta passa por pré-visualização e confirmação explícita. Nesta demo o envio é mockado, sem Meta nem provedor de e-mail reais. O rito importa: nada dispara sozinho para o contribuinte."
+      "title": "Alerta ao cliente",
+      "text": "Quando o analista precisa acionar o cliente, o alerta passa por pré-visualização e confirmação explícita — WhatsApp ou e-mail. Nada dispara sozinho para o contribuinte. O rito protege o escritório e o cliente."
     },
     {
       "id": "admin",
-      "title": "Backoffice e impersonação",
-      "text": "No backoffice da plataforma, suporte entra com 2FA obrigatório e pode iniciar impersonação somente leitura, com motivo de ticket. No portal do escritório aparece o banner com cronômetro e Encerrar Sessão. Diagnóstico sem poder alterar a operação do cliente."
+      "title": "Suporte com autorização",
+      "text": "Se o suporte da plataforma precisar ajudar, ele acessa a conta do escritório só para visualizar, com autorização, motivo registrado e tempo limitado. No portal aparece o aviso no topo, com cronômetro e botão para encerrar. Diagnóstico sem alterar a operação do cliente."
     },
     {
       "id": "fecho",
       "title": "Fechamento",
-      "text": "Recapitulando o ciclo: a nota entra por upload ou captura, a regra vigente recalcula IBS e CBS, a divergência vira achado com risco em reais, Prioridades ordena quem tratar primeiro, o analista age no catálogo e nos simuladores, e o escritório devolve relatório e alerta ao cliente. Esse é o PortalFiscal ponta a ponta."
+      "text": "Recapitulando o ciclo: a nota entra pelo pacote ou pela integração, a regra vigente recalcula IBS e CBS, a divergência vira achado com risco em reais, a tela de prioridades mostra quem tratar primeiro, o contador age no cadastro e nos simuladores, e o escritório devolve relatório e alerta ao cliente. Esse é o PortalFiscal ponta a ponta, a serviço do profissional de contabilidade."
     }
   ]
 }

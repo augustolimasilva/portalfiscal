@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compõe MP4 H.264 v3: vídeo Playwright + narração edge-tts (já loudnorm) + 1 camada SRT.
+# Compõe MP4 H.264 v3.1: vídeo Playwright + narração edge-tts (loudnorm). Sem legendas.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 RUNTIME="$ROOT/scripts/demo/.runtime/recording-v3"
@@ -15,8 +15,8 @@ fi
 SRT="${1:-$TTS/walkthrough.srt}"
 NARRATION="$TTS/narration-loudnorm.wav"
 MARKS="$RUNTIME/marks.json"
-OUT_FULL="$ART/portalfiscal-demo-v3-walkthrough.mp4"
-OUT_COMPRESSED="$ART/portalfiscal-demo-v3-walkthrough-15mb.mp4"
+OUT_FULL="${DEMO_OUT_FULL:-$ART/portalfiscal-demo-v3.1-walkthrough.mp4}"
+OUT_COMPRESSED="${DEMO_OUT_15MB:-$ART/portalfiscal-demo-v3.1-walkthrough-15mb.mp4}"
 
 if [[ -z "${RAW:-}" || ! -f "$RAW" ]]; then
   echo "Vídeo bruto não encontrado em $RUNTIME" >&2
@@ -26,10 +26,7 @@ if [[ ! -f "$NARRATION" ]]; then
   echo "Narração não encontrada: $NARRATION" >&2
   exit 1
 fi
-if [[ ! -f "$SRT" ]]; then
-  echo "SRT não encontrado: $SRT" >&2
-  exit 1
-fi
+# SRT opcional na v3.1 (não é queimado nem empacotado)
 
 # Normaliza caminho do raw
 if [[ "$(basename "$RAW")" != "walkthrough-raw.webm" ]]; then
@@ -41,13 +38,9 @@ VID_DUR=$(ffprobe -v error -show_entries format=duration -of default=nk=1:nw=1 "
 AUD_DUR=$(ffprobe -v error -show_entries format=duration -of default=nk=1:nw=1 "$NARRATION")
 echo "Vídeo: ${VID_DUR}s · Áudio: ${AUD_DUR}s"
 
-# Se o vídeo for mais curto que o áudio, pad com o último frame; se mais longo, corta no áudio.
-# Sync aproximado: seções do record já miram durationMs do TTS.
-SRT_ESC="${SRT//:/\\:}"
-SRT_ESC="${SRT_ESC//\'/\\\'}"
-
+# v3.1: SEM legendas (nem queimadas nem overlay) — só imagem + áudio.
 ffmpeg -y -i "$RAW" -i "$NARRATION" \
-  -vf "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30,subtitles=${SRT_ESC}:force_style='FontName=DejaVu Sans,FontSize=15,PrimaryColour=\&H00FFFFFF\&,OutlineColour=\&H80000000\&,BorderStyle=3,Outline=1,Shadow=0,MarginV=26'" \
+  -vf "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30" \
   -c:v libx264 -preset medium -crf 22 -pix_fmt yuv420p \
   -c:a aac -b:a 128k -ar 48000 \
   -shortest \
@@ -58,9 +51,9 @@ SIZE=$(stat -c%s "$OUT_FULL")
 FINAL_DUR=$(ffprobe -v error -show_entries format=duration -of default=nk=1:nw=1 "$OUT_FULL")
 echo "MP4 full: $OUT_FULL ($SIZE bytes, ${FINAL_DUR}s)"
 
-# Copia SRT e marks para artefatos
-cp -f "$SRT" "$ART/portalfiscal-demo-v3-walkthrough.srt"
-[[ -f "$MARKS" ]] && cp -f "$MARKS" "$ART/portalfiscal-demo-v3-marks.json"
+[[ -f "$MARKS" ]] && cp -f "$MARKS" "${DEMO_OUT_MARKS:-$ART/portalfiscal-demo-v3.1-marks.json}"
+# Remove SRT antigo de artefatos, se existir (pedido: zero legendas)
+rm -f "$ART/portalfiscal-demo-v3.1-walkthrough.srt" "$ART/portalfiscal-demo-v3-walkthrough.srt" 2>/dev/null || true
 
 LIMIT=$((15 * 1024 * 1024))
 if (( SIZE > LIMIT )); then
@@ -86,13 +79,15 @@ import json, os
 art = "$ART"
 meta = {
   "voice": "pt-BR-AntonioNeural",
+  "version": "v3.1",
+  "subtitles": False,
   "videoFull": "$OUT_FULL",
   "video15mb": "$OUT_COMPRESSED",
-  "srt": "$ART/portalfiscal-demo-v3-walkthrough.srt",
   "durationSec": float("$FINAL_DUR"),
   "sizeFullBytes": int("$SIZE"),
   "size15mbBytes": os.path.getsize("$OUT_COMPRESSED"),
+  "under15mb": os.path.getsize("$OUT_COMPRESSED") <= 15 * 1024 * 1024,
 }
-open(f"{art}/portalfiscal-demo-v3-meta.json", "w").write(json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
+open(f"{art}/portalfiscal-demo-v3.1-meta.json", "w").write(json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
 print(json.dumps(meta, indent=2, ensure_ascii=False))
 PY

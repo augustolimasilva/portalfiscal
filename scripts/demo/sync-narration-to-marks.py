@@ -89,7 +89,9 @@ def main() -> None:
             parts.append(sil)
             cursor_ms += gap
 
-        # Áudio da seção: se maior que a janela, corta; se menor, pad no fim
+        # Áudio na seção: NÃO estica com silêncio dentro da janela (evita mudo
+        # em tela congelada). Só corta se a fala for maior que a janela.
+        # Se a janela for maior, o silêncio fica só até a próxima marca.
         clipped = out / f"{idx:02d}_{sid}.wav"
         if audio_ms > window_ms + 50:
             subprocess.check_call(
@@ -110,26 +112,6 @@ def main() -> None:
                 stderr=subprocess.DEVNULL,
             )
             spoken_ms = window_ms
-        elif audio_ms < window_ms - 50:
-            pad = window_ms - audio_ms
-            subprocess.check_call(
-                [
-                    "ffmpeg",
-                    "-y",
-                    "-i",
-                    str(wav),
-                    "-af",
-                    f"apad=pad_dur={pad / 1000:.3f}",
-                    "-ar",
-                    "48000",
-                    "-ac",
-                    "1",
-                    str(clipped),
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            spoken_ms = audio_ms
         else:
             subprocess.check_call(
                 [
@@ -150,13 +132,21 @@ def main() -> None:
 
         parts.append(clipped)
         srt_start = cursor_ms
-        srt_end = cursor_ms + min(spoken_ms, window_ms)
+        srt_end = cursor_ms + spoken_ms
         srt_blocks.append(
             f"{idx + 1}\n{ms_to_srt(srt_start)} --> {ms_to_srt(srt_end)}\n{section['text']}\n"
         )
-        cursor_ms = start_ms + window_ms
-        # Se clipou/padou, cursor deve estar em end_ms
-        cursor_ms = end_ms
+        # Avança o cursor do concat pelo áudio falado; o gap até a próxima
+        # marca (se a UI durou mais) vira silêncio explícito abaixo.
+        cursor_ms = srt_start + spoken_ms
+        if end_ms > cursor_ms + 30:
+            # Silêncio residual da janela (idealmente pequeno após o hardCap)
+            sil = out / f"{idx:02d}_{sid}_pad.wav"
+            make_silence(sil, end_ms - cursor_ms)
+            parts.append(sil)
+            cursor_ms = end_ms
+        else:
+            cursor_ms = max(cursor_ms, end_ms)
         idx += 1
 
     # Tail silence até duração do vídeo se necessário
