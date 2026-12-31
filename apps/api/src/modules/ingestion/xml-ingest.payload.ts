@@ -29,6 +29,11 @@ export type XmlIngestJobData = {
    */
   quotaReserved?: boolean;
   /**
+   * Job de captura que originou este lote. Quando presente, o status terminal
+   * do lote (COMPLETED / FAILED) é espelhado em `capture_jobs` (R3-B1).
+   */
+  captureJobId?: string;
+  /**
    * Formato legado (pré-#53). Só decide extração quando `container` está ausente.
    */
   source?: string;

@@ -245,6 +245,8 @@ export class CaptureSyncProcessor extends WorkerHost {
               | 'NUVEM_FISCAL',
             // Cota já reservada acima — xml-ingest não reserva de novo (R3-B1).
             quotaReserved: true,
+            // Status terminal do lote espelha no capture_job (R3-B1).
+            captureJobId,
           } satisfies XmlIngestJobData,
           {
             attempts: 3,
@@ -254,15 +256,18 @@ export class CaptureSyncProcessor extends WorkerHost {
         docsImported = result.documents.length;
       }
 
+      // Com lote enfileirado: job permanece RUNNING até o xml-ingest terminar
+      // (COMPLETED/FAILED). Sem docs: COMPLETED imediato.
+      const batchPending = docsImported > 0;
       await this.prisma.withTenant(tenantId, async (tx) => {
         await tx.captureJob.update({
           where: { id: captureJobId },
           data: {
-            status: 'COMPLETED',
+            status: batchPending ? 'RUNNING' : 'COMPLETED',
             cursorAfter: result.nextNsu,
             docsFound: result.documents.length,
             docsImported,
-            finishedAt: new Date(),
+            finishedAt: batchPending ? null : new Date(),
             errorMessage: null,
           },
         });

@@ -45,7 +45,8 @@ export class XmlIngestProcessor extends WorkerHost {
   }
 
   async process(job: Job<XmlIngestJobData>): Promise<void> {
-    const { tenantId, batchId, clientId, competence, archiveKey } = job.data;
+    const { tenantId, batchId, clientId, competence, archiveKey, captureJobId } =
+      job.data;
 
     let extraction;
     try {
@@ -55,7 +56,7 @@ export class XmlIngestProcessor extends WorkerHost {
       this.logger.warn(
         `xml-ingest payload inválido batchId=${batchId} tenantId=${tenantId}: ${message}`,
       );
-      await this.markBatchFailed(tenantId, batchId, message);
+      await this.markBatchFailed(tenantId, batchId, message, captureJobId);
       await this.progress.publish({
         batchId,
         status: 'FAILED',
@@ -97,7 +98,7 @@ export class XmlIngestProcessor extends WorkerHost {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      await this.markBatchFailed(tenantId, batchId, message);
+      await this.markBatchFailed(tenantId, batchId, message, captureJobId);
       await this.progress.publish({
         batchId,
         status: 'FAILED',
@@ -127,21 +128,28 @@ export class XmlIngestProcessor extends WorkerHost {
         const quotaHit =
           error instanceof ApiException &&
           error.code === ErrorCodes.TENANT_QUOTA_EXCEEDED;
+        const errorSummary = quotaHit
+          ? ErrorCodes.TENANT_QUOTA_EXCEEDED
+          : error instanceof Error
+            ? error.message
+            : String(error);
         await this.prisma.withTenant(tenantId, async (tx) => {
           await tx.xmlBatch.update({
             where: { id: batchId },
             data: {
               status: 'FAILED',
-              errorSummary: quotaHit
-                ? ErrorCodes.TENANT_QUOTA_EXCEEDED
-                : error instanceof Error
-                  ? error.message
-                  : String(error),
+              errorSummary,
               totalFiles: 0,
               finishedAt: new Date(),
             },
           });
         });
+        await this.syncLinkedCaptureJob(
+          tenantId,
+          captureJobId,
+          'FAILED',
+          errorSummary,
+        );
         await this.progress.publish({
           batchId,
           status: 'FAILED',
@@ -226,16 +234,23 @@ export class XmlIngestProcessor extends WorkerHost {
 
     // Status intermediário: rtc-audit conclui o lote (ou dedupe já auditado).
     if (failed === files.length) {
+      const errorSummary = errors.slice(0, 20).join('\n');
       await this.prisma.withTenant(tenantId, async (tx) => {
         await tx.xmlBatch.update({
           where: { id: batchId },
           data: {
             status: 'FAILED',
             finishedAt: new Date(),
-            errorSummary: errors.slice(0, 20).join('\n'),
+            errorSummary,
           },
         });
       });
+      await this.syncLinkedCaptureJob(
+        tenantId,
+        captureJobId,
+        'FAILED',
+        errorSummary,
+      );
       await this.progress.publish({
         batchId,
         status: 'FAILED',
@@ -245,7 +260,10 @@ export class XmlIngestProcessor extends WorkerHost {
         percent: 100,
       });
     } else {
-      await this.markDedupedBatchProgress(tenantId, batchId);
+      // Ingest OK: capture_job COMPLETED agora (lote pode seguir PROCESSING no rtc-audit).
+      // Se o lote já fechar aqui (dedupe auditado), markDedupedBatchProgress reforça.
+      await this.syncLinkedCaptureJob(tenantId, captureJobId, 'COMPLETED');
+      await this.markDedupedBatchProgress(tenantId, batchId, captureJobId);
     }
   }
 
@@ -401,11 +419,13 @@ export class XmlIngestProcessor extends WorkerHost {
    * Marca o lote como FAILED sem tocar em `source`.
    * Se o lote não existir no tenant (RLS / apagado / tenant divergente),
    * engole o erro de update para falha controlada do job.
+   * Quando veio de captura, espelha FAILED no `capture_job` (R3-B1).
    */
   private async markBatchFailed(
     tenantId: string,
     batchId: string,
     errorSummary: string,
+    captureJobId?: string,
   ): Promise<void> {
     try {
       await this.prisma.withTenant(tenantId, async (tx) => {
@@ -417,17 +437,24 @@ export class XmlIngestProcessor extends WorkerHost {
           this.logger.warn(
             `xml-ingest lote ausente no tenant batchId=${batchId} tenantId=${tenantId}`,
           );
-          return;
+        } else {
+          await tx.xmlBatch.update({
+            where: { id: batchId },
+            data: {
+              status: 'FAILED',
+              errorSummary,
+              finishedAt: new Date(),
+            },
+          });
         }
-        await tx.xmlBatch.update({
-          where: { id: batchId },
-          data: {
-            status: 'FAILED',
-            errorSummary,
-            finishedAt: new Date(),
-          },
-        });
       });
+      // Sempre espelha FAILED no capture_job (mesmo se o lote sumiu / RLS).
+      await this.syncLinkedCaptureJob(
+        tenantId,
+        captureJobId,
+        'FAILED',
+        errorSummary,
+      );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.warn(
@@ -436,9 +463,43 @@ export class XmlIngestProcessor extends WorkerHost {
     }
   }
 
+  /**
+   * Espelha o status terminal do lote no capture_job vinculado (R3-B1).
+   * Evita capture_job COMPLETED com lote FAILED.
+   */
+  private async syncLinkedCaptureJob(
+    tenantId: string,
+    captureJobId: string | undefined,
+    status: 'COMPLETED' | 'FAILED',
+    errorMessage?: string | null,
+  ): Promise<void> {
+    if (!captureJobId) return;
+    try {
+      await this.prisma.withTenant(tenantId, async (tx) => {
+        await tx.captureJob.update({
+          where: { id: captureJobId },
+          data: {
+            status,
+            errorMessage:
+              status === 'FAILED'
+                ? (errorMessage ?? 'batch_failed').slice(0, 500)
+                : null,
+            finishedAt: new Date(),
+          },
+        });
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `xml-ingest falha ao sincronizar captureJobId=${captureJobId}: ${message}`,
+      );
+    }
+  }
+
   private async markDedupedBatchProgress(
     tenantId: string,
     batchId: string,
+    captureJobId?: string,
   ): Promise<void> {
     const snapshot = await this.prisma.withTenant(tenantId, async (tx) => {
       const batch = await tx.xmlBatch.findFirst({
@@ -467,6 +528,22 @@ export class XmlIngestProcessor extends WorkerHost {
     });
 
     if (!snapshot) return;
+
+    // PARTIAL_ERROR / COMPLETED do lote → capture_job COMPLETED (import concluído).
+    if (
+      snapshot.status === 'COMPLETED' ||
+      snapshot.status === 'PARTIAL_ERROR'
+    ) {
+      await this.syncLinkedCaptureJob(tenantId, captureJobId, 'COMPLETED');
+    } else if (snapshot.status === 'FAILED') {
+      await this.syncLinkedCaptureJob(
+        tenantId,
+        captureJobId,
+        'FAILED',
+        snapshot.errorSummary,
+      );
+    }
+
     await this.progress.publish({
       batchId,
       status: snapshot.status,
