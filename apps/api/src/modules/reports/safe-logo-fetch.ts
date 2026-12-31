@@ -8,6 +8,14 @@ import {
   type RequestInit as UndiciRequestInit,
 } from 'undici';
 
+import {
+  isBlockedIp,
+  stripIpv6Brackets,
+} from '../../common/network/ssrf-ip-filter';
+
+/** Reexportados para #68 / consumidores que importavam do módulo do logo. */
+export { isBlockedIp, stripIpv6Brackets } from '../../common/network/ssrf-ip-filter';
+
 export const LOGO_MAX_BYTES = 2_000_000;
 export const LOGO_FETCH_TIMEOUT_MS = 3_000;
 
@@ -225,14 +233,6 @@ export function createPinnedConnectLookup(
   };
 }
 
-/** Remove colchetes de hostname IPv6 literal (`[::1]` → `::1`). */
-export function stripIpv6Brackets(hostname: string): string {
-  if (hostname.startsWith('[') && hostname.endsWith(']')) {
-    return hostname.slice(1, -1);
-  }
-  return hostname;
-}
-
 function extractFamilyHint(options: unknown): number {
   if (typeof options === 'number') return options;
   if (options && typeof options === 'object' && 'family' in options) {
@@ -324,112 +324,4 @@ async function readBodyWithLimit(
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf.byteLength > maxBytes) return null;
   return buf;
-}
-
-/** Exportado para testes unitários. */
-export function isBlockedIp(address: string): boolean {
-  const ip = normalizeIp(stripIpv6Brackets(address));
-  if (!ip) return true;
-
-  if (ip.includes(':')) {
-    return isBlockedIpv6(ip);
-  }
-  return isBlockedIpv4(ip);
-}
-
-function normalizeIp(address: string): string {
-  const trimmed = address.trim().toLowerCase();
-  if (!trimmed) return '';
-  const withoutZone = trimmed.split('%')[0] ?? trimmed;
-  return withoutZone;
-}
-
-function isBlockedIpv4(ip: string): boolean {
-  const parts = ip.split('.').map((p) => Number(p));
-  if (
-    parts.length !== 4 ||
-    parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)
-  ) {
-    return true;
-  }
-  const [a, b] = parts as [number, number, number, number];
-
-  if (a === 0) return true;
-  if (a === 10) return true;
-  if (a === 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a === 192 && b === 0) return true;
-  if (a === 198 && (b === 18 || b === 19 || b === 51)) return true;
-  if (a === 203 && b === 0) return true;
-  if (a >= 224) return true;
-
-  return false;
-}
-
-function isBlockedIpv6(ip: string): boolean {
-  const mapped = extractIpv4FromMappedIpv6(ip);
-  if (mapped) {
-    return isBlockedIpv4(mapped);
-  }
-
-  if (ip === '::1') return true;
-  if (ip === '::' || ip === '0:0:0:0:0:0:0:0') return true;
-
-  const expanded = expandIpv6(ip);
-  if (!expanded) return true;
-  const first = expanded[0] ?? 0;
-  const second = expanded[1] ?? 0;
-
-  if ((first & 0xffc0) === 0xfe80) return true;
-  if ((first & 0xfe00) === 0xfc00) return true;
-  if ((first & 0xff00) === 0xff00) return true;
-  if (first === 0x2001 && second === 0x0db8) return true;
-
-  return false;
-}
-
-function extractIpv4FromMappedIpv6(ip: string): string | null {
-  const dotted = ip.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i);
-  if (dotted?.[1]) return dotted[1];
-
-  const hex = ip.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
-  if (hex?.[1] && hex[2]) {
-    const hi = Number.parseInt(hex[1], 16);
-    const lo = Number.parseInt(hex[2], 16);
-    if (!Number.isFinite(hi) || !Number.isFinite(lo)) return null;
-    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
-  }
-
-  const compat = ip.match(/^::(\d{1,3}(?:\.\d{1,3}){3})$/);
-  if (compat?.[1]) return compat[1];
-
-  return null;
-}
-
-function expandIpv6(ip: string): number[] | null {
-  const lower = ip.toLowerCase();
-  if (lower.includes('.')) {
-    return null;
-  }
-  const halves = lower.split('::');
-  if (halves.length > 2) return null;
-  const left = halves[0] ? halves[0].split(':').filter(Boolean) : [];
-  const right =
-    halves.length === 2 && halves[1]
-      ? halves[1].split(':').filter(Boolean)
-      : [];
-  if (left.length + right.length > 8) return null;
-  const missing = 8 - (left.length + right.length);
-  const full = [
-    ...left,
-    ...Array.from({ length: halves.length === 2 ? missing : 0 }, () => '0'),
-    ...right,
-  ];
-  if (full.length !== 8) return null;
-  const nums = full.map((h) => Number.parseInt(h || '0', 16));
-  if (nums.some((n) => !Number.isFinite(n) || n < 0 || n > 0xffff)) return null;
-  return nums;
 }

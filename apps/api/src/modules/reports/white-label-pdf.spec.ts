@@ -43,6 +43,29 @@ describe('renderWhiteLabelPdf', () => {
     expect(result.buffer.toString('latin1')).toContain('/Subtype /Image');
   });
 
+  it('CA-47.26 — logo bloqueado pelo SSRF: PDF sem logo, com CRC e version id', async () => {
+    const ruleId = 'cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const result = await renderWhiteLabelPdfDetailed({
+      title: 'Relatório sem logo',
+      tenantName: 'Escritório Demo',
+      // Forma IPv6 mapped expandida bloqueada pelo filtro #47.
+      logoUrl: 'https://[0:0:0:0:0:ffff:7f00:1]/evil.png',
+      primaryColorHex: '#0F766E',
+      fiscalRuleVersionId: ruleId,
+      competence: '2026-12',
+      kpis: [{ label: 'Itens', value: '1' }],
+      bodyLines: ['conteudo salvo'],
+      singlePage: true,
+    });
+
+    expect(result.buffer.subarray(0, 4).toString('utf8')).toBe('%PDF');
+    const extracted = extractPdfText(result.buffer);
+    expect(extracted).toContain(`fiscal_rule_version_id: ${ruleId}`);
+    expect(countDisclaimerOccurrences(result.buffer)).toBeGreaterThanOrEqual(1);
+    // Sem logo embutido (fetch SSRF devolveu null).
+    expect(result.buffer.toString('latin1')).not.toContain('/Subtype /Image');
+  });
+
   it('repete o rodapé uma única vez em cada página quando há múltiplas páginas', async () => {
     const ruleId = 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee';
     const longLines = Array.from({ length: 80 }, (_, i) =>
