@@ -90,7 +90,11 @@ export interface LoginTenantRequest {
 // GET /api/auth/me — Response
 export interface AuthMeResponse {
   user: { id: string; name: string; email: string; role: TenantRole; crcNumber?: string; totpEnabled: boolean };
-  tenant: { id: string; name: string; cnpj: string; status: TenantStatus; openQueueEnabled: boolean; planCode: string };
+  tenant: {
+    id: string; name: string; cnpj: string; status: TenantStatus;
+    openQueueEnabled: boolean; planCode: string;
+    accessLevel: 'FULL' | 'READ_ONLY' | 'BLOCKED';
+  };
   quotas: { clientsUsed: number; clientsMax: number; xmlsMonthUsed: number; xmlsMonthMax: number; aiCreditsUsed: number; aiCreditsMax: number };
   impersonation?: { id: string; platformUserName: string; mode: 'READ_ONLY' | 'DIAGNOSTIC_RETRY'; expiresAt: string; reason: string };
 }
@@ -104,8 +108,29 @@ export interface AuthMeResponse {
 | `GET` | `/api/tenants/users` | `TENANT_OWNER` | Lista membros e convites pendentes. |
 | `POST` | `/api/tenants/users/invite` | `TENANT_OWNER` | Envia convite por e-mail (token 48h) com role. |
 | `PATCH` | `/api/tenants/settings` | `TENANT_OWNER` | Altera `openQueueEnabled`, logo white-label e cor primária. |
-| `GET` | `/api/tenants/billing` | `TENANT_OWNER` | Plano atual, faturas Asaas, consumo vs. cota. |
-| `POST` | `/api/tenants/billing/checkout` | `TENANT_OWNER` | Inicia upgrade/assinatura via Asaas (Pix/Boleto/Cartão). |
+| `GET` | `/api/tenants/billing` | `TENANT_OWNER` | Plano, limites efetivos, cotas do mês (`America/Sao_Paulo`), faturas Asaas (`nfseUrl`), planos ativos. |
+| `POST` | `/api/tenants/billing/checkout` | `TENANT_OWNER` | Cria/atualiza assinatura Asaas (`PIX`/`BOLETO`/`CREDIT_CARD`). Mesmo plano `ACTIVE` → 409 `SUBSCRIPTION_ALREADY_ACTIVE`. |
+| `POST` | `/api/billing/asaas/webhook` | público (header `asaas-access-token`) | Webhook Asaas; token em tempo constante; 200 após dedupe; processamento assíncrono. |
+
+```typescript
+// GET /api/tenants/billing → 200
+export interface BillingResponse {
+  plan: { code: string; name: string; priceCents: number; maxClients: number; maxXmlsMonth: number; maxAiCredits: number };
+  effectiveLimits: { maxClients: number; maxXmlsMonth: number; maxAiCredits: number; overridden: boolean };
+  tenantStatus: TenantStatus;
+  trialEndsAt: string | null;
+  subscription: { status: 'ACTIVE'|'OVERDUE'|'TRIAL'|'CANCELED'; currentPeriodEnd: string | null } | null;
+  quotas: AuthMeResponse['quotas'];
+  invoices: Array<{ id: string; status: string; valueCents: number; dueDate: string; invoiceUrl: string | null; nfseUrl: string | null }>;
+  availablePlans: Array<{ code: string; name: string; priceCents: number; maxClients: number; maxXmlsMonth: number; maxAiCredits: number }>;
+}
+// POST /api/tenants/billing/checkout { planCode, billingType } → 200 { invoiceUrl, asaasSubId }
+```
+
+**Status do tenant (política `TenantAccessPolicy`):**
+- `FULL`: `ACTIVE`, `TRIAL` vigente, `CANCELED` com `current_period_end` futuro.
+- `READ_ONLY` (`PAST_DUE` / trial expirado): leituras OK; escritas → 403 `TENANT_PAST_DUE`; OWNER mantém billing/checkout.
+- `BLOCKED` (`SUSPENDED` / `CANCELED` sem período): 403 `TENANT_ACCESS_DENIED`; OWNER mantém `/api/auth/me`, billing, checkout e logout.
 
 ### 2.3 Estabelecimentos (CNPJs) e Atribuições (`/api/clients/*`)
 

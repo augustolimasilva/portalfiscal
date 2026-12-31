@@ -11,6 +11,7 @@ import { ApiException } from '../../common/errors/api.exception';
 import { ClientScopeGuard } from '../../common/guards/client-scope.guard';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
+import { QuotaService } from '../billing/quota.service';
 
 @Injectable()
 export class ClientsService {
@@ -18,6 +19,7 @@ export class ClientsService {
     private readonly prisma: PrismaService,
     private readonly clientScope: ClientScopeGuard,
     private readonly auditLog: AuditLogService,
+    private readonly quotas: QuotaService,
   ) {}
 
   async list(
@@ -74,7 +76,7 @@ export class ClientsService {
     return this.prisma.withTenant(user.tenantId, async (tx) => {
       const tenant = await tx.tenant.findUnique({
         where: { id: user.tenantId },
-        include: { plan: true },
+        select: { id: true },
       });
       if (!tenant) {
         throw new ApiException(
@@ -84,16 +86,7 @@ export class ClientsService {
         );
       }
 
-      const used = await tx.client.count({
-        where: { tenantId: user.tenantId, active: true },
-      });
-      if (used >= tenant.plan.maxClients) {
-        throw new ApiException(
-          ErrorCodes.TENANT_QUOTA_EXCEEDED,
-          'Cota de estabelecimentos do plano atingida',
-          HttpStatus.PAYMENT_REQUIRED,
-        );
-      }
+      await this.quotas.assertClientQuotaAvailable(tx, user.tenantId);
 
       const created = await tx.client.create({
         data: {

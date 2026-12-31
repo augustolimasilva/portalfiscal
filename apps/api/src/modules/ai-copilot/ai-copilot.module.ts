@@ -1,6 +1,7 @@
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 
+import { BillingModule } from '../billing/billing.module';
 import { AiCachePlatformService } from './ai-cache-platform.service';
 import { AiCopilotController } from './ai-copilot.controller';
 import { AiCopilotService } from './ai-copilot.service';
@@ -14,6 +15,7 @@ import { AiClassifyWorker } from './workers/ai-classify.worker';
 
 @Module({
   imports: [
+    BillingModule,
     BullModule.registerQueue({
       name: 'ai-classify',
       defaultJobOptions: {

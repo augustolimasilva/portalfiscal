@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 
 import { CryptoModule } from '../../common/crypto/crypto.module';
 import { AuditLogModule } from '../audit-log/audit-log.module';
+import { BillingModule } from '../billing/billing.module';
 import { CaptureAdapterRegistry } from '../ingestion/adapters/capture-adapter.registry';
 import { IngestionModule } from '../ingestion/ingestion.module';
 import { CaptureSyncProcessor } from './capture-sync.processor';
@@ -13,6 +14,7 @@ import { IntegrationsService } from './integrations.service';
   imports: [
     CryptoModule,
     AuditLogModule,
+    BillingModule,
     IngestionModule,
     BullModule.registerQueue(
       {

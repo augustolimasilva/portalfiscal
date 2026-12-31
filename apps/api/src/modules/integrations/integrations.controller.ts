@@ -24,6 +24,7 @@ import {
 import { Roles } from '../../common/decorators/roles.decorator';
 import { ApiException } from '../../common/errors/api.exception';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { TenantAccessGuard } from '../../common/guards/tenant-access.guard';
 import { TenantAuthGuard } from '../../common/guards/tenant-auth.guard';
 import {
   getRequestIp,
@@ -33,7 +34,7 @@ import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { IntegrationsService } from './integrations.service';
 
 @Controller('integrations')
-@UseGuards(TenantAuthGuard, RolesGuard)
+@UseGuards(TenantAuthGuard, TenantAccessGuard, RolesGuard)
 export class IntegrationsController {
   constructor(private readonly integrations: IntegrationsService) {}
 

@@ -4,12 +4,15 @@ import type { Job, Queue } from 'bullmq';
 import AdmZip from 'adm-zip';
 import { randomUUID } from 'node:crypto';
 
+import { ApiException } from '../../common/errors/api.exception';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { QuotaService } from '../billing/quota.service';
 import { CaptureAdapterRegistry } from '../ingestion/adapters/capture-adapter.registry';
 import type { CaptureProvider } from '../ingestion/adapters/xml-capture.adapter';
 import type { XmlIngestJobData } from '../ingestion/ingestion.service';
 import { StorageService } from '../ingestion/storage.service';
+import { ErrorCodes } from '@saas-fiscal/shared';
 
 export type CaptureSyncJobData = {
   tenantId: string;
@@ -30,6 +33,7 @@ export class CaptureSyncProcessor extends WorkerHost {
     private readonly crypto: CryptoService,
     private readonly storage: StorageService,
     private readonly adapters: CaptureAdapterRegistry,
+    private readonly quotas: QuotaService,
     @InjectQueue('xml-ingest') private readonly ingestQueue: Queue,
   ) {
     super();
@@ -136,27 +140,47 @@ export class CaptureSyncProcessor extends WorkerHost {
           'application/zip',
         );
 
-        await this.prisma.withTenant(tenantId, async (tx) => {
-          await tx.xmlBatch.create({
-            data: {
-              id: batchId,
+        try {
+          await this.prisma.withTenant(tenantId, async (tx) => {
+            await this.quotas.reserveXmlQuota(
+              tx,
               tenantId,
-              clientId: resolvedClientId,
-              source: credential.provider as
-                | 'SIEG'
-                | 'QIVE'
-                | 'FOCUS_NFE'
-                | 'NUVEM_FISCAL',
-              status: 'QUEUED',
-              competence,
-              totalFiles: result.documents.length,
-              processedFiles: 0,
-              failedFiles: 0,
-              r2ArchiveKey: archiveKey,
-              uploadedBy: null,
-            },
+              result.documents.length,
+            );
+            await tx.xmlBatch.create({
+              data: {
+                id: batchId,
+                tenantId,
+                clientId: resolvedClientId,
+                source: credential.provider as
+                  | 'SIEG'
+                  | 'QIVE'
+                  | 'FOCUS_NFE'
+                  | 'NUVEM_FISCAL',
+                status: 'QUEUED',
+                competence,
+                totalFiles: result.documents.length,
+                processedFiles: 0,
+                failedFiles: 0,
+                r2ArchiveKey: archiveKey,
+                uploadedBy: null,
+              },
+            });
           });
-        });
+        } catch (error) {
+          if (
+            error instanceof ApiException &&
+            error.code === ErrorCodes.TENANT_QUOTA_EXCEEDED
+          ) {
+            await this.failJob(
+              tenantId,
+              captureJobId,
+              ErrorCodes.TENANT_QUOTA_EXCEEDED,
+            );
+            return;
+          }
+          throw error;
+        }
 
         await this.ingestQueue.add(
           'ingest',

@@ -679,4 +679,77 @@ describe('PostgreSQL RLS isolation', () => {
       [auditAId, auditBId, auditGlobalId].sort(),
     );
   });
+
+  it('CA-69.24 — app_user não altera tenants.status/plan_id; billing_webhook_events é só platform', async () => {
+    await expect(
+      withTenantTransaction(app, tenantAId, async (tx) => {
+        await tx.$executeRaw`
+          UPDATE tenants SET status = 'SUSPENDED' WHERE id = CAST(${tenantAId} AS uuid)
+        `;
+      }),
+    ).rejects.toSatisfy(isPermissionDenied);
+
+    await expect(
+      withTenantTransaction(app, tenantAId, async (tx) => {
+        await tx.$executeRaw`
+          UPDATE tenants SET plan_id = CAST(${planBId} AS uuid) WHERE id = CAST(${tenantAId} AS uuid)
+        `;
+      }),
+    ).rejects.toSatisfy(isPermissionDenied);
+
+    await expect(app.billingWebhookEvent.findMany()).rejects.toSatisfy(
+      isPermissionDenied,
+    );
+
+    const eventId = randomUUID();
+    const created = await platform.billingWebhookEvent.create({
+      data: {
+        id: eventId,
+        asaasEventId: `evt-rls-${eventId.slice(0, 8)}`,
+        eventType: 'PAYMENT_CONFIRMED',
+        payloadJson: { id: 'x' },
+        status: 'RECEIVED',
+      },
+    });
+    expect(created.id).toBe(eventId);
+    await platform.billingWebhookEvent.deleteMany({ where: { id: eventId } }).catch(async () => {
+      // platform_user não tem DELETE — limpa via admin
+      await admin.billingWebhookEvent.deleteMany({ where: { id: eventId } });
+    });
+  });
+
+  it('CA-69.52 — assinaturas isoladas entre tenants sob RLS', async () => {
+    const subA = await admin.subscription.create({
+      data: {
+        tenantId: tenantAId,
+        planId,
+        status: 'ACTIVE',
+        asaasCustomerId: `cus-a-${tenantAId.slice(0, 8)}`,
+        asaasSubId: `sub-a-${tenantAId.slice(0, 8)}`,
+      },
+    });
+    const subB = await admin.subscription.create({
+      data: {
+        tenantId: tenantBId,
+        planId: planBId,
+        status: 'ACTIVE',
+        asaasCustomerId: `cus-b-${tenantBId.slice(0, 8)}`,
+        asaasSubId: `sub-b-${tenantBId.slice(0, 8)}`,
+      },
+    });
+
+    const seenA = await withTenantTransaction(app, tenantAId, async (tx) => {
+      return tx.subscription.findMany({ where: { tenantId: tenantAId } });
+    });
+    expect(seenA.map((s) => s.id)).toEqual([subA.id]);
+
+    const seenB = await withTenantTransaction(app, tenantBId, async (tx) => {
+      return tx.subscription.findMany();
+    });
+    expect(seenB.map((s) => s.id)).toEqual([subB.id]);
+
+    await admin.subscription.deleteMany({
+      where: { id: { in: [subA.id, subB.id] } },
+    });
+  });
 });

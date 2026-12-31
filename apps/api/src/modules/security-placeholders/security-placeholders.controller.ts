@@ -5,6 +5,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { ApiException } from '../../common/errors/api.exception';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { TenantAccessGuard } from '../../common/guards/tenant-access.guard';
 import { TenantAuthGuard } from '../../common/guards/tenant-auth.guard';
 
 /**
@@ -12,7 +13,7 @@ import { TenantAuthGuard } from '../../common/guards/tenant-auth.guard';
  * (API Keys / Webhooks). Garante 403 para FISCAL_ANALYST e VIEWER.
  */
 @Controller()
-@UseGuards(TenantAuthGuard, RolesGuard)
+@UseGuards(TenantAuthGuard, TenantAccessGuard, RolesGuard)
 export class SecurityPlaceholdersController {
   private asTenant(user: TenantAuthContext): void {
     if (user.realm !== 'tenant') {

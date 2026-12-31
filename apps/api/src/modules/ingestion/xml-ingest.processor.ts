@@ -1,9 +1,12 @@
 import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Prisma } from '@saas-fiscal/database';
+import { ErrorCodes } from '@saas-fiscal/shared';
 import type { Job, Queue } from 'bullmq';
 
+import { ApiException } from '../../common/errors/api.exception';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { QuotaService } from '../billing/quota.service';
 import { FiscalEngineService } from '../fiscal-engine/fiscal-engine.service';
 import { BatchProgressService } from './batch-progress.service';
 import type { RtcAuditJobData } from './ingestion.service';
@@ -34,6 +37,7 @@ export class XmlIngestProcessor extends WorkerHost {
     private readonly storage: StorageService,
     private readonly engine: FiscalEngineService,
     private readonly progress: BatchProgressService,
+    private readonly quotas: QuotaService,
     @InjectQueue('rtc-audit') private readonly auditQueue: Queue,
   ) {
     super();
@@ -104,12 +108,54 @@ export class XmlIngestProcessor extends WorkerHost {
       throw error;
     }
 
-    await this.prisma.withTenant(tenantId, async (tx) => {
-      await tx.xmlBatch.update({
-        where: { id: batchId },
-        data: { totalFiles: files.length },
+    // ZIP: reserva cota após extração; se estourar, FAILED sem consumir cota.
+    if (source !== 'UPLOAD_XML') {
+      try {
+        await this.prisma.withTenant(tenantId, async (tx) => {
+          await this.quotas.reserveXmlQuota(tx, tenantId, files.length);
+          await tx.xmlBatch.update({
+            where: { id: batchId },
+            data: { totalFiles: files.length },
+          });
+        });
+      } catch (error) {
+        const quotaHit =
+          error instanceof ApiException &&
+          error.code === ErrorCodes.TENANT_QUOTA_EXCEEDED;
+        await this.prisma.withTenant(tenantId, async (tx) => {
+          await tx.xmlBatch.update({
+            where: { id: batchId },
+            data: {
+              status: 'FAILED',
+              errorSummary: quotaHit
+                ? ErrorCodes.TENANT_QUOTA_EXCEEDED
+                : error instanceof Error
+                  ? error.message
+                  : String(error),
+              totalFiles: 0,
+              finishedAt: new Date(),
+            },
+          });
+        });
+        await this.progress.publish({
+          batchId,
+          status: 'FAILED',
+          processedFiles: 0,
+          totalFiles: 0,
+          failedFiles: 0,
+          percent: 100,
+        });
+        if (quotaHit) return;
+        throw error;
+      }
+    } else {
+      await this.prisma.withTenant(tenantId, async (tx) => {
+        await tx.xmlBatch.update({
+          where: { id: batchId },
+          data: { totalFiles: files.length },
+        });
       });
-    });
+    }
 
     const client = await this.prisma.withTenant(tenantId, async (tx) => {
       return tx.client.findFirst({

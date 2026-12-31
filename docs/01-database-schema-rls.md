@@ -9,7 +9,7 @@ Este documento define o schema relacional completo da **v1** do **SaaS Fiscal IB
 O banco separa fisicamente duas camadas:
 
 1. **Camada de Plataforma (sem `tenant_id` obrigatório, isolada do app do escritório):**
-   - `platform_users`, `plans`, `fiscal_rule_versions`, `fiscal_catalog_tables`, `ai_classification_cache`, `crm_leads`, `crm_notes`, `support_impersonations`.
+   - `platform_users`, `plans`, `fiscal_rule_versions`, `fiscal_catalog_tables`, `ai_classification_cache`, `crm_leads`, `crm_notes`, `support_impersonations`, `billing_webhook_events`.
 2. **Camada Operacional Multi-Tenant (`tenant_id UUID NOT NULL` + RLS forçado):**
    - `tenants`, `tenant_users`, `subscriptions`, `clients`, `client_assignments`, `client_product_catalog`, `xml_batches`, `invoices`, `invoice_items`, `fiscal_findings`, `reconciliation_runs`, `pricing_simulations`, `simples_simulations`, `reports`, `ai_usage_logs`, `integration_credentials`, `capture_jobs`, `notification_messages`, `api_keys`, `webhook_endpoints`, `webhook_deliveries`.
 3. **Trilha Imutável (append-only + RLS):**
@@ -447,22 +447,51 @@ model TenantUser {
 }
 
 model Subscription {
-  id                String   @id @default(uuid()) @db.Uuid
-  tenantId          String   @map("tenant_id") @db.Uuid
-  planId            String   @map("plan_id") @db.Uuid
-  asaasCustomerId   String?  @map("asaas_customer_id")
-  asaasSubId        String?  @unique @map("asaas_sub_id")
-  status            String   // ACTIVE | OVERDUE | TRIAL | CANCELED
-  currentPeriodEnd  DateTime? @map("current_period_end")
-  overrideLimitsJson Json?   @map("override_limits_json")
-  createdAt         DateTime @default(now()) @map("created_at")
-  updatedAt         DateTime @updatedAt @map("updated_at")
+  id                     String    @id @default(uuid()) @db.Uuid
+  tenantId               String    @map("tenant_id") @db.Uuid
+  planId                 String    @map("plan_id") @db.Uuid
+  asaasCustomerId        String?   @map("asaas_customer_id")
+  asaasSubId             String?   @unique @map("asaas_sub_id")
+  status                 String // ACTIVE | OVERDUE | TRIAL | CANCELED
+  currentPeriodEnd       DateTime? @map("current_period_end")
+  overrideLimitsJson     Json?     @map("override_limits_json")
+  pendingPlanId          String?   @map("pending_plan_id") @db.Uuid
+  pendingPlanRequestedAt DateTime? @map("pending_plan_requested_at")
+  lastEventAt            DateTime? @map("last_event_at")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
 
-  tenant            Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  plan              Plan     @relation(fields: [planId], references: [id])
+  tenant      Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  plan        Plan   @relation(fields: [planId], references: [id])
+  pendingPlan Plan?  @relation("SubscriptionPendingPlan", fields: [pendingPlanId], references: [id])
 
   @@index([tenantId, status])
+  @@index([asaasCustomerId])
   @@map("subscriptions")
+}
+
+/// Eventos Asaas: tabela de plataforma (sem RLS; sem GRANT para app_user).
+/// Idempotência por `asaas_event_id` UNIQUE. Processamento assíncrono via BullMQ.
+model BillingWebhookEvent {
+  id             String               @id @default(uuid()) @db.Uuid
+  asaasEventId   String               @unique @map("asaas_event_id")
+  eventType      String               @map("event_type")
+  asaasSubId     String?              @map("asaas_sub_id")
+  asaasPaymentId String?              @map("asaas_payment_id")
+  subscriptionId String?              @map("subscription_id") @db.Uuid
+  tenantId       String?              @map("tenant_id") @db.Uuid
+  payloadJson    Json                 @map("payload_json")
+  eventCreatedAt DateTime?            @map("event_created_at")
+  status         BillingWebhookStatus @default(RECEIVED) // RECEIVED | PROCESSED | IGNORED | FAILED
+  ignoredReason  String?              @map("ignored_reason")
+  attempts       Int                  @default(0)
+  lastError      String?              @map("last_error")
+  receivedAt     DateTime             @default(now()) @map("received_at")
+  processedAt    DateTime?            @map("processed_at")
+
+  @@index([subscriptionId, status, receivedAt])
+  @@index([status, receivedAt])
+  @@map("billing_webhook_events")
 }
 
 model Client {

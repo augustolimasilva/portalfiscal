@@ -258,24 +258,26 @@ describe('Sprint 2 — Auth hardening, ingestão e Pareto E2E', () => {
         data: { status: 'SUSPENDED' },
       });
 
-      const denied = await request(app.getHttpServer())
-        .post('/api/auth/invites/accept')
-        .send({ token: inviteRes.body.inviteToken, password })
-        .expect(403);
-      expect(denied.body.code).toBe('TENANT_ACCESS_DENIED');
-      const setCookie = denied.headers['set-cookie'];
-      const cookieText = Array.isArray(setCookie)
-        ? setCookie.join(';')
-        : String(setCookie ?? '');
-      expect(cookieText.includes('fp_access=')).toBe(false);
-
-      await admin.tenant.update({
-        where: { id: tenantId },
-        data: { status: 'TRIAL' },
-      });
+      try {
+        const denied = await request(app.getHttpServer())
+          .post('/api/auth/invites/accept')
+          .send({ token: inviteRes.body.inviteToken, password })
+          .expect(403);
+        expect(denied.body.code).toBe('TENANT_ACCESS_DENIED');
+        const setCookie = denied.headers['set-cookie'];
+        const cookieText = Array.isArray(setCookie)
+          ? setCookie.join(';')
+          : String(setCookie ?? '');
+        expect(cookieText.includes('fp_access=')).toBe(false);
+      } finally {
+        await admin.tenant.update({
+          where: { id: tenantId },
+          data: { status: 'TRIAL' },
+        });
+      }
     });
 
-    it('2fa/verify bloqueia tenant CANCELED', async () => {
+    it('2fa/verify: OWNER em CANCELED autentica com sessão restrita', async () => {
       const secret = generateSecret();
       await admin.tenantUser.updateMany({
         where: { tenantId, email: ownerEmail },
@@ -285,40 +287,53 @@ describe('Sprint 2 — Auth hardening, ingestão e Pareto E2E', () => {
         },
       });
 
-      const login = await request(app.getHttpServer())
-        .post('/api/auth/login')
-        .send({ email: ownerEmail, password })
-        .expect(201);
-      expect(login.body.requires2fa).toBe(true);
+      try {
+        const login = await request(app.getHttpServer())
+          .post('/api/auth/login')
+          .send({ email: ownerEmail, password })
+          .expect(201);
+        expect(login.body.requires2fa).toBe(true);
 
-      await admin.tenant.update({
-        where: { id: tenantId },
-        data: { status: 'CANCELED' },
-      });
+        await admin.tenant.update({
+          where: { id: tenantId },
+          data: { status: 'CANCELED' },
+        });
 
-      const denied = await request(app.getHttpServer())
-        .post('/api/auth/2fa/verify')
-        .send({
-          challengeToken: login.body.challengeToken,
-          code: generateSync({ secret }),
-        })
-        .expect(403);
-      expect(denied.body.code).toBe('TENANT_ACCESS_DENIED');
+        const verified = await request(app.getHttpServer())
+          .post('/api/auth/2fa/verify')
+          .send({
+            challengeToken: login.body.challengeToken,
+            code: generateSync({ secret }),
+          })
+          .expect(201);
+        ownerCookies = mergeCookies(ownerCookies, verified);
 
-      await admin.tenant.update({
-        where: { id: tenantId },
-        data: { status: 'TRIAL' },
-      });
-      await admin.tenantUser.updateMany({
-        where: { tenantId, email: ownerEmail },
-        data: { totpEnabled: false, totpSecretEnc: null },
-      });
+        const me = await request(app.getHttpServer())
+          .get('/api/auth/me')
+          .set('Cookie', cookieHeader(ownerCookies))
+          .expect(200);
+        expect(me.body.tenant.accessLevel).toBe('BLOCKED');
 
-      const relogin = await request(app.getHttpServer())
-        .post('/api/auth/login')
-        .send({ email: ownerEmail, password })
-        .expect(201);
-      ownerCookies = mergeCookies(ownerCookies, relogin);
+        await request(app.getHttpServer())
+          .get('/api/clients')
+          .set('Cookie', cookieHeader(ownerCookies))
+          .expect(403);
+      } finally {
+        await admin.tenant.update({
+          where: { id: tenantId },
+          data: { status: 'TRIAL' },
+        });
+        await admin.tenantUser.updateMany({
+          where: { tenantId, email: ownerEmail },
+          data: { totpEnabled: false, totpSecretEnc: null },
+        });
+
+        const relogin = await request(app.getHttpServer())
+          .post('/api/auth/login')
+          .send({ email: ownerEmail, password })
+          .expect(201);
+        ownerCookies = mergeCookies(ownerCookies, relogin);
+      }
     });
 
     it('admin 2fa rejeita replay do mesmo challengeToken (jti)', async () => {

@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { ApiException } from '../../common/errors/api.exception';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { PlanLimitsService } from '../billing/plan-limits.service';
 import { AiCreditsService } from './ai-credits.service';
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -25,7 +26,7 @@ describe('AiCreditsService — PostgreSQL real (app_user)', () => {
     datasources: { db: { url: migrationUrl } },
   });
   const prisma = new PrismaService();
-  const credits = new AiCreditsService(prisma);
+  const credits = new AiCreditsService(prisma, new PlanLimitsService());
 
   const planId = randomUUID();
   const tenantId = randomUUID();

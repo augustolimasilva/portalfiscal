@@ -568,22 +568,46 @@ describe('Sprint 1 security E2E', () => {
     ownerCookies = parseCookies(ownerLogin);
   });
 
-  it('tenant SUSPENDED não autentica no login', async () => {
+  it('tenant SUSPENDED: OWNER autentica com sessão restrita; demais papéis 403', async () => {
     await admin.tenant.update({
       where: { id: tenantId },
       data: { status: 'SUSPENDED' },
     });
 
-    const denied = await request(app.getHttpServer())
-      .post('/api/auth/login')
-      .send({ email: ownerEmail, password })
-      .expect(403);
-    expect(denied.body.code).toBe('TENANT_ACCESS_DENIED');
+    try {
+      const ownerLogin = await request(app.getHttpServer())
+        .post('/api/auth/login')
+        .send({ email: ownerEmail, password })
+        .expect(201);
+      ownerCookies = parseCookies(ownerLogin);
 
-    await admin.tenant.update({
-      where: { id: tenantId },
-      data: { status: 'TRIAL' },
-    });
+      const me = await request(app.getHttpServer())
+        .get('/api/auth/me')
+        .set('Cookie', cookieHeader(ownerCookies))
+        .expect(200);
+      expect(me.body.tenant.accessLevel).toBe('BLOCKED');
+
+      await request(app.getHttpServer())
+        .get('/api/clients')
+        .set('Cookie', cookieHeader(ownerCookies))
+        .expect(403);
+
+      const analystDenied = await request(app.getHttpServer())
+        .post('/api/auth/login')
+        .send({ email: analystEmail, password })
+        .expect(403);
+      expect(analystDenied.body.code).toBe('TENANT_ACCESS_DENIED');
+    } finally {
+      await admin.tenant.update({
+        where: { id: tenantId },
+        data: { status: 'TRIAL' },
+      });
+      const restored = await request(app.getHttpServer())
+        .post('/api/auth/login')
+        .send({ email: ownerEmail, password })
+        .expect(201);
+      ownerCookies = parseCookies(restored);
+    }
   });
 
   it('impersonação expirada deixa de dar acesso ao tenant', async () => {

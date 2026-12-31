@@ -23,6 +23,7 @@ import {
 import { Roles } from '../../common/decorators/roles.decorator';
 import { ApiException } from '../../common/errors/api.exception';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { TenantAccessGuard } from '../../common/guards/tenant-access.guard';
 import { TenantAuthGuard } from '../../common/guards/tenant-auth.guard';
 import {
   getRequestIp,
@@ -36,7 +37,7 @@ import { ParetoService } from './pareto.service';
  * Alias `/api/pareto/*` mantido na transição até o PR de frontend (#42 / #37 web).
  */
 @Controller(['prioridades', 'pareto'])
-@UseGuards(TenantAuthGuard, RolesGuard)
+@UseGuards(TenantAuthGuard, TenantAccessGuard, RolesGuard)
 export class ParetoController {
   constructor(private readonly pareto: ParetoService) {}
 

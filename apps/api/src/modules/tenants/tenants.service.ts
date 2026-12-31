@@ -161,48 +161,4 @@ export class TenantsService {
     });
   }
 
-  async billing(user: TenantAuthContext) {
-    return this.prisma.withTenant(user.tenantId, async (tx) => {
-      const tenant = await tx.tenant.findUnique({
-        where: { id: user.tenantId },
-        include: {
-          plan: true,
-          subscriptions: {
-            orderBy: { createdAt: 'desc' },
-            take: 1,
-          },
-        },
-      });
-      if (!tenant) {
-        throw new ApiException(
-          ErrorCodes.TENANT_NOT_FOUND,
-          'Escritório não encontrado',
-          HttpStatus.NOT_FOUND,
-        );
-      }
-
-      return {
-        plan: {
-          code: tenant.plan.code,
-          name: tenant.plan.name,
-          priceCents: tenant.plan.priceCents,
-          maxClients: tenant.plan.maxClients,
-          maxXmlsMonth: tenant.plan.maxXmlsMonth,
-          maxAiCredits: tenant.plan.maxAiCredits,
-        },
-        subscription: tenant.subscriptions[0] ?? null,
-        status: tenant.status,
-        // Integração Asaas fica para sprint posterior.
-        asaas: { enabled: false },
-      };
-    });
-  }
-
-  async billingCheckout(_user: TenantAuthContext) {
-    throw new ApiException(
-      ErrorCodes.VALIDATION_FAILED,
-      'Checkout Asaas ainda não disponível nesta sprint',
-      HttpStatus.NOT_IMPLEMENTED,
-    );
-  }
 }
