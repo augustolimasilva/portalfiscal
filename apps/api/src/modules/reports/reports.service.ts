@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto';
 import type { TenantAuthContext } from '../../common/auth/auth.types';
 import { ApiException } from '../../common/errors/api.exception';
 import { ClientScopeGuard } from '../../common/guards/client-scope.guard';
+import { PlatformPrismaService } from '../../common/prisma/platform-prisma.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { RagPipelineService } from '../ai-copilot/rag/rag-pipeline.service';
@@ -34,6 +35,7 @@ export class ReportsService {
     private readonly auditLog: AuditLogService,
     private readonly rag: RagPipelineService,
     @InjectQueue('report-pdf') private readonly reportPdfQueue: Queue,
+    private readonly platformPrisma: PlatformPrismaService,
   ) {}
 
   async generate(
@@ -193,6 +195,9 @@ export class ReportsService {
       ]);
       const authorById = new Map(authors.map((a) => [a.id, a]));
       const ruleById = new Map(rules.map((r) => [r.id, r]));
+      const missingAuthorIds = authorIds.filter((id) => !authorById.has(id));
+      const platformAuthorIds =
+        await this.resolvePlatformAuthorIds(missingAuthorIds);
 
       return {
         data: rows.map((r) => {
@@ -213,7 +218,9 @@ export class ReportsService {
               ruleById.get(r.fiscalRuleVersionId),
             ),
             generatedBy: toGeneratedByDto(authorById.get(r.generatedBy), {
-              isPlatformSupport: meta.generatedByKind === 'platform_support',
+              isPlatformSupport:
+                meta.generatedByKind === 'platform_support' ||
+                platformAuthorIds.has(r.generatedBy),
             }),
             createdAt: r.createdAt.toISOString(),
           };
@@ -257,6 +264,10 @@ export class ReportsService {
       report.metadataJson && typeof report.metadataJson === 'object'
         ? (report.metadataJson as Record<string, unknown>)
         : {};
+    const platformAuthorIds =
+      loaded.author == null
+        ? await this.resolvePlatformAuthorIds([report.generatedBy])
+        : new Set<string>();
 
     return {
       id: report.id,
@@ -277,13 +288,31 @@ export class ReportsService {
       fiscalRuleVersionId: report.fiscalRuleVersionId,
       fiscalRuleLabel: formatFiscalRuleLabel(loaded.rule ?? undefined),
       generatedBy: toGeneratedByDto(loaded.author ?? undefined, {
-        isPlatformSupport: metadata.generatedByKind === 'platform_support',
+        isPlatformSupport:
+          metadata.generatedByKind === 'platform_support' ||
+          platformAuthorIds.has(report.generatedBy),
       }),
       meta: {
         fiscalRuleVersionId: report.fiscalRuleVersionId,
         disclaimer: CRC_DISCLAIMER,
       },
     };
+  }
+
+  /**
+   * Existência em lote em `platform_users` (apenas `id`, sem PII).
+   * Usa `platform_user` (BYPASSRLS) só para classificar autores órfãos —
+   * não lê nome/e-mail e não mistura com o tráfego tenant (`app_user`).
+   */
+  private async resolvePlatformAuthorIds(
+    ids: string[],
+  ): Promise<Set<string>> {
+    if (ids.length === 0) return new Set();
+    const rows = await this.platformPrisma.platformUser.findMany({
+      where: { id: { in: ids } },
+      select: { id: true },
+    });
+    return new Set(rows.map((row) => row.id));
   }
 
   async download(

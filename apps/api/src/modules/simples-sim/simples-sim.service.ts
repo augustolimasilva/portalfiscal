@@ -135,6 +135,7 @@ export class SimplesSimService {
         ...meta,
         simplesEngineVersion: simplesVersion.versaoApp,
         regularEngineVersion: regularVersion.versaoApp,
+        engineMode: this.engine.getMode(),
       },
     };
   }

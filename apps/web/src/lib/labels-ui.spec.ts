@@ -90,10 +90,17 @@ describe('labels-ui', () => {
     expect(reportKpiLabel('CBS')).toBe('CBS');
   });
 
-  it('oculta versões mock fora de desenvolvimento', () => {
-    expect(displayEngineVersion('mock-1.0.0')).toBe('Versão oficial');
+  it('oculta versões mock/teste fora de desenvolvimento sem rotular como oficial', () => {
+    expect(displayEngineVersion('mock-1.0.0')).toBe('Versão de teste');
+    expect(
+      displayEngineVersion('rtc-regular-1.2.0', { engineMode: 'mock' }),
+    ).toBe('Versão de teste');
+    expect(
+      displayEngineVersion('1.4.2', { engineMode: 'sandbox' }),
+    ).toBe('Versão de teste');
     expect(displayEngineVersion('rtc-regular-1.2.0')).toBe('rtc-regular-1.2.0');
     expect(displayEngineVersion('sync:boot')).toBe('Atualização automática');
+    expect(displayEngineVersion('mock-1.0.0')).not.toBe('Versão oficial');
   });
 
   it('remove linhas técnicas da prévia de relatório', () => {

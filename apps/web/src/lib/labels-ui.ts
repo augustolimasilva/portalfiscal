@@ -82,14 +82,52 @@ export function reportKpiLabel(label: string): string {
   return label;
 }
 
-/** Versões mock do motor RTC — ocultas fora de desenvolvimento. */
-export function displayEngineVersion(value: string | null | undefined): string {
+export type EngineDisplayContext = {
+  /** Modo do motor / fonte das regras (mock, sandbox, homolog…). */
+  engineMode?: string | null;
+};
+
+function isTestEngineMode(mode: string | null | undefined): boolean {
+  const m = mode?.trim().toLowerCase() ?? '';
+  return (
+    m === 'mock' ||
+    m === 'sandbox' ||
+    m === 'homolog' ||
+    m === 'homologacao' ||
+    m === 'homologação'
+  );
+}
+
+function looksLikeMockVersion(value: string): boolean {
+  return (
+    /^mock([:_-]|$)/i.test(value) || value.toLowerCase().includes('mock-')
+  );
+}
+
+/**
+ * Versões do motor RTC.
+ * Em modo de teste (mock/sandbox/homolog) ou com valor mock: "Versão de teste".
+ * Fora de development, o valor cru `mock-…` nunca é exibido.
+ * Nunca rotula como oficial o que é de teste.
+ */
+export function displayEngineVersion(
+  value: string | null | undefined,
+  ctx?: EngineDisplayContext,
+): string {
   const raw = value?.trim() ?? '';
   if (!raw) return '—';
-  const isMock =
-    /^mock([:_-]|$)/i.test(raw) || raw.toLowerCase().includes('mock-');
-  if (isMock && process.env.NODE_ENV !== 'development') {
-    return 'Versão oficial';
+  const testMode = isTestEngineMode(ctx?.engineMode);
+  const mockValue = looksLikeMockVersion(raw);
+
+  if (process.env.NODE_ENV === 'development' && !testMode) {
+    if (raw.toLowerCase().startsWith('sync:')) {
+      return 'Atualização automática';
+    }
+    return raw;
+  }
+
+  if (testMode || mockValue) {
+    return 'Versão de teste';
   }
   if (raw.toLowerCase().startsWith('sync:')) {
     return 'Atualização automática';

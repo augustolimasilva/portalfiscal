@@ -82,7 +82,7 @@ describe('toGeneratedByDto / formatFiscalRuleLabel', () => {
 });
 
 describe('ReportsService.list — generatedBy via RLS', () => {
-  it('resolve nome/e-mail em tenant_users e Usuário removido para id órfão', async () => {
+  it('resolve nome/e-mail em tenant_users, Equipe de suporte para platform_users e Usuário removido para id órfão', async () => {
     const prisma = {
       withTenant: vi.fn(),
     };
@@ -91,6 +91,16 @@ describe('ReportsService.list — generatedBy via RLS', () => {
     const auditLog = {} as never;
     const rag = {} as never;
     const reportPdfQueue = {} as never;
+    const ORPHAN = '99999999-9999-4999-8999-999999999999';
+    const platformPrisma = {
+      platformUser: {
+        findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
+          where.id.in
+            .filter((id) => id === PLATFORM)
+            .map((id) => ({ id })),
+        ),
+      },
+    };
 
     const rows = [
       {
@@ -116,6 +126,18 @@ describe('ReportsService.list — generatedBy via RLS', () => {
         fiscalRuleVersionId: RULE,
         generatedBy: PLATFORM,
         createdAt: new Date('2026-12-30T13:00:00.000Z'),
+      },
+      {
+        id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+        clientId: CLIENT,
+        competence: '2026-12',
+        type: 'APURACAO_ASSISTIDA_PDF' as const,
+        title: 'Relatório órfão',
+        version: 1,
+        deliveryStatus: 'GENERATED' as const,
+        fiscalRuleVersionId: RULE,
+        generatedBy: ORPHAN,
+        createdAt: new Date('2026-12-30T14:00:00.000Z'),
       },
     ];
 
@@ -169,6 +191,7 @@ describe('ReportsService.list — generatedBy via RLS', () => {
       auditLog,
       rag,
       reportPdfQueue,
+      platformPrisma as never,
     );
 
     const user: TenantAuthContext = {
@@ -189,6 +212,10 @@ describe('ReportsService.list — generatedBy via RLS', () => {
       email: 'ana@escritorio.com',
     });
     expect(result.data[1]?.generatedBy).toEqual({
+      name: 'Equipe de suporte',
+      email: null,
+    });
+    expect(result.data[2]?.generatedBy).toEqual({
       name: 'Usuário removido',
       email: null,
     });
@@ -196,6 +223,8 @@ describe('ReportsService.list — generatedBy via RLS', () => {
     expect(JSON.stringify(result.data)).not.toMatch(
       new RegExp(OWNER.slice(0, 8)),
     );
+    expect(JSON.stringify(result.data)).not.toContain('@fiscospulse');
+    expect(platformPrisma.platformUser.findMany).toHaveBeenCalled();
     expect(prisma.withTenant).toHaveBeenCalled();
   });
 });

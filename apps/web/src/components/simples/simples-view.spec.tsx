@@ -142,6 +142,7 @@ describe('SimplesView (#32)', () => {
         disclaimer: CRC_DISCLAIMER,
         simplesEngineVersion: 'rtc-simples-1.2.0',
         regularEngineVersion: 'rtc-regular-1.2.0',
+        engineMode: 'http',
       },
     });
 
@@ -292,6 +293,7 @@ describe('SimplesView (#32)', () => {
         disclaimer: CRC_DISCLAIMER,
         simplesEngineVersion: 'rtc-simples-1.2.0',
         regularEngineVersion: 'rtc-regular-1.2.0',
+        engineMode: 'http',
       },
     });
 

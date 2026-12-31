@@ -333,7 +333,9 @@ export function SimplesView({ me, initialClientId }: SimplesViewProps) {
                 className="font-mono text-text"
                 data-testid="simples-engine-version"
               >
-                {displayEngineVersion(result.versions.simplesEngineVersion)}
+                {displayEngineVersion(result.versions.simplesEngineVersion, {
+                  engineMode: result.meta.engineMode,
+                })}
               </dd>
             </div>
             <div>
@@ -342,7 +344,9 @@ export function SimplesView({ me, initialClientId }: SimplesViewProps) {
                 className="font-mono text-text"
                 data-testid="regular-engine-version"
               >
-                {displayEngineVersion(result.versions.regularEngineVersion)}
+                {displayEngineVersion(result.versions.regularEngineVersion, {
+                  engineMode: result.meta.engineMode,
+                })}
               </dd>
             </div>
             <div>
@@ -352,7 +356,9 @@ export function SimplesView({ me, initialClientId }: SimplesViewProps) {
                 data-testid="simples-fiscal-rule-version"
               >
                 Regime{' '}
-                {displayEngineVersion(result.versions.regularEngineVersion)}
+                {displayEngineVersion(result.versions.regularEngineVersion, {
+                  engineMode: result.meta.engineMode,
+                })}
               </dd>
             </div>
           </dl>

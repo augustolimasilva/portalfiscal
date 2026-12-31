@@ -114,9 +114,12 @@ describe('LegalBasisPanel (#32)', () => {
 
     renderPanel({ tenantId: 't1' });
 
-    expect(screen.queryByTestId('crc-disclaimer')).not.toBeInTheDocument();
-    expect(screen.getByTestId('legal-basis-panel').className).toMatch(
-      /pb-\[max\(5\.5rem/,
+    expect(screen.getByTestId('legal-basis-crc')).toBeInTheDocument();
+    expect(screen.getByTestId('crc-disclaimer')).toHaveTextContent(
+      CRC_DISCLAIMER,
+    );
+    expect(screen.getByTestId('legal-basis-crc').className).toMatch(
+      /desktop:hidden/,
     );
     expect(screen.getByText('Alíquota de CBS divergente')).toBeInTheDocument();
     expect(screen.queryByText('CBS_RATE_DIVERGENCE')).not.toBeInTheDocument();

@@ -466,6 +466,8 @@ export type SimplesCompareResponse = {
     disclaimer: string;
     simplesEngineVersion: string;
     regularEngineVersion: string;
+    /** mock | http | sandbox | homolog — origem do motor RTC. */
+    engineMode?: string;
   };
 };
 
