@@ -17,10 +17,7 @@ export type HarnessScreen =
   | 'apuracao'
   | 'base-legal';
 
-/**
- * Telas do portal com AppShell (CRC no rodapé via #99).
- * AdminShell ainda não tem CRC na main — bug listado no PR; só overflow.
- */
+/** Telas do portal (AppShell) — CRC via `app-crc-*` (#99). */
 export const APP_SHELL_SCREENS: HarnessScreen[] = [
   'plano',
   'api-keys',
@@ -28,6 +25,9 @@ export const APP_SHELL_SCREENS: HarnessScreen[] = [
   'apuracao',
   'base-legal',
 ];
+
+/** Telas do backoffice (AdminShell) — CRC via `admin-crc-*`. */
+export const ADMIN_SHELL_SCREENS: HarnessScreen[] = ['admin'];
 
 /** Intercepta APIs usadas pelas telas do harness (sem rede externa). */
 export async function mockHarnessApis(page: Page): Promise<void> {
@@ -244,55 +244,71 @@ export async function assertNoHorizontalOverflow(page: Page): Promise<void> {
   expect(overflow.body, 'body overflow-x').toBeLessThanOrEqual(1);
 }
 
+export type CrcShellKind = 'app' | 'admin';
+
 /**
- * CRC do AppShell com painel Base legal fechado.
- * Usa testids do #99 (`app-crc-footer` / `app-crc-disclaimer`).
- * Não cobre painel aberto em 360px — isso está em
- * `apps/web/scripts/ux-viewport-check.mjs` (legal-basis-crc-360).
+ * CRC visível sem sobreposição (painel Base legal fechado no harness).
+ * AppShell: `app-crc-*` (#99). AdminShell: `admin-crc-*`.
+ * Overlay 360px com painel aberto: `ux-viewport-check.mjs` (#99).
  */
-export async function assertCrcVisibleWithoutOverlap(page: Page): Promise<void> {
+export async function assertCrcVisibleWithoutOverlap(
+  page: Page,
+  shell: CrcShellKind = 'app',
+): Promise<void> {
   const snippet = CRC_DISCLAIMER.slice(0, 40);
-  // Preferência: testids do #99; fallback contentinfo/footer com o texto CRC.
+  const disclaimerTestId =
+    shell === 'admin' ? 'admin-crc-disclaimer' : 'app-crc-disclaimer';
+  const footerTestId =
+    shell === 'admin' ? 'admin-crc-footer' : 'app-crc-footer';
+
   const crc = page
-    .getByTestId('app-crc-disclaimer')
-    .or(page.getByTestId('app-crc-footer'))
+    .getByTestId(disclaimerTestId)
+    .or(page.getByTestId(footerTestId))
     .or(page.getByRole('contentinfo').filter({ hasText: snippet }))
     .or(page.locator('footer').filter({ hasText: snippet }))
     .first();
   await expect(crc).toBeVisible({ timeout: 5_000 });
   await expect(crc).toContainText(snippet);
-  // Painel fechado no harness: não deve haver CRC do painel (#99 cobre o aberto).
-  await expect(page.getByTestId('legal-basis-crc')).toHaveCount(0);
+  if (shell === 'app') {
+    await expect(page.getByTestId('legal-basis-crc')).toHaveCount(0);
+  }
 
-  const hit = await page.evaluate((textSnippet) => {
-    const el =
-      document.querySelector('[data-testid="app-crc-disclaimer"]') ??
-      document.querySelector('[data-testid="app-crc-footer"]') ??
-      Array.from(document.querySelectorAll('footer, [role="contentinfo"]')).find(
-        (f) => f.textContent?.includes(textSnippet),
-      ) ??
-      null;
-    if (!el) return { ok: false, reason: 'missing' };
-    el.scrollIntoView({ block: 'center', inline: 'nearest' });
-    const rect = el.getBoundingClientRect();
-    const x = Math.floor(rect.left + rect.width / 2);
-    const y = Math.floor(rect.top + Math.min(rect.height / 2, 12));
-    const top = document.elementFromPoint(x, y);
-    if (!top) return { ok: false, reason: 'no-top', x, y };
-    const inside =
-      el.contains(top) ||
-      top === el ||
-      Boolean(
-        top.closest(
-          '[data-testid="app-crc-disclaimer"], [data-testid="app-crc-footer"], footer, [role="contentinfo"]',
-        ),
-      );
-    return {
-      ok: inside,
-      reason: inside ? 'ok' : top.className || top.tagName,
-      x,
-      y,
-    };
-  }, snippet);
+  const hit = await page.evaluate(
+    ({ textSnippet, disclaimerId, footerId }) => {
+      const el =
+        document.querySelector(`[data-testid="${disclaimerId}"]`) ??
+        document.querySelector(`[data-testid="${footerId}"]`) ??
+        Array.from(
+          document.querySelectorAll('footer, [role="contentinfo"]'),
+        ).find((f) => f.textContent?.includes(textSnippet)) ??
+        null;
+      if (!el) return { ok: false, reason: 'missing' };
+      el.scrollIntoView({ block: 'center', inline: 'nearest' });
+      const rect = el.getBoundingClientRect();
+      const x = Math.floor(rect.left + rect.width / 2);
+      const y = Math.floor(rect.top + Math.min(rect.height / 2, 12));
+      const top = document.elementFromPoint(x, y);
+      if (!top) return { ok: false, reason: 'no-top', x, y };
+      const inside =
+        el.contains(top) ||
+        top === el ||
+        Boolean(
+          top.closest(
+            `[data-testid="${disclaimerId}"], [data-testid="${footerId}"], footer, [role="contentinfo"]`,
+          ),
+        );
+      return {
+        ok: inside,
+        reason: inside ? 'ok' : top.className || top.tagName,
+        x,
+        y,
+      };
+    },
+    {
+      textSnippet: snippet,
+      disclaimerId: disclaimerTestId,
+      footerId: footerTestId,
+    },
+  );
   expect(hit.ok, `CRC coberto por ${hit.reason}`).toBe(true);
 }

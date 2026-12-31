@@ -1,6 +1,7 @@
 import { test } from '@playwright/test';
 
 import {
+  ADMIN_SHELL_SCREENS,
   APP_SHELL_SCREENS,
   THEMES,
   VIEWPORTS,
@@ -43,9 +44,21 @@ test.describe('Sprint 5 — telas UX (#72 / #71)', () => {
               height: viewport.height,
             });
             await openHarness(page, screen, theme);
-            // base-legal: painel fechado no harness. Overlay 360px com painel
-            // aberto: apps/web/scripts/ux-viewport-check.mjs (PR #99).
-            await assertCrcVisibleWithoutOverlap(page);
+            // Overlay 360px com painel aberto: ux-viewport-check.mjs (#99).
+            await assertCrcVisibleWithoutOverlap(page, 'app');
+          });
+        }
+
+        if (ADMIN_SHELL_SCREENS.includes(screen)) {
+          test(`${screen} @ ${viewport.name}/${theme}: CRC visível no AdminShell`, async ({
+            page,
+          }) => {
+            await page.setViewportSize({
+              width: viewport.width,
+              height: viewport.height,
+            });
+            await openHarness(page, screen, theme);
+            await assertCrcVisibleWithoutOverlap(page, 'admin');
           });
         }
       }

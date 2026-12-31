@@ -1,5 +1,6 @@
 'use client';
 
+import { CRC_DISCLAIMER } from '@saas-fiscal/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -141,6 +142,18 @@ export function AdminShell({ me, children }: AdminShellProps) {
           <main className="min-w-0 flex-1 px-3 py-5 laptop:px-6 laptop:py-6">
             {children}
           </main>
+
+          <footer
+            data-testid="admin-crc-footer"
+            className="border-t border-border px-3 py-4 laptop:px-6"
+          >
+            <p
+              data-testid="admin-crc-disclaimer"
+              className="max-w-5xl text-xs leading-relaxed text-text3"
+            >
+              {CRC_DISCLAIMER}
+            </p>
+          </footer>
         </div>
       </div>
 
