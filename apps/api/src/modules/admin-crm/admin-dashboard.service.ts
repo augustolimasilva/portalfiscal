@@ -121,6 +121,7 @@ export class AdminDashboardService {
 
     for (const name of QUEUE_NAMES) {
       const queue = map[name];
+      if (!queue) continue;
       try {
         const [waiting, active, delayed, failed, isPaused] = await Promise.all([
           queue.getWaitingCount(),

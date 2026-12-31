@@ -81,6 +81,7 @@ export class BillingService {
           maxClients: tenant.plan.maxClients,
           maxXmlsMonth: tenant.plan.maxXmlsMonth,
           maxAiCredits: tenant.plan.maxAiCredits,
+          active: tenant.plan.active,
         },
         effectiveLimits,
         tenantStatus: tenant.status,

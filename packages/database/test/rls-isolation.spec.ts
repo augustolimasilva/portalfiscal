@@ -722,6 +722,39 @@ describe('PostgreSQL RLS isolation', () => {
     });
   });
 
+  it('app_user não altera tenants.suspended_* (fora do GRANT UPDATE) — #70', async () => {
+    await expect(
+      withTenantTransaction(app, tenantAId, async (tx) => {
+        await tx.$executeRaw`
+          UPDATE tenants
+          SET suspended_reason = 'MANUAL', suspended_at = NOW()
+          WHERE id = CAST(${tenantAId} AS uuid)
+        `;
+      }),
+    ).rejects.toSatisfy(isPermissionDenied);
+
+    await platform.tenant.update({
+      where: { id: tenantAId },
+      data: {
+        status: 'SUSPENDED',
+        suspendedReason: 'MANUAL',
+        suspendedAt: new Date(),
+      },
+    });
+    const row = await admin.tenant.findUnique({ where: { id: tenantAId } });
+    expect(row?.suspendedReason).toBe('MANUAL');
+
+    await admin.tenant.update({
+      where: { id: tenantAId },
+      data: {
+        status: 'TRIAL',
+        suspendedReason: null,
+        suspendedAt: null,
+        suspendedBy: null,
+      },
+    });
+  });
+
   it('app_user não altera tenants.limit_overrides_json (fora do GRANT UPDATE)', async () => {
     await expect(
       withTenantTransaction(app, tenantAId, async (tx) => {

@@ -145,7 +145,7 @@ export class AdminCrmController {
   ) {
     return this.establishments.listErrors(
       clientId,
-      query as Parameters<AdminEstablishmentsService['listErrors']>[0],
+      query as Parameters<AdminEstablishmentsService['listErrors']>[1],
     );
   }
 

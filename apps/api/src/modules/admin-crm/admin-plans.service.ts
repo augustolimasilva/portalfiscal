@@ -80,7 +80,7 @@ export class AdminPlansService {
           payloadJson: {
             before: null,
             after: this.toPlanItem(created),
-          },
+          } as Prisma.InputJsonValue,
         },
       });
 
@@ -149,7 +149,7 @@ export class AdminPlansService {
           payloadJson: {
             before,
             after: this.toPlanItem(updated),
-          },
+          } as Prisma.InputJsonValue,
         },
       });
 
@@ -197,7 +197,7 @@ export class AdminPlansService {
           payloadJson: {
             before,
             after: this.toPlanItem(updated),
-          },
+          } as Prisma.InputJsonValue,
         },
       });
 

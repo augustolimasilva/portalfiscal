@@ -621,6 +621,7 @@ export class TenantAuthService {
           xmlsMonthMax: limits.maxXmlsMonth,
           aiCreditsUsed: aiCreditsUsed._sum.credits ?? 0,
           aiCreditsMax: limits.maxAiCredits,
+          overridden: limits.overridden,
         },
         impersonation: user.impersonationId
           ? {

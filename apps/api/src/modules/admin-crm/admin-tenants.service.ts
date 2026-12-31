@@ -56,7 +56,9 @@ export class AdminTenantsService {
 
     const now = new Date();
     const data = await Promise.all(
-      tenants.map((tenant) => this.toTenantItem(tenant, now)),
+      tenants.map((tenant) =>
+        this.toTenantItem(this.platformPrisma, tenant, now),
+      ),
     );
 
     return {
@@ -288,12 +290,12 @@ export class AdminTenantsService {
             action: entry.action,
             targetType: 'tenant',
             targetId: tenant.id,
-            payloadJson: entry.payload,
+            payloadJson: entry.payload as Prisma.InputJsonValue,
           },
         });
       }
 
-      return this.toTenantItem(afterTenant, new Date());
+      return this.toTenantItem(tx, afterTenant, new Date());
     });
   }
 
@@ -381,6 +383,7 @@ export class AdminTenantsService {
   }
 
   private async toTenantItem(
+    db: Prisma.TransactionClient,
     tenant: {
       id: string;
       name: string;
@@ -409,19 +412,13 @@ export class AdminTenantsService {
     now: Date,
   ) {
     const effectiveLimits = await this.planLimits.resolveEffectiveLimits(
-      this.platformPrisma,
+      db,
       tenant.id,
     );
-    // resolveEffectiveLimits espera TransactionClient — PlatformPrisma funciona
-    // como client raiz Prisma.
     const [clientsUsed, xmlsMonthUsed, aiCreditsUsed] = await Promise.all([
-      this.quotas.countActiveClients(this.platformPrisma, tenant.id),
-      this.quotas.countXmlsInCurrentMonth(this.platformPrisma, tenant.id, now),
-      this.quotas.countAiCreditsInCurrentMonth(
-        this.platformPrisma,
-        tenant.id,
-        now,
-      ),
+      this.quotas.countActiveClients(db, tenant.id),
+      this.quotas.countXmlsInCurrentMonth(db, tenant.id, now),
+      this.quotas.countAiCreditsInCurrentMonth(db, tenant.id, now),
     ]);
 
     const latest = tenant.subscriptions[0] ?? null;
