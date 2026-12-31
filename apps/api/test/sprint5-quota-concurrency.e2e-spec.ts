@@ -186,6 +186,32 @@ describe('Sprint 5 — concorrência de cota e quotaReserved (#72)', () => {
     return agg._sum.totalFiles ?? 0;
   }
 
+  /** Evita corrida: workers de um teste anterior ainda escrevendo totalFiles. */
+  async function settleAndResetQuota(): Promise<void> {
+    const started = Date.now();
+    while (Date.now() - started < 60_000) {
+      const open = await admin.xmlBatch.count({
+        where: {
+          tenantId,
+          status: { notIn: ['COMPLETED', 'PARTIAL_ERROR', 'FAILED'] },
+        },
+      });
+      if (open === 0) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    await admin.xmlBatch.updateMany({
+      where: { tenantId },
+      data: { totalFiles: 0 },
+    });
+    // Segunda passagem: job que terminou entre o count e o update.
+    await new Promise((r) => setTimeout(r, 200));
+    await admin.xmlBatch.updateMany({
+      where: { tenantId },
+      data: { totalFiles: 0 },
+    });
+    expect(await sumXmlQuota()).toBe(0);
+  }
+
   function accessKey(series: number): string {
     const ak = `35260111222333000181${String(series).padStart(24, '0')}`;
     if (ak.length !== 44) {
@@ -200,10 +226,7 @@ describe('Sprint 5 — concorrência de cota e quotaReserved (#72)', () => {
       where: { id: tenantId },
       data: { limitOverridesJson: { maxXmlsMonth: limit } },
     });
-    await admin.xmlBatch.updateMany({
-      where: { tenantId },
-      data: { totalFiles: 0 },
-    });
+    await settleAndResetQuota();
 
     const n = 8;
     const results = await Promise.all(
@@ -241,10 +264,7 @@ describe('Sprint 5 — concorrência de cota e quotaReserved (#72)', () => {
       where: { id: tenantId },
       data: { limitOverridesJson: { maxXmlsMonth: 1 } },
     });
-    await admin.xmlBatch.updateMany({
-      where: { tenantId },
-      data: { totalFiles: 0 },
-    });
+    await settleAndResetQuota();
     // Esgota a cota com um lote sintético.
     await admin.xmlBatch.create({
       data: {
@@ -322,10 +342,7 @@ describe('Sprint 5 — concorrência de cota e quotaReserved (#72)', () => {
       where: { id: tenantId },
       data: { limitOverridesJson: { maxXmlsMonth: 5 } },
     });
-    await admin.xmlBatch.updateMany({
-      where: { tenantId },
-      data: { totalFiles: 0 },
-    });
+    await settleAndResetQuota();
     const before = await sumXmlQuota();
 
     const zip = new AdmZip();
@@ -371,10 +388,7 @@ describe('Sprint 5 — concorrência de cota e quotaReserved (#72)', () => {
       where: { id: tenantId },
       data: { limitOverridesJson: { maxXmlsMonth: 3 } },
     });
-    await admin.xmlBatch.updateMany({
-      where: { tenantId },
-      data: { totalFiles: 0 },
-    });
+    await settleAndResetQuota();
 
     const zip = new AdmZip();
     for (let i = 0; i < 2; i += 1) {
