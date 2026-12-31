@@ -2,6 +2,7 @@ import { PipeTransform } from '@nestjs/common';
 import type { ZodTypeAny } from 'zod';
 
 import { ApiException } from '../errors/api.exception';
+import { translateZodIssueMessage } from '../validation/zod-pt';
 
 export class ZodValidationPipe implements PipeTransform {
   constructor(private readonly schema: ZodTypeAny) {}
@@ -12,7 +13,7 @@ export class ZodValidationPipe implements PipeTransform {
       throw ApiException.validation('Dados de entrada inválidos', {
         issues: parsed.error.issues.map((issue) => ({
           path: issue.path.join('.'),
-          message: issue.message,
+          message: translateZodIssueMessage(issue.message),
         })),
       });
     }

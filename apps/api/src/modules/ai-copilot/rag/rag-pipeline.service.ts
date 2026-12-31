@@ -98,7 +98,8 @@ export class RagPipelineService {
   async classify(input: {
     tenantId: string;
     clientId: string;
-    userId: string;
+    /** Ausente/vazio quando o ator é API Key (não há tenant_user). */
+    userId?: string | null;
     ncm: string;
     cfop: string;
     xProd: string;

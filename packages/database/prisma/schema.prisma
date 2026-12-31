@@ -883,12 +883,13 @@ model ApiKey {
   id             String    @id @default(uuid()) @db.Uuid
   tenantId       String    @map("tenant_id") @db.Uuid
   name           String
-  keyPrefix      String    @map("key_prefix") @db.VarChar(16) // Ex.: fp_live_a1b2c3
+  keyPrefix      String    @unique @map("key_prefix") @db.VarChar(16) // Ex.: fp_live_a1b2c3d4
   keyHash        String    @unique @map("key_hash")
   scopes         String[]  // ["audits:write", "audits:read", "classify:write"]
   rateLimitRpm   Int       @default(120) @map("rate_limit_rpm")
   lastUsedAt     DateTime? @map("last_used_at")
   revokedAt      DateTime? @map("revoked_at")
+  revokedBy      String?   @map("revoked_by") @db.Uuid
   createdBy      String    @map("created_by") @db.Uuid
   createdAt      DateTime  @default(now()) @map("created_at")
 

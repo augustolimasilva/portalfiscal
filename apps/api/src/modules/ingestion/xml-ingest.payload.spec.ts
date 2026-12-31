@@ -19,6 +19,19 @@ describe('xmlIngestQuotaAlreadyReserved (R3-B1)', () => {
     expect(xmlIngestQuotaAlreadyReserved({ origin: 'UPLOAD_XML' })).toBe(false);
     expect(xmlIngestQuotaAlreadyReserved({})).toBe(false);
   });
+
+  it('PUBLIC_API sem flag não conta como já reservado (ZIP ainda reserva no worker)', () => {
+    expect(xmlIngestQuotaAlreadyReserved({ origin: 'PUBLIC_API' })).toBe(false);
+  });
+
+  it('PUBLIC_API com quotaReserved=true (XML unitário N1) não reserva de novo', () => {
+    expect(
+      xmlIngestQuotaAlreadyReserved({
+        origin: 'PUBLIC_API',
+        quotaReserved: true,
+      }),
+    ).toBe(true);
+  });
 });
 
 describe('resolveXmlIngestExtraction (#53)', () => {
