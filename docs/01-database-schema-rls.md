@@ -130,6 +130,10 @@ enum ReportDeliveryStatus {
   DOWNLOADED
 }
 
+# Observação (Sprint 5 / #39+#50+#66): `DOWNLOADED` só é gravado no download
+# por usuário do escritório que não é VIEWER, e apenas a partir de `GENERATED`
+# (update condicional). `SENT_*` e downloads por VIEWER/impersonação não sobrescrevem.
+
 enum AiFeature {
   CLASSIFY_CCLASSTRIB
   EXPLAIN_FINDING

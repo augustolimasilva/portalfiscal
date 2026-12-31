@@ -2,13 +2,15 @@ import {
   CreateBucketCommand,
   GetObjectCommand,
   HeadBucketCommand,
+  HeadObjectCommand,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { HttpStatus, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ErrorCodes } from '@saas-fiscal/shared';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
 import path from 'node:path';
 
 import { ApiException } from '../../common/errors/api.exception';
@@ -98,12 +100,7 @@ export class StorageService implements OnModuleInit {
         );
         return key;
       } catch (error) {
-        throw new ApiException(
-          ErrorCodes.STORAGE_ERROR,
-          'Falha ao gravar objeto no storage',
-          HttpStatus.BAD_GATEWAY,
-          { key, cause: error instanceof Error ? error.message : String(error) },
-        );
+        this.throwStorageError('Falha ao gravar objeto no storage', key, error);
       }
     }
 
@@ -126,12 +123,7 @@ export class StorageService implements OnModuleInit {
         }
         return Buffer.from(bytes);
       } catch (error) {
-        throw new ApiException(
-          ErrorCodes.STORAGE_ERROR,
-          'Falha ao ler objeto do storage',
-          HttpStatus.BAD_GATEWAY,
-          { key, cause: error instanceof Error ? error.message : String(error) },
-        );
+        this.throwStorageError('Falha ao ler objeto do storage', key, error);
       }
     }
 
@@ -141,6 +133,46 @@ export class StorageService implements OnModuleInit {
 
   getMode(): 's3' | 'local' {
     return this.mode;
+  }
+
+  /**
+   * Confere se o objeto existe no storage.
+   * Ausência → `false`. Falha de infraestrutura → `STORAGE_ERROR` (502).
+   */
+  async objectExists(key: string): Promise<boolean> {
+    this.assertSafeObjectKey(key);
+    if (this.mode === 's3' && this.client) {
+      try {
+        await this.client.send(
+          new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
+        );
+        return true;
+      } catch (error) {
+        if (isS3NotFoundError(error)) {
+          return false;
+        }
+        this.throwStorageError(
+          'Falha ao conferir objeto no storage',
+          key,
+          error,
+        );
+      }
+    }
+
+    const full = this.resolveLocalPath(key);
+    try {
+      await access(full, fsConstants.R_OK);
+      return true;
+    } catch (error) {
+      if (isErrnoException(error) && error.code === 'ENOENT') {
+        return false;
+      }
+      this.throwStorageError(
+        'Falha ao conferir objeto no storage',
+        key,
+        error,
+      );
+    }
   }
 
   /**
@@ -163,12 +195,7 @@ export class StorageService implements OnModuleInit {
         });
         return { url, expiresInSeconds };
       } catch (error) {
-        throw new ApiException(
-          ErrorCodes.STORAGE_ERROR,
-          'Falha ao gerar URL pré-assinada',
-          HttpStatus.BAD_GATEWAY,
-          { key, cause: error instanceof Error ? error.message : String(error) },
-        );
+        this.throwStorageError('Falha ao gerar URL pré-assinada', key, error);
       }
     }
 
@@ -177,6 +204,24 @@ export class StorageService implements OnModuleInit {
       url: `local://${this.bucket}/${key}?expires=${expiresInSeconds}`,
       expiresInSeconds,
     };
+  }
+
+  /**
+   * 502 STORAGE_ERROR sem vazar caminho/host interno no envelope HTTP.
+   * Causa e chave ficam só no log estruturado (com correlationId do request se houver).
+   */
+  private throwStorageError(
+    message: string,
+    key: string,
+    error: unknown,
+  ): never {
+    const cause = error instanceof Error ? error.message : String(error);
+    this.logger.error({ key, cause, err: error }, message);
+    throw new ApiException(
+      ErrorCodes.STORAGE_ERROR,
+      message,
+      HttpStatus.BAD_GATEWAY,
+    );
   }
 
   private assertSafeObjectKey(key: string): void {
@@ -215,4 +260,22 @@ export class StorageService implements OnModuleInit {
     }
     return resolved;
   }
+}
+
+function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
+  return typeof error === 'object' && error !== null && 'code' in error;
+}
+
+function isS3NotFoundError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const record = error as {
+    name?: string;
+    Code?: string;
+    $metadata?: { httpStatusCode?: number };
+  };
+  const code = record.name ?? record.Code;
+  if (code === 'NotFound' || code === 'NoSuchKey' || code === '404') {
+    return true;
+  }
+  return record.$metadata?.httpStatusCode === 404;
 }

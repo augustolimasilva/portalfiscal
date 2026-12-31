@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { impersonationApi } from '@/lib/api/auth';
@@ -14,12 +14,15 @@ type ImpersonationBannerProps = {
   expiresAt: string;
 };
 
+const BANNER_HEIGHT_VAR = '--impersonation-banner-height';
+
 export function ImpersonationBanner({
   tenantName,
   mode,
   expiresAt,
 }: ImpersonationBannerProps) {
   const router = useRouter();
+  const rootRef = useRef<HTMLDivElement>(null);
   const [remainingSeconds, setRemainingSeconds] = useState(() =>
     Math.max(0, Math.floor((new Date(expiresAt).getTime() - Date.now()) / 1000)),
   );
@@ -48,6 +51,27 @@ export function ImpersonationBanner({
     router.refresh();
   }, [remainingSeconds, router]);
 
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+
+    const publishHeight = () => {
+      const height = Math.ceil(el.getBoundingClientRect().height);
+      document.documentElement.style.setProperty(
+        BANNER_HEIGHT_VAR,
+        `${height}px`,
+      );
+    };
+
+    publishHeight();
+    const observer = new ResizeObserver(publishHeight);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      document.documentElement.style.removeProperty(BANNER_HEIGHT_VAR);
+    };
+  }, []);
+
   async function endSession() {
     setEnding(true);
     setError(null);
@@ -75,7 +99,9 @@ export function ImpersonationBanner({
 
   return (
     <div
+      ref={rootRef}
       role="status"
+      data-testid="impersonation-banner"
       className="sticky top-0 z-40 border-b border-amber bg-[color:var(--amber-soft)] px-3 py-2 text-amber laptop:px-4"
     >
       <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-2 tablet:flex-row tablet:items-center tablet:justify-between">
@@ -96,8 +122,9 @@ export function ImpersonationBanner({
         </div>
         <Button
           variant="amber"
-          className="shrink-0"
+          className="min-h-touch w-full shrink-0 tablet:w-auto"
           disabled={ending || remainingSeconds === 0}
+          data-testid="impersonation-end-session"
           onClick={() => void endSession()}
         >
           {ending ? 'Encerrando…' : 'Encerrar Sessão'}

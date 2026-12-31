@@ -58,6 +58,12 @@ Roteiro prático de execução para um desenvolvedor sênior conduzindo o **Curs
 
 ---
 
+## Sprint 5 — Download de Relatórios (#50 + #66)
+
+- **Objetivo:** Corrigir `GET /api/reports/:id/download` para respeitar status de entrega e impersonação.
+- **Regras:** `QUEUED`/arquivo ausente → 409 `REPORT_NOT_READY`; `GENERATED` → `DOWNLOADED` só para usuário do escritório ≠ `VIEWER` (update condicional); `SENT_*` preservados; `VIEWER` e impersonação (`READ_ONLY`/`DIAGNOSTIC_RETRY`) entregam sem alterar status; auditoria de impersonação como `PLATFORM_USER` + `impersonationId`.
+- **Fora de escopo neste PR:** varredura de outras rotas GET com escrita (gate #73); envio WhatsApp/e-mail; status `FAILED`.
+
 ## Sprint 4 — Apuração Assistida, Central de Relatórios White-Label, Captura Externa e WhatsApp
 
 - **Objetivo:** Implementar cruzamento da Apuração Assistida CBS, Central de Relatórios com prévia interativa + geração de PDF white-label via BullMQ (`report-pdf`), adaptadores de captura (SIEG/Qive/Focus/Nuvem Fiscal) e alertas WhatsApp Cloud API com confirmação manual obrigatória.

@@ -232,28 +232,72 @@ export class ReportsService {
     meta?: { ipAddress?: string | null; userAgent?: string | null },
   ) {
     const report = await this.loadScopedReport(user, reportId);
+
+    // QUEUED (ou geração falhou e o status ficou QUEUED) → não pronto.
+    if (report.deliveryStatus === 'QUEUED') {
+      throw new ApiException(
+        ErrorCodes.REPORT_NOT_READY,
+        'Relatório ainda não está pronto para download',
+        HttpStatus.CONFLICT,
+        { reportId: report.id, deliveryStatus: report.deliveryStatus },
+      );
+    }
+
+    // r2_file_key é preenchido na criação; só a existência no storage prova o arquivo.
+    const objectReady = await this.storage.objectExists(report.r2FileKey);
+    if (!objectReady) {
+      throw new ApiException(
+        ErrorCodes.REPORT_NOT_READY,
+        'O arquivo do relatório ainda não está disponível. Tente novamente em instantes.',
+        HttpStatus.CONFLICT,
+        { reportId: report.id },
+      );
+    }
+
     const signed = await this.storage.getPresignedDownloadUrl(
       report.r2FileKey,
       300,
     );
 
-    await this.prisma.withTenant(user.tenantId, async (tx) => {
-      await tx.report.update({
-        where: { id: report.id },
-        data: { deliveryStatus: 'DOWNLOADED' },
+    const isImpersonation = Boolean(user.impersonationId);
+    const isViewer = user.role === 'VIEWER';
+    // Só usuário do escritório (não VIEWER) promove GENERATED → DOWNLOADED.
+    // VIEWER e impersonação entregam o arquivo sem alterar delivery_status.
+    // SENT_* e DOWNLOADED permanecem (update condicional).
+    if (!isImpersonation && !isViewer) {
+      await this.prisma.withTenant(user.tenantId, async (tx) => {
+        await tx.report.updateMany({
+          where: {
+            id: report.id,
+            tenantId: user.tenantId,
+            deliveryStatus: 'GENERATED',
+          },
+          data: { deliveryStatus: 'DOWNLOADED' },
+        });
       });
-    });
+    }
 
     await this.auditLog.append({
-      actorType: 'TENANT_USER',
-      actorId: user.userId,
+      actorType: isImpersonation ? 'PLATFORM_USER' : 'TENANT_USER',
+      actorId: isImpersonation
+        ? (user.platformUserId ?? user.userId)
+        : user.userId,
       tenantId: user.tenantId,
       action: 'REPORT_DOWNLOADED',
       targetType: 'report',
       targetId: report.id,
-      payloadJson: { r2FileKey: report.r2FileKey },
+      payloadJson: {
+        r2FileKey: report.r2FileKey,
+        ...(isImpersonation
+          ? {
+              impersonationId: user.impersonationId ?? null,
+              impersonationMode: user.impersonationMode ?? null,
+            }
+          : {}),
+      },
       ipAddress: meta?.ipAddress,
       userAgent: meta?.userAgent,
+      usePlatformClient: isImpersonation,
     });
 
     return {

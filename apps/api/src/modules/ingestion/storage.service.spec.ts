@@ -1,8 +1,9 @@
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { ApiException } from '../../common/errors/api.exception';
 import { StorageService } from './storage.service';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
@@ -35,6 +36,41 @@ describe('StorageService confinamento', () => {
       path.join(root, 'fiscal-xmls', key),
     );
     expect(stored.toString()).toBe('<ok/>');
+  });
+
+  it('objectExists retorna true/false sem inventar arquivo', async () => {
+    const key = `${TENANT}/client/2026-01/reports/demo.pdf`;
+    expect(await storage.objectExists(key)).toBe(false);
+    await storage.putObject(key, Buffer.from('%PDF'), 'application/pdf');
+    expect(await storage.objectExists(key)).toBe(true);
+  });
+
+  it('objectExists em falha de FS devolve 502 sem cause/key no envelope (O1)', async () => {
+    const key = `${TENANT}/client/2026-01/reports/denied.pdf`;
+    const fullDir = path.join(root, 'fiscal-xmls', TENANT, 'client', '2026-01', 'reports');
+    await mkdir(fullDir, { recursive: true });
+    const fullFile = path.join(fullDir, 'denied.pdf');
+    await writeFile(fullFile, '%PDF');
+    await chmod(fullDir, 0o000);
+    try {
+      await storage.objectExists(key);
+      expect.unreachable('deveria falhar com STORAGE_ERROR');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ApiException);
+      const apiError = error as ApiException;
+      expect(apiError.code).toBe('STORAGE_ERROR');
+      expect(apiError.getStatus()).toBe(502);
+      expect(apiError.details).toBeUndefined();
+      const payload = apiError.getResponse() as {
+        code?: string;
+        details?: unknown;
+      };
+      expect(payload.details).toBeUndefined();
+      expect(JSON.stringify(payload)).not.toContain(fullFile);
+      expect(JSON.stringify(payload)).not.toContain('EACCES');
+    } finally {
+      await chmod(fullDir, 0o755);
+    }
   });
 
   it('rejeita path traversal e chave sem prefixo de tenant', async () => {

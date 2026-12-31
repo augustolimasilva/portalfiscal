@@ -1,5 +1,10 @@
 import type { AuthMeResponse, ImpersonationMode } from '@/lib/api/types';
 
+/** Sessão ativa de impersonação (qualquer modo). */
+export function isImpersonationSession(me: AuthMeResponse): boolean {
+  return Boolean(me.impersonation?.id);
+}
+
 /** Mutações de escrita bloqueadas em impersonação `READ_ONLY`. */
 export function isReadOnlySession(me: AuthMeResponse): boolean {
   return me.impersonation?.mode === 'READ_ONLY';
@@ -32,9 +37,12 @@ export function canRunSimulations(me: AuthMeResponse): boolean {
   return me.user.role !== 'VIEWER';
 }
 
-/** Upload de apuração CBS / geração de relatório / envio de alertas. */
+/**
+ * Upload de apuração CBS / geração de relatório / envio de alertas.
+ * Bloqueia VIEWER e qualquer sessão de impersonação (READ_ONLY e DIAGNOSTIC_RETRY).
+ */
 export function canWriteFiscalActions(me: AuthMeResponse): boolean {
-  if (isReadOnlySession(me)) return false;
+  if (isImpersonationSession(me)) return false;
   return me.user.role !== 'VIEWER';
 }
 

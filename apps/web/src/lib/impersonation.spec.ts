@@ -9,6 +9,7 @@ import {
   canUpdateFindingStatus,
   canUseAiMutations,
   canWriteFiscalActions,
+  isImpersonationSession,
   isReadOnlySession,
 } from './impersonation';
 
@@ -68,6 +69,28 @@ describe('isReadOnlySession (#21)', () => {
         }),
       ),
     ).toBe(true);
+  });
+
+  it('bloqueia geração/envio em READ_ONLY e DIAGNOSTIC_RETRY (PR #93 QA)', () => {
+    const readOnly = me({
+      id: 'i1',
+      platformUserName: 'Suporte',
+      mode: 'READ_ONLY',
+      expiresAt: new Date().toISOString(),
+      reason: 'ticket-12345',
+    });
+    const diagnostic = me({
+      id: 'i2',
+      platformUserName: 'Suporte',
+      mode: 'DIAGNOSTIC_RETRY',
+      expiresAt: new Date().toISOString(),
+      reason: 'ticket-12345',
+    });
+    expect(isImpersonationSession(readOnly)).toBe(true);
+    expect(isImpersonationSession(diagnostic)).toBe(true);
+    expect(canWriteFiscalActions(readOnly)).toBe(false);
+    expect(canWriteFiscalActions(diagnostic)).toBe(false);
+    expect(canWriteFiscalActions(me())).toBe(true);
   });
 
   it('bloqueia upload e PATCH de status para VIEWER', () => {

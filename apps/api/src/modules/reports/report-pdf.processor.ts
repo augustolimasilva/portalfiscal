@@ -1,7 +1,7 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import type { Prisma } from '@saas-fiscal/database';
-import type { Job } from 'bullmq';
+import { UnrecoverableError, type Job } from 'bullmq';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
@@ -18,6 +18,9 @@ export type ReportPdfJobData = {
   reportId: string;
 };
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 @Processor('report-pdf', {
   concurrency: 2,
   lockDuration: 60_000,
@@ -33,7 +36,17 @@ export class ReportPdfProcessor extends WorkerHost {
   }
 
   override async process(job: Job<ReportPdfJobData>): Promise<void> {
-    const { tenantId, reportId } = job.data;
+    const tenantId = job.data?.tenantId;
+    const reportId = job.data?.reportId;
+    if (!isJobUuid(tenantId) || !isJobUuid(reportId)) {
+      this.logger.warn(
+        `Job report-pdf inválido tenantId=${String(tenantId)} reportId=${String(reportId)}`,
+      );
+      throw new UnrecoverableError(
+        'Job report-pdf exige tenantId e reportId UUID válidos',
+      );
+    }
+
     const report = await this.prisma.withTenant(tenantId, async (tx) => {
       return tx.report.findFirst({
         where: { id: reportId, tenantId },
@@ -153,4 +166,8 @@ export class ReportPdfProcessor extends WorkerHost {
       });
     });
   }
+}
+
+function isJobUuid(value: unknown): value is string {
+  return typeof value === 'string' && UUID_RE.test(value);
 }
