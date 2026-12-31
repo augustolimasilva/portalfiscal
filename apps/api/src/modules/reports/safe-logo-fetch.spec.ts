@@ -376,6 +376,38 @@ describe('safeFetchLogoImage (SSRF)', () => {
     }
   });
 
+  it('QA B1 — DNS com IPv4 octal/não canônico → null (sem fetch)', async () => {
+    for (const address of ['0177.0.0.1', '012.0.0.1']) {
+      const fetchImpl = vi.fn();
+      const buf = await safeFetchLogoImage('https://evil.example/logo.png', {
+        fetchImpl: fetchImpl as typeof fetch,
+        lookup: async () => [{ address, family: 4 }],
+      });
+      expect(buf, address).toBeNull();
+      expect(fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+
+  it('QA B1 — isBlockedIp direto rejeita octetos não canônicos', () => {
+    expect(isBlockedIp('0177.0.0.1')).toBe(true);
+    expect(isBlockedIp('012.0.0.1')).toBe(true);
+    expect(isBlockedIp('1..1.1')).toBe(true);
+    expect(isBlockedIp('1.2.3.')).toBe(true);
+    expect(isBlockedIp('8. 8.8.8')).toBe(true);
+    expect(isBlockedIp('::ffff:012.0.0.1')).toBe(true);
+  });
+
+  it('QA B2/O1/O2 — malformados v6, 192.88.99/24 e NAT64 u≠0', () => {
+    expect(isBlockedIp('2001:4860:::8888')).toBe(true);
+    expect(isBlockedIp(':2001:4860:4860::8888')).toBe(true);
+    expect(isBlockedIp('2001:4860:4860::8888:')).toBe(true);
+    expect(isBlockedIp('2001:4860:4860:0::0:0:0:8888')).toBe(true);
+    expect(isBlockedIp('192.88.99.0')).toBe(true);
+    expect(isBlockedIp('192.88.99.1')).toBe(true);
+    expect(isBlockedIp('192.88.99.255')).toBe(true);
+    expect(isBlockedIp('64:ff9b:1:7f00:0100:100::')).toBe(true);
+  });
+
   it('CA-47.17 — lista mista (público + embutido bloqueado) → null', async () => {
     const fetchImpl = vi.fn();
     const buf = await safeFetchLogoImage('https://cdn.example/logo.png', {
