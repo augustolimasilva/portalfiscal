@@ -23,6 +23,11 @@ import { impersonationApi } from '@/lib/api/auth';
 import { queryKeys } from '@/lib/api/query-keys';
 import type { PlatformMeResponse } from '@/lib/api/types';
 import {
+  previewCanceledReactivation,
+  previewSuspendedReactivation,
+  type ReactivationPreview,
+} from '@/lib/admin-ui';
+import {
   formatCentsBrl,
   isTrialExpired,
   tenantStatusLabel,
@@ -32,6 +37,11 @@ import { formatCnpj, formatIsoDate } from '@/lib/format';
 type AdminEscritoriosViewProps = {
   me: PlatformMeResponse;
 };
+
+type StatusConfirm =
+  | { kind: 'suspend' }
+  | { kind: 'reactivate-suspended'; preview: ReactivationPreview }
+  | { kind: 'reactivate-canceled'; preview: ReactivationPreview };
 
 export function AdminEscritoriosView({ me }: AdminEscritoriosViewProps) {
   const queryClient = useQueryClient();
@@ -48,6 +58,9 @@ export function AdminEscritoriosView({ me }: AdminEscritoriosViewProps) {
   const [maxXmls, setMaxXmls] = useState('');
   const [maxAi, setMaxAi] = useState('');
   const [planCode, setPlanCode] = useState('');
+  const [statusConfirm, setStatusConfirm] = useState<StatusConfirm | null>(
+    null,
+  );
   const [impersonateTenant, setImpersonateTenant] =
     useState<AdminTenantRow | null>(null);
   const [impersonateReason, setImpersonateReason] = useState('');
@@ -89,6 +102,7 @@ export function AdminEscritoriosView({ me }: AdminEscritoriosViewProps) {
     }) => adminApi.patchTenantPlan(input.tenantId, input.body),
     onSuccess: () => {
       setEditTenant(null);
+      setStatusConfirm(null);
       setActionError(null);
       void queryClient.invalidateQueries({ queryKey: ['admin-tenants'] });
     },
@@ -146,7 +160,19 @@ export function AdminEscritoriosView({ me }: AdminEscritoriosViewProps) {
     setMaxClients(String(tenant.effectiveLimits.maxClients));
     setMaxXmls(String(tenant.effectiveLimits.maxXmlsMonth));
     setMaxAi(String(tenant.effectiveLimits.maxAiCredits));
+    setStatusConfirm(null);
     setActionError(null);
+  }
+
+  function requireReason(): boolean {
+    if (reason.trim().length >= 10) return true;
+    setActionError({
+      code: 'VALIDATION_FAILED',
+      message: 'Informe um motivo com pelo menos 10 caracteres.',
+      correlationId: 'client',
+      status: 400,
+    });
+    return false;
   }
 
   function submitOverride(extra?: {
@@ -154,15 +180,7 @@ export function AdminEscritoriosView({ me }: AdminEscritoriosViewProps) {
     clearLimits?: boolean;
   }) {
     if (!editTenant) return;
-    if (reason.trim().length < 10) {
-      setActionError({
-        code: 'VALIDATION_FAILED',
-        message: 'Informe um motivo com pelo menos 10 caracteres.',
-        correlationId: 'client',
-        status: 400,
-      });
-      return;
-    }
+    if (!requireReason()) return;
     const body: Parameters<typeof adminApi.patchTenantPlan>[1] = {
       reason: reason.trim(),
     };
@@ -179,7 +197,45 @@ export function AdminEscritoriosView({ me }: AdminEscritoriosViewProps) {
       };
     }
     if (extra?.status) body.status = extra.status;
+    setStatusConfirm(null);
     patchMutation.mutate({ tenantId: editTenant.id, body });
+  }
+
+  function askSuspend() {
+    if (!editTenant) return;
+    if (!requireReason()) return;
+    setActionError(null);
+    setStatusConfirm({ kind: 'suspend' });
+  }
+
+  function askReactivateSuspended() {
+    if (!editTenant) return;
+    if (!requireReason()) return;
+    setActionError(null);
+    setStatusConfirm({
+      kind: 'reactivate-suspended',
+      preview: previewSuspendedReactivation(editTenant.subscription?.status),
+    });
+  }
+
+  function askReactivateCanceled() {
+    if (!editTenant) return;
+    if (!requireReason()) return;
+    setActionError(null);
+    setStatusConfirm({
+      kind: 'reactivate-canceled',
+      preview: previewCanceledReactivation(editTenant.subscription?.status),
+    });
+  }
+
+  function confirmStatusAction() {
+    if (!statusConfirm) return;
+    if (statusConfirm.kind === 'suspend') {
+      submitOverride({ status: 'SUSPENDED' });
+      return;
+    }
+    // Backend calcula o destino; a tela envia ACTIVE só como pedido de reativação.
+    submitOverride({ status: 'ACTIVE' });
   }
 
   return (
@@ -551,7 +607,7 @@ export function AdminEscritoriosView({ me }: AdminEscritoriosViewProps) {
             <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
-                disabled={patchMutation.isPending}
+                disabled={patchMutation.isPending || statusConfirm != null}
                 onClick={() => submitOverride()}
               >
                 Salvar override
@@ -559,54 +615,121 @@ export function AdminEscritoriosView({ me }: AdminEscritoriosViewProps) {
               <Button
                 type="button"
                 variant="secondary"
-                disabled={patchMutation.isPending}
+                disabled={patchMutation.isPending || statusConfirm != null}
                 onClick={() => submitOverride({ clearLimits: true })}
               >
                 Remover override
               </Button>
-              {editTenant.status !== 'SUSPENDED' ? (
-                <Button
-                  type="button"
-                  variant="danger"
-                  disabled={patchMutation.isPending}
-                  onClick={() => submitOverride({ status: 'SUSPENDED' })}
-                >
-                  Suspender
-                </Button>
-              ) : (
+              {editTenant.status === 'SUSPENDED' ? (
                 <Button
                   type="button"
                   variant="primary"
-                  disabled={patchMutation.isPending}
-                  onClick={() => submitOverride({ status: 'ACTIVE' })}
+                  disabled={patchMutation.isPending || statusConfirm != null}
+                  onClick={askReactivateSuspended}
                 >
                   Reativar
                 </Button>
-              )}
+              ) : null}
               {editTenant.status === 'CANCELED' ? (
                 <Button
                   type="button"
                   variant="primary"
-                  disabled={patchMutation.isPending}
-                  onClick={() => submitOverride({ status: 'ACTIVE' })}
+                  disabled={patchMutation.isPending || statusConfirm != null}
+                  onClick={askReactivateCanceled}
                 >
                   Reativar cancelado
+                </Button>
+              ) : null}
+              {editTenant.status === 'TRIAL' ||
+              editTenant.status === 'ACTIVE' ||
+              editTenant.status === 'PAST_DUE' ? (
+                <Button
+                  type="button"
+                  variant="danger"
+                  disabled={patchMutation.isPending || statusConfirm != null}
+                  onClick={askSuspend}
+                >
+                  Suspender
                 </Button>
               ) : null}
               <Button
                 type="button"
                 variant="ghost"
-                onClick={() => setEditTenant(null)}
+                onClick={() => {
+                  setStatusConfirm(null);
+                  setEditTenant(null);
+                }}
               >
                 Fechar
               </Button>
             </div>
             {editTenant.status === 'CANCELED' ? (
               <p className="text-xs text-text3">
-                Reativação de CANCELED só pelo backoffice (PLATFORM_SUPER_ADMIN),
-                com audit_log. Fim do período:{' '}
+                Reativação de assinatura cancelada: mesmo fluxo de troca de
+                plano (só PLATFORM_SUPER_ADMIN), com motivo obrigatório e
+                confirmação do status resultante. Não cria cobrança no Asaas.
+                Fim do período:{' '}
                 {formatIsoDate(editTenant.subscription?.currentPeriodEnd)}.
+                {editTenant.requiresNewCheckout
+                  ? ' O Dono precisará de um novo checkout em /app/plano.'
+                  : null}
               </p>
+            ) : null}
+            {statusConfirm ? (
+              <div
+                className="space-y-3 rounded-md border border-amber bg-[color:var(--amber-soft)] p-3"
+                data-testid="admin-status-confirm"
+              >
+                <p className="text-sm font-medium text-text">
+                  {statusConfirm.kind === 'suspend'
+                    ? 'Confirmar suspensão manual?'
+                    : statusConfirm.kind === 'reactivate-canceled'
+                      ? 'Confirmar reativação do escritório cancelado?'
+                      : 'Confirmar reativação do escritório suspenso?'}
+                </p>
+                {statusConfirm.kind === 'suspend' ? (
+                  <p className="text-sm text-text2">
+                    O escritório passa a Suspenso. Leituras e escritas ficam
+                    bloqueadas (exceto plano/faturas para o Dono). Motivo
+                    informado: “{reason.trim()}”.
+                  </p>
+                ) : (
+                  <div className="space-y-2 text-sm text-text2">
+                    <p>{statusConfirm.preview.summary}</p>
+                    <p>{statusConfirm.preview.details}</p>
+                    <p>
+                      Status previsto:{' '}
+                      <strong>
+                        {tenantStatusLabel(statusConfirm.preview.resultingStatus)}
+                      </strong>
+                      {statusConfirm.preview.requiresNewCheckout
+                        ? ' · Novo checkout necessário no portal do escritório.'
+                        : null}
+                    </p>
+                    <p className="text-xs text-text3">
+                      Motivo (obrigatório, vai para a auditoria): “
+                      {reason.trim()}”.
+                    </p>
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    disabled={patchMutation.isPending}
+                    onClick={confirmStatusAction}
+                  >
+                    Confirmar
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={patchMutation.isPending}
+                    onClick={() => setStatusConfirm(null)}
+                  >
+                    Voltar
+                  </Button>
+                </div>
+              </div>
             ) : null}
           </div>
         </div>

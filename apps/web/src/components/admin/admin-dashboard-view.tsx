@@ -13,10 +13,12 @@ function MetricCard({
   label,
   value,
   mono = false,
+  hint,
 }: {
   label: string;
   value: string;
   mono?: boolean;
+  hint?: string;
 }) {
   return (
     <article className="rounded-xl border border-border bg-surface p-4">
@@ -29,6 +31,7 @@ function MetricCard({
       >
         {value}
       </p>
+      {hint ? <p className="mt-2 text-xs leading-relaxed text-text3">{hint}</p> : null}
     </article>
   );
 }
@@ -73,7 +76,12 @@ export function AdminDashboardView() {
       </div>
 
       <div className="grid gap-3 tablet:grid-cols-2 desktop:grid-cols-3">
-        <MetricCard label="MRR" value={formatCentsBrl(data.mrrCents)} mono />
+        <MetricCard
+          label="MRR"
+          value={formatCentsBrl(data.mrrCents)}
+          mono
+          hint="Soma dos planos com assinatura ativa. Escritório suspenso com assinatura ativa entra no MRR."
+        />
         <MetricCard
           label="Escritórios ativos"
           value={String(data.tenants.active)}

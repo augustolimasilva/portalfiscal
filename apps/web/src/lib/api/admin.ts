@@ -64,6 +64,8 @@ export type AdminTenantRow = {
     reason: string | null;
     at: string | null;
   } | null;
+  /** Sem assinatura vigente (CANCELED ou inexistente); Dono precisa de novo checkout. */
+  requiresNewCheckout?: boolean;
 };
 
 export type AdminTenantsListResponse = {
