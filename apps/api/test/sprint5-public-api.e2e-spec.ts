@@ -1,6 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { PrismaClient } from '@saas-fiscal/database';
+import { Prisma, PrismaClient } from '@saas-fiscal/database';
 import { CRC_DISCLAIMER, ErrorCodes } from '@saas-fiscal/shared';
 import * as argon2 from 'argon2';
 import cookieParser from 'cookie-parser';
@@ -215,6 +215,10 @@ describe('Sprint 5 — API Pública v1 e API Keys E2E (#67)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api');
     app.useGlobalFilters(new ApiExceptionFilter());
+    const { setupPublicApiOpenApi } = await import(
+      '../src/modules/public-api/openapi'
+    );
+    setupPublicApiOpenApi(app);
     await app.init();
 
     const loginOwner = await request(app.getHttpServer())
@@ -388,6 +392,9 @@ describe('Sprint 5 — API Pública v1 e API Keys E2E (#67)', () => {
     expect(created.status).toBe(202);
     expect(created.body.batchId).toBeTruthy();
     expect(created.body.status).toBe('QUEUED');
+    expect(created.body.meta?.disclaimer).toBe(CRC_DISCLAIMER);
+    expect(created.body.meta?.fiscalRuleVersionId).toBeTruthy();
+    expect(created.body.meta?.rtcRegularVersion).toBeTruthy();
 
     const row = await admin.xmlBatch.findUnique({
       where: { id: created.body.batchId },
@@ -602,6 +609,154 @@ describe('Sprint 5 — API Pública v1 e API Keys E2E (#67)', () => {
     await admin.subscription.delete({ where: { id: sub.id } });
   });
 
+  it('QA B2 — Idempotency-Key vazio → VALIDATION_FAILED', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/api/v1/audits/xml')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', '')
+      .send({
+        xmlUtf8: buildXml('35260111222333000181550010000000011000000011', 1),
+        clientCnpj,
+      });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe(ErrorCodes.VALIDATION_FAILED);
+  });
+
+  it('QA B3 — XML multipart > 10 MiB → BATCH_TOO_LARGE', async () => {
+    const oversized = Buffer.alloc(10 * 1024 * 1024 + 1, 0x61);
+    const res = await request(app.getHttpServer())
+      .post('/api/v1/audits/xml')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', 'too-large-xml')
+      .attach('file', oversized, 'huge.xml');
+    expect(res.status).toBe(413);
+    expect(res.body.code).toBe(ErrorCodes.BATCH_TOO_LARGE);
+    expect(res.body.correlationId).toBeTruthy();
+    expect(res.body.correlationId).not.toBe('unknown');
+  });
+
+  it('QA B4 — :id não-UUID → 400 VALIDATION_FAILED', async () => {
+    const batchRes = await request(app.getHttpServer())
+      .get('/api/v1/audits/batches/nao-e-um-uuid')
+      .set('X-API-Key', apiKeyRaw);
+    expect(batchRes.status).toBe(400);
+    expect(batchRes.body.code).toBe(ErrorCodes.VALIDATION_FAILED);
+    expect(String(batchRes.body.message)).toMatch(/UUID/i);
+
+    const keyRes = await request(app.getHttpServer())
+      .delete('/api/api-keys/nao-e-um-uuid')
+      .set('Cookie', cookieHeader(ownerCookies));
+    expect(keyRes.status).toBe(400);
+    expect(keyRes.body.code).toBe(ErrorCodes.VALIDATION_FAILED);
+  });
+
+  it('QA E2E3 — details de validação em português', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/api/api-keys')
+      .set('Cookie', cookieHeader(ownerCookies))
+      .send({ name: '', scopes: [], rateLimitRpm: 1 });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe(ErrorCodes.VALIDATION_FAILED);
+    const issues = (res.body.details?.issues ?? []) as Array<{
+      message: string;
+    }>;
+    expect(issues.length).toBeGreaterThan(0);
+    for (const issue of issues) {
+      expect(issue.message).not.toMatch(
+        /Required|Invalid enum value|Unrecognized key|at least 1 character/i,
+      );
+    }
+  });
+
+  it('QA E2E4 — JSON malformado → 400 PT com correlationId real', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/api/v1/audits/xml')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', 'bad-json-1')
+      .set('Content-Type', 'application/json')
+      .send('{');
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe(ErrorCodes.VALIDATION_FAILED);
+    expect(String(res.body.message)).toMatch(/JSON inválido/i);
+    expect(res.body.correlationId).toBeTruthy();
+    expect(res.body.correlationId).not.toBe('unknown');
+  });
+
+  it('QA O1 — classify com créditos esgotados não cria PENDING_AI órfã', async () => {
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: { limitOverridesJson: { maxAiCredits: 0 } },
+    });
+
+    const before = await admin.clientProductCatalog.count({
+      where: { tenantId, status: 'PENDING_AI' },
+    });
+
+    const res = await request(app.getHttpServer())
+      .post('/api/v1/classify/cclasstrib')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', 'classify-no-credits')
+      .send({
+        clientCnpj,
+        ncm: '22030000',
+        cfop: '5102',
+        xProd: `Produto sem credito QA ${suffix}`,
+      });
+    expect(res.status).toBe(402);
+    expect(res.body.code).toBe(ErrorCodes.AI_CREDITS_INSUFFICIENT);
+
+    const after = await admin.clientProductCatalog.count({
+      where: { tenantId, status: 'PENDING_AI' },
+    });
+    expect(after).toBe(before);
+
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: { limitOverridesJson: Prisma.DbNull },
+    });
+  });
+
+  it('QA O3 — 429 inclui Retry-After', async () => {
+    const created = await request(app.getHttpServer())
+      .post('/api/api-keys')
+      .set('Cookie', cookieHeader(ownerCookies))
+      .send({ name: 'rl-qa', scopes: ['audits:read'] });
+    expect(created.status).toBe(201);
+    const raw = created.body.apiKey as string;
+    const keyId = created.body.id as string;
+
+    await admin.apiKey.update({
+      where: { id: keyId },
+      data: { rateLimitRpm: 1 },
+    });
+
+    const first = await request(app.getHttpServer())
+      .get(`/api/v1/clients/${clientCnpj}/risk-summary?competence=2026-01`)
+      .set('X-API-Key', raw);
+    expect(first.status).toBe(200);
+
+    const limited = await request(app.getHttpServer())
+      .get(`/api/v1/clients/${clientCnpj}/risk-summary?competence=2026-01`)
+      .set('X-API-Key', raw);
+    expect(limited.status).toBe(429);
+    expect(limited.headers['retry-after']).toBeTruthy();
+    expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
+
+    await admin.apiKey.update({
+      where: { id: keyId },
+      data: { revokedAt: new Date() },
+    });
+  });
+
+  it('QA E2E7 — API_KEY_NOT_FOUND no catálogo e no 404', async () => {
+    expect(ErrorCodes.API_KEY_NOT_FOUND).toBe('API_KEY_NOT_FOUND');
+    const res = await request(app.getHttpServer())
+      .delete(`/api/api-keys/${randomUUID()}`)
+      .set('Cookie', cookieHeader(ownerCookies));
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe(ErrorCodes.API_KEY_NOT_FOUND);
+  });
+
   it('CA-67.6 — revogação lógica 204 e 401 seguinte', async () => {
     const revoked = await request(app.getHttpServer())
       .delete(`/api/api-keys/${apiKeyId}`)
@@ -640,18 +795,30 @@ describe('Sprint 5 — API Pública v1 e API Keys E2E (#67)', () => {
     expect(still?.revokedAt).toBeNull();
   });
 
-  it('CA-67.40 — OpenAPI publicado', async () => {
-    const { buildPublicApiOpenApiDocument, setupPublicApiOpenApi } =
-      await import('../src/modules/public-api/openapi');
+  it('CA-67.40 / QA O2 — OpenAPI só v1 em /api/docs-json', async () => {
+    const { buildPublicApiOpenApiDocument } = await import(
+      '../src/modules/public-api/openapi'
+    );
     const document = buildPublicApiOpenApiDocument(app);
     expect(document.paths['/api/v1/audits/xml']).toBeTruthy();
-    expect(JSON.stringify(document)).toContain('IDEMPOTENCY_KEY_REUSED');
-    expect(JSON.stringify(document)).toContain(
-      'IDEMPOTENCY_REQUEST_IN_PROGRESS',
-    );
-    expect(JSON.stringify(document)).toContain('X-API-Key');
-    expect(JSON.stringify(document)).toContain('Idempotency-Key');
-    // Monta UI/JSON no app (igual ao bootstrap de main.ts).
-    setupPublicApiOpenApi(app);
+    expect(document.paths['/api/v1/audits/batches']).toBeTruthy();
+    expect(document.paths['/api/auth/login']).toBeUndefined();
+    expect(Object.keys(document.paths ?? {})).toHaveLength(5);
+    const batchesPost = document.paths['/api/v1/audits/batches']?.post;
+    expect(batchesPost?.responses?.['401']).toBeTruthy();
+    expect(batchesPost?.responses?.['429']).toBeTruthy();
+    expect(batchesPost?.requestBody).toBeTruthy();
+    expect(JSON.stringify(batchesPost?.security)).toContain('X-API-Key');
+    expect(JSON.stringify(batchesPost?.security)).toContain('Idempotency-Key');
+    // Um único objeto de security = AND (não OR de schemes).
+    expect(batchesPost?.security).toHaveLength(1);
+
+    const json = await request(app.getHttpServer()).get('/api/docs-json');
+    expect(json.status).toBe(200);
+    expect(json.body.paths['/api/v1/audits/xml']).toBeTruthy();
+    expect(json.body.paths['/api/auth/login']).toBeUndefined();
+    expect(Object.keys(json.body.paths ?? {}).every((p) =>
+      String(p).startsWith('/api/v1/'),
+    )).toBe(true);
   });
 });

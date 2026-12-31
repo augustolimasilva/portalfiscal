@@ -141,7 +141,7 @@ export class ApiKeysService {
       });
       if (!existing) {
         throw new ApiException(
-          'API_KEY_NOT_FOUND',
+          ErrorCodes.API_KEY_NOT_FOUND,
           'API Key não encontrada',
           HttpStatus.NOT_FOUND,
         );

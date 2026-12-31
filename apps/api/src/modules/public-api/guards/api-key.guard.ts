@@ -74,6 +74,7 @@ export class ApiKeyGuard implements CanActivate {
     response.setHeader('X-RateLimit-Remaining', String(rl.remaining));
     response.setHeader('X-RateLimit-Reset', String(rl.resetSeconds));
     if (!rl.allowed) {
+      response.setHeader('Retry-After', String(rl.resetSeconds));
       throw new ApiException(
         'RATE_LIMIT_EXCEEDED',
         'Limite de requisições por minuto excedido',

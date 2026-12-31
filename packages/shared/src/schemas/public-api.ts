@@ -9,7 +9,9 @@ export const competenceMonthSchema = z
 
 export const publicAuditXmlJsonSchema = z
   .object({
-    xmlUtf8: z.string().min(1),
+    xmlUtf8: z
+      .string({ required_error: 'Campo obrigatório' })
+      .min(1, 'Informe o XML'),
     competence: competenceMonthSchema.optional(),
     clientCnpj: z
       .string()
@@ -20,7 +22,9 @@ export const publicAuditXmlJsonSchema = z
 
 export const publicCreateBatchFieldsSchema = z
   .object({
-    clientCnpj: z.string().regex(/^\d{14}$/, 'CNPJ deve conter 14 dígitos'),
+    clientCnpj: z
+      .string({ required_error: 'Campo obrigatório' })
+      .regex(/^\d{14}$/, 'CNPJ deve conter 14 dígitos'),
     competence: competenceMonthSchema,
   })
   .strict();
@@ -31,10 +35,20 @@ export const publicRiskSummaryQuerySchema = z.object({
 
 export const publicClassifyRequestSchema = z
   .object({
-    clientCnpj: z.string().regex(/^\d{14}$/, 'CNPJ deve conter 14 dígitos'),
-    ncm: z.string().regex(/^\d{8}$/, 'ncm deve conter 8 dígitos'),
-    cfop: z.string().regex(/^\d{4}$/, 'cfop deve conter 4 dígitos'),
-    xProd: z.string().trim().min(1).max(500),
+    clientCnpj: z
+      .string({ required_error: 'Campo obrigatório' })
+      .regex(/^\d{14}$/, 'CNPJ deve conter 14 dígitos'),
+    ncm: z
+      .string({ required_error: 'Campo obrigatório' })
+      .regex(/^\d{8}$/, 'ncm deve conter 8 dígitos'),
+    cfop: z
+      .string({ required_error: 'Campo obrigatório' })
+      .regex(/^\d{4}$/, 'cfop deve conter 4 dígitos'),
+    xProd: z
+      .string({ required_error: 'Campo obrigatório' })
+      .trim()
+      .min(1, 'Informe a descrição do produto')
+      .max(500, 'Descrição deve ter no máximo 500 caracteres'),
     cst: z.string().trim().max(6).optional(),
     cClassTrib: z.string().trim().max(12).optional(),
     competence: competenceMonthSchema.optional(),
@@ -69,6 +83,7 @@ export const publicCreateBatchResponseSchema = z.object({
   clientId: z.string().uuid(),
   competence: competenceMonthSchema,
   statusUrl: z.string(),
+  meta: fiscalDisclaimerMetaSchema,
 });
 
 export const publicBatchStatusResponseSchema = z.object({

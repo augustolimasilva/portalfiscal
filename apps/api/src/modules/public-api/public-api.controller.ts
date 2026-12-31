@@ -27,7 +27,9 @@ import type { Request } from 'express';
 import { memoryStorage } from 'multer';
 
 import { ApiException } from '../../common/errors/api.exception';
+import { ParseUuidParamPipe } from '../../common/pipes/parse-uuid-param.pipe';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+import { translateZodIssueMessage } from '../../common/validation/zod-pt';
 import { RequireApiKeyScope } from './decorators/require-api-key-scope.decorator';
 import type { ApiKeyAuthedRequest } from './guards/api-key.guard';
 import { ApiKeyGuard } from './guards/api-key.guard';
@@ -88,7 +90,7 @@ export class PublicApiController {
       throw ApiException.validation('Dados de entrada inválidos', {
         issues: parsed.error.issues.map((issue) => ({
           path: issue.path.join('.'),
-          message: issue.message,
+          message: translateZodIssueMessage(issue.message),
         })),
       });
     }
@@ -122,7 +124,7 @@ export class PublicApiController {
       throw ApiException.validation('Dados de entrada inválidos', {
         issues: fields.error.issues.map((issue) => ({
           path: issue.path.join('.'),
-          message: issue.message,
+          message: translateZodIssueMessage(issue.message),
         })),
       });
     }
@@ -138,7 +140,10 @@ export class PublicApiController {
 
   @Get('audits/batches/:id')
   @RequireApiKeyScope('audits:read')
-  getBatch(@Req() req: ApiKeyAuthedRequest, @Param('id') id: string) {
+  getBatch(
+    @Req() req: ApiKeyAuthedRequest,
+    @Param('id', new ParseUuidParamPipe('Identificador do lote')) id: string,
+  ) {
     return this.publicApi.getBatchStatus(this.auth(req), id);
   }
 

@@ -17,7 +17,8 @@ describe('IdempotencyService', () => {
 
   it('validateIdempotencyKeyFormat — missing / invalid / ok', () => {
     expect(validateIdempotencyKeyFormat(undefined)).toBe('missing');
-    expect(validateIdempotencyKeyFormat('')).toBe('missing');
+    // Presente porém vazio → VALIDATION_FAILED (CA-67.13), não IDEMPOTENCY_KEY_REQUIRED.
+    expect(validateIdempotencyKeyFormat('')).toBe('invalid');
     expect(validateIdempotencyKeyFormat('a'.repeat(256))).toBe('invalid');
     expect(validateIdempotencyKeyFormat('bad key')).toBe('invalid'); // espaço
     expect(validateIdempotencyKeyFormat('ok-key_1')).toBe('ok');

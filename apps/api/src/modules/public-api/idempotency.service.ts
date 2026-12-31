@@ -266,7 +266,9 @@ export class IdempotencyService implements OnModuleDestroy {
 export function validateIdempotencyKeyFormat(
   value: string | undefined,
 ): 'missing' | 'invalid' | 'ok' {
-  if (value == null || value === '') return 'missing';
+  // Ausente → IDEMPOTENCY_KEY_REQUIRED (CA-67.12).
+  // Presente porém vazio/inválido → VALIDATION_FAILED (CA-67.13).
+  if (value == null) return 'missing';
   if (value.length < 1 || value.length > 255) return 'invalid';
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);

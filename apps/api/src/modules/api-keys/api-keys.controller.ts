@@ -27,6 +27,7 @@ import { ApiException } from '../../common/errors/api.exception';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { TenantAccessGuard } from '../../common/guards/tenant-access.guard';
 import { TenantAuthGuard } from '../../common/guards/tenant-auth.guard';
+import { ParseUuidParamPipe } from '../../common/pipes/parse-uuid-param.pipe';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { ApiKeysService } from './api-keys.service';
 
@@ -72,7 +73,7 @@ export class ApiKeysController {
   @TenantAccess({ ownerRevoke: true })
   async revoke(
     @CurrentUser() user: TenantAuthContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUuidParamPipe('Identificador da API Key')) id: string,
     @Req() req: Request,
   ): Promise<void> {
     this.asTenant(user);

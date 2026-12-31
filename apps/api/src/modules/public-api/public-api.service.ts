@@ -62,7 +62,7 @@ export class PublicApiService {
       throw new ApiException(
         ErrorCodes.BATCH_TOO_LARGE,
         'XML individual excede o limite de 10 MiB',
-        HttpStatus.BAD_REQUEST,
+        HttpStatus.PAYLOAD_TOO_LARGE,
       );
     }
 
@@ -161,8 +161,8 @@ export class PublicApiService {
     if (isXml && buffer.byteLength > MAX_SINGLE_XML_BYTES) {
       throw new ApiException(
         ErrorCodes.BATCH_TOO_LARGE,
-        'XML individual excede o limite',
-        HttpStatus.BAD_REQUEST,
+        'XML individual excede o limite de 10 MiB',
+        HttpStatus.PAYLOAD_TOO_LARGE,
       );
     }
 
@@ -199,6 +199,15 @@ export class PublicApiService {
       );
     }
 
+    // O4: cota antes do putObject (evita arquivo órfão em 402).
+    await this.prisma.withTenant(auth.tenantId, async (tx) => {
+      if (isXml) {
+        await this.quotas.reserveXmlQuota(tx, auth.tenantId, 1);
+      } else {
+        await this.quotas.assertXmlQuotaAvailable(tx, auth.tenantId);
+      }
+    });
+
     const batchId = randomUUID();
     const ext = isZip ? '.zip' : '.xml';
     const archiveKey = `${auth.tenantId}/${client.id}/${competence}/${batchId}/archive${ext}`;
@@ -212,12 +221,8 @@ export class PublicApiService {
       isZip ? 'application/zip' : 'application/xml',
     );
 
+    const meta = await this.requireFiscalMeta(auth.tenantId);
     const batch = await this.prisma.withTenant(auth.tenantId, async (tx) => {
-      if (isXml) {
-        await this.quotas.reserveXmlQuota(tx, auth.tenantId, 1);
-      } else {
-        await this.quotas.assertXmlQuotaAvailable(tx, auth.tenantId);
-      }
       const created = await tx.xmlBatch.create({
         data: {
           id: batchId,
@@ -275,6 +280,7 @@ export class PublicApiService {
       clientId: client.id,
       competence,
       statusUrl: `/api/v1/audits/batches/${batch.id}`,
+      meta,
     };
   }
 
@@ -473,8 +479,9 @@ export class PublicApiService {
     const normalizedDescription =
       normalizeText(body.xProd).slice(0, 200) || body.xProd;
 
-    const catalog = await this.prisma.withTenant(auth.tenantId, async (tx) => {
-      return tx.clientProductCatalog.upsert({
+    // O1: não cria PENDING_AI antes do classify (evita órfã em 402).
+    const existing = await this.prisma.withTenant(auth.tenantId, async (tx) => {
+      return tx.clientProductCatalog.findUnique({
         where: {
           tenantId_clientId_ncm_normalizedDescription: {
             tenantId: auth.tenantId,
@@ -483,21 +490,10 @@ export class PublicApiService {
             normalizedDescription,
           },
         },
-        create: {
-          tenantId: auth.tenantId,
-          clientId: client.id,
-          ncm: body.ncm,
-          cfopDefault: body.cfop,
-          normalizedDescription,
-          sampleDescription: body.xProd.slice(0, 200),
-          status: 'PENDING_AI',
-        },
-        update: {
-          sampleDescription: body.xProd.slice(0, 200),
-          cfopDefault: body.cfop,
-        },
+        select: { id: true, status: true },
       });
     });
+    const wasApproved = existing?.status === 'APPROVED';
 
     // Sem userId de tenant_user: ator é API_KEY (CA-67.29 — ai_usage_logs.client_id).
     const result = await this.rag.classify({
@@ -521,12 +517,35 @@ export class PublicApiService {
 
     const persistSuggestion =
       result.status === 'AI_SUGGESTED' ? result.suggestion : null;
-    const wasApproved = catalog.status === 'APPROVED';
 
     const updated = await this.prisma.withTenant(auth.tenantId, async (tx) => {
-      const row = await tx.clientProductCatalog.update({
-        where: { id: catalog.id },
-        data: {
+      const row = await tx.clientProductCatalog.upsert({
+        where: {
+          tenantId_clientId_ncm_normalizedDescription: {
+            tenantId: auth.tenantId,
+            clientId: client.id,
+            ncm: body.ncm,
+            normalizedDescription,
+          },
+        },
+        create: {
+          tenantId: auth.tenantId,
+          clientId: client.id,
+          ncm: body.ncm,
+          cfopDefault: body.cfop,
+          normalizedDescription,
+          sampleDescription: body.xProd.slice(0, 200),
+          suggestedCst: persistSuggestion?.chosenCst ?? null,
+          suggestedCclasstrib: persistSuggestion?.chosenCclasstrib ?? null,
+          aiConfidence: persistSuggestion?.confidence ?? null,
+          aiExplanation: persistSuggestion?.explanationPtBr ?? null,
+          legalBasisRef: persistSuggestion?.legalBasisRef ?? null,
+          status: result.status,
+          fiscalRuleVersionId: result.meta.fiscalRuleVersionId,
+        },
+        update: {
+          sampleDescription: body.xProd.slice(0, 200),
+          cfopDefault: body.cfop,
           suggestedCst: persistSuggestion?.chosenCst ?? null,
           suggestedCclasstrib: persistSuggestion?.chosenCclasstrib ?? null,
           aiConfidence: persistSuggestion?.confidence ?? null,
@@ -535,7 +554,6 @@ export class PublicApiService {
           // Nunca aprova pela API; preserva APPROVED humano (CA-67.29, CA-67.30).
           status: wasApproved ? 'APPROVED' : result.status,
           fiscalRuleVersionId: result.meta.fiscalRuleVersionId,
-          cfopDefault: body.cfop,
         },
       });
       await tx.auditLog.create({
