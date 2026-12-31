@@ -107,6 +107,7 @@ function Screen() {
   const params = useSearchParams();
   const screen = params.get('screen') ?? 'plano';
   const theme = params.get('theme') === 'light' ? 'light' : 'dark';
+  const panelOpen = params.get('panel') === 'open';
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -153,7 +154,7 @@ function Screen() {
               semaphore: 'RED',
               openFindingsCount: 1,
             }}
-            open={false}
+            open={panelOpen}
             onClose={() => undefined}
             readOnly={false}
             aiLocked={false}

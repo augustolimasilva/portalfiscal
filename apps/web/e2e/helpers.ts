@@ -223,9 +223,11 @@ export async function openHarness(
   page: Page,
   screen: HarnessScreen,
   theme: (typeof THEMES)[number],
+  options?: { panelOpen?: boolean },
 ): Promise<void> {
   await mockHarnessApis(page);
-  await page.goto(`/e2e-harness?screen=${screen}&theme=${theme}`, {
+  const panel = options?.panelOpen ? '&panel=open' : '';
+  await page.goto(`/e2e-harness?screen=${screen}&theme=${theme}${panel}`, {
     waitUntil: 'networkidle',
   });
   await expect(page.getByTestId('e2e-harness')).toBeVisible();
@@ -311,4 +313,64 @@ export async function assertCrcVisibleWithoutOverlap(
     },
   );
   expect(hit.ok, `CRC coberto por ${hit.reason}`).toBe(true);
+}
+
+/**
+ * Painel Base legal ABERTO em 360px (#99 testids): `legal-basis-crc` visível,
+ * sem sobreposição (`elementFromPoint`) e rodapé `app-crc-footer` oculto.
+ * Espelha `apps/web/scripts/ux-viewport-check.mjs` (legal-basis-crc-360).
+ */
+export async function assertLegalBasisOpenCrcVisible(
+  page: Page,
+): Promise<void> {
+  const panel = page.getByTestId('legal-basis-panel');
+  const crc = page.getByTestId('legal-basis-crc');
+  await expect(panel).toBeVisible({ timeout: 5_000 });
+  await expect(crc).toBeVisible({ timeout: 5_000 });
+  await expect(crc).toContainText(CRC_DISCLAIMER.slice(0, 40));
+
+  const overlap = await page.evaluate(() => {
+    const crcEl = document.querySelector('[data-testid="legal-basis-crc"]');
+    const panelEl = document.querySelector('[data-testid="legal-basis-panel"]');
+    if (!crcEl || !panelEl) {
+      return { ok: false, reason: 'missing-elements' as const };
+    }
+    const box = crcEl.getBoundingClientRect();
+    if (box.width <= 0 || box.height <= 0) {
+      return { ok: false, reason: 'crc-zero-size' as const };
+    }
+    const samples: Array<[number, number]> = [
+      [box.left + box.width * 0.15, box.top + box.height * 0.35],
+      [box.left + box.width * 0.5, box.top + box.height * 0.5],
+      [box.left + box.width * 0.85, box.top + box.height * 0.65],
+    ];
+    const hits = samples.map(([x, y]) => {
+      const el = document.elementFromPoint(x, y);
+      const coveredByCrc = Boolean(
+        el &&
+          (crcEl === el ||
+            crcEl.contains(el) ||
+            el.closest?.('[data-testid="legal-basis-crc"]')),
+      );
+      return {
+        coveredByCrc,
+        testId:
+          el?.closest?.('[data-testid]')?.getAttribute('data-testid') ?? null,
+      };
+    });
+    const footer = document.querySelector('[data-testid="app-crc-footer"]');
+    const footerHidden = footer?.classList.contains('hidden') === true;
+    return {
+      ok: hits.every((h) => h.coveredByCrc) && footerHidden,
+      reason: hits.every((h) => h.coveredByCrc)
+        ? footerHidden
+          ? ('ok' as const)
+          : ('footer-visible' as const)
+        : ('covered' as const),
+      hits,
+      footerHidden,
+    };
+  });
+
+  expect(overlap.ok, `CRC painel aberto: ${overlap.reason}`).toBe(true);
 }

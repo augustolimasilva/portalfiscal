@@ -6,6 +6,7 @@ import {
   THEMES,
   VIEWPORTS,
   assertCrcVisibleWithoutOverlap,
+  assertLegalBasisOpenCrcVisible,
   assertNoHorizontalOverflow,
   openHarness,
   type HarnessScreen,
@@ -63,5 +64,17 @@ test.describe('Sprint 5 — telas UX (#72 / #71)', () => {
         }
       }
     }
+  }
+
+  // Painel Base legal ABERTO @ 360px (dark/light) — testids #99 + elementFromPoint.
+  for (const theme of THEMES) {
+    test(`base-legal @ mobile/${theme}: CRC painel aberto sem sobreposição`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 360, height: 800 });
+      await openHarness(page, 'base-legal', theme, { panelOpen: true });
+      await assertNoHorizontalOverflow(page);
+      await assertLegalBasisOpenCrcVisible(page);
+    });
   }
 });
