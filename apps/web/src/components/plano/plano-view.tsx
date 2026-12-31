@@ -2,6 +2,7 @@
 
 import {
   checkoutBillingRequestSchema,
+  ErrorCodes,
   type BillingType,
 } from '@saas-fiscal/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -16,6 +17,7 @@ import { queryKeys } from '@/lib/api/query-keys';
 import { isApiError, type AuthMeResponse } from '@/lib/api/types';
 import {
   billingTypeLabel,
+  CHECKOUT_IN_PROGRESS_MESSAGE,
   formatCentsBrl,
   IMPERSONATION_BILLING_MESSAGE,
   invoiceStatusLabel,
@@ -115,6 +117,16 @@ export function PlanoView({ me }: PlanoViewProps) {
       }
     },
     onError: (error) => {
+      if (
+        isApiError(error) &&
+        error.code === ErrorCodes.CHECKOUT_IN_PROGRESS
+      ) {
+        setCheckoutError({
+          ...error,
+          message: CHECKOUT_IN_PROGRESS_MESSAGE,
+        });
+        return;
+      }
       setCheckoutError(error);
     },
   });

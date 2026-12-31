@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -223,5 +223,75 @@ describe('PlanoView', () => {
       screen.getByTestId('tenant-access-banner').getAttribute('data-banner-kind'),
     ).toBe('PAST_DUE');
     expect(screen.getByText('Nenhuma fatura emitida até agora.')).toBeTruthy();
+  });
+
+  it('exibe mensagem amigável em CHECKOUT_IN_PROGRESS', async () => {
+    getBilling.mockResolvedValue({
+      plan: {
+        code: 'starter',
+        name: 'Starter',
+        priceCents: 9900,
+        maxClients: 10,
+        maxXmlsMonth: 100,
+        maxAiCredits: 50,
+      },
+      effectiveLimits: {
+        maxClients: 10,
+        maxXmlsMonth: 100,
+        maxAiCredits: 50,
+        overridden: false,
+      },
+      tenantStatus: 'TRIAL',
+      trialEndsAt: '2099-01-01T00:00:00.000Z',
+      subscription: null,
+      quotas: {
+        clientsUsed: 0,
+        clientsMax: 10,
+        xmlsMonthUsed: 0,
+        xmlsMonthMax: 100,
+        aiCreditsUsed: 0,
+        aiCreditsMax: 50,
+        window: {
+          startUtc: '2026-12-01T03:00:00.000Z',
+          endUtc: '2027-01-01T03:00:00.000Z',
+        },
+      },
+      invoices: [],
+      availablePlans: [
+        {
+          code: 'starter',
+          name: 'Starter',
+          priceCents: 9900,
+          maxClients: 10,
+          maxXmlsMonth: 100,
+          maxAiCredits: 50,
+        },
+      ],
+    });
+    checkout.mockRejectedValue({
+      code: 'CHECKOUT_IN_PROGRESS',
+      message: 'Já existe um checkout em andamento para este escritório; tente novamente em instantes',
+      correlationId: 'corr-checkout',
+      status: 409,
+    });
+
+    renderPlano({
+      ...me,
+      tenant: { ...me.tenant, status: 'TRIAL', accessLevel: 'FULL' },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Ir para pagamento')).toBeTruthy();
+    });
+    fireEvent.click(screen.getByText('Ir para pagamento'));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Já existe um checkout em andamento. Aguarde alguns segundos e tente novamente.',
+        ),
+      ).toBeTruthy();
+    });
+    expect(screen.getByText(/CHECKOUT_IN_PROGRESS/)).toBeTruthy();
   });
 });

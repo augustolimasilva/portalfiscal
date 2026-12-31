@@ -248,3 +248,7 @@ export const IMPERSONATION_BILLING_MESSAGE =
 
 export const OWNER_ONLY_AREA_MESSAGE =
   'Esta área é exclusiva do responsável pelo escritório.';
+
+/** Mensagem amigável para 409 CHECKOUT_IN_PROGRESS (#94). */
+export const CHECKOUT_IN_PROGRESS_MESSAGE =
+  'Já existe um checkout em andamento. Aguarde alguns segundos e tente novamente.';
