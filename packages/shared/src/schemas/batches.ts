@@ -18,6 +18,8 @@ export const batchSourceSchema = z.enum([
   'PUBLIC_API',
 ]);
 
+export type BatchSource = z.infer<typeof batchSourceSchema>;
+
 export const uploadBatchFieldsSchema = z.object({
   clientId: z.string().uuid(),
   competence: z

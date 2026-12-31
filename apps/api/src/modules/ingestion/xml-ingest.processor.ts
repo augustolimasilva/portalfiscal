@@ -6,11 +6,12 @@ import type { Job, Queue } from 'bullmq';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { FiscalEngineService } from '../fiscal-engine/fiscal-engine.service';
 import { BatchProgressService } from './batch-progress.service';
-import type {
-  RtcAuditJobData,
-  XmlIngestJobData,
-} from './ingestion.service';
+import type { RtcAuditJobData } from './ingestion.service';
 import { StorageService } from './storage.service';
+import {
+  resolveXmlIngestExtraction,
+  type XmlIngestJobData,
+} from './xml-ingest.payload';
 import {
   parseFiscalXmlDocuments,
   type ParsedInvoice,
@@ -39,10 +40,34 @@ export class XmlIngestProcessor extends WorkerHost {
   }
 
   async process(job: Job<XmlIngestJobData>): Promise<void> {
-    const { tenantId, batchId, clientId, competence, archiveKey, source } =
-      job.data;
+    const { tenantId, batchId, clientId, competence, archiveKey } = job.data;
+
+    let extraction;
+    try {
+      extraction = resolveXmlIngestExtraction(job.data);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `xml-ingest payload inválido batchId=${batchId} tenantId=${tenantId}: ${message}`,
+      );
+      await this.markBatchFailed(tenantId, batchId, message);
+      await this.progress.publish({
+        batchId,
+        status: 'FAILED',
+        processedFiles: 0,
+        totalFiles: 0,
+        failedFiles: 0,
+        percent: 100,
+      });
+      throw error;
+    }
+
+    this.logger.log(
+      `xml-ingest start batchId=${batchId} container=${extraction.container} origin=${extraction.originForLog ?? 'n/a'}`,
+    );
 
     await this.prisma.withTenant(tenantId, async (tx) => {
+      // Nunca inclui `source` — origem legível permanece em xml_batches.source.
       await tx.xmlBatch.update({
         where: { id: batchId },
         data: { status: 'PROCESSING', startedAt: new Date() },
@@ -52,7 +77,7 @@ export class XmlIngestProcessor extends WorkerHost {
     const archive = await this.storage.getObject(archiveKey);
     let files: ExtractedXml[];
     try {
-      if (source === 'UPLOAD_XML') {
+      if (extraction.container === 'XML') {
         files = [
           {
             fileName: archiveKey.split('/').pop() ?? 'upload.xml',
@@ -67,16 +92,7 @@ export class XmlIngestProcessor extends WorkerHost {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      await this.prisma.withTenant(tenantId, async (tx) => {
-        await tx.xmlBatch.update({
-          where: { id: batchId },
-          data: {
-            status: 'FAILED',
-            errorSummary: message,
-            finishedAt: new Date(),
-          },
-        });
-      });
+      await this.markBatchFailed(tenantId, batchId, message);
       await this.progress.publish({
         batchId,
         status: 'FAILED',
@@ -327,6 +343,45 @@ export class XmlIngestProcessor extends WorkerHost {
       );
     } else {
       await this.markDedupedBatchProgress(tenantId, batchId);
+    }
+  }
+
+  /**
+   * Marca o lote como FAILED sem tocar em `source`.
+   * Se o lote não existir no tenant (RLS / apagado / tenant divergente),
+   * engole o erro de update para falha controlada do job.
+   */
+  private async markBatchFailed(
+    tenantId: string,
+    batchId: string,
+    errorSummary: string,
+  ): Promise<void> {
+    try {
+      await this.prisma.withTenant(tenantId, async (tx) => {
+        const existing = await tx.xmlBatch.findFirst({
+          where: { id: batchId, tenantId },
+          select: { id: true },
+        });
+        if (!existing) {
+          this.logger.warn(
+            `xml-ingest lote ausente no tenant batchId=${batchId} tenantId=${tenantId}`,
+          );
+          return;
+        }
+        await tx.xmlBatch.update({
+          where: { id: batchId },
+          data: {
+            status: 'FAILED',
+            errorSummary,
+            finishedAt: new Date(),
+          },
+        });
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `xml-ingest falha ao marcar FAILED batchId=${batchId}: ${message}`,
+      );
     }
   }
 

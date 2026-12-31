@@ -166,7 +166,12 @@ export class CaptureSyncProcessor extends WorkerHost {
             clientId: resolvedClientId,
             competence,
             archiveKey,
-            source: 'UPLOAD_ZIP',
+            container: 'ZIP',
+            origin: credential.provider as
+              | 'SIEG'
+              | 'QIVE'
+              | 'FOCUS_NFE'
+              | 'NUVEM_FISCAL',
           } satisfies XmlIngestJobData,
           {
             attempts: 3,
