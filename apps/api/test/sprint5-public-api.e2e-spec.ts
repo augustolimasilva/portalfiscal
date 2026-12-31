@@ -778,11 +778,46 @@ describe('Sprint 5 — API Pública v1 e API Keys E2E (#67)', () => {
     expect(plain.body.correlationId).not.toBe('unknown');
   });
 
-  it('QA E2E — corpo JSON > 14 MB → 413 mensagem própria', async () => {
-    const huge = `{"name":"${'x'.repeat(15 * 1024 * 1024)}"}`;
+  it('QA O5 — login > 100 KiB → 413 (limite global); audits/xml ~2 MiB passa', async () => {
+    const oversizedLogin = {
+      email: ownerEmail,
+      password: 'x'.repeat(110 * 1024),
+    };
+    const login = await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .set('Content-Type', 'application/json')
+      .send(JSON.stringify(oversizedLogin));
+    expect(login.status).toBe(413);
+    expect(login.body.code).toBe(ErrorCodes.BATCH_TOO_LARGE);
+    expect(login.body.message).toBe(
+      'Corpo da requisição excede o limite de 100 KB',
+    );
+    expect(login.body.correlationId).toBeTruthy();
+
+    const pad = 'A'.repeat(2 * 1024 * 1024);
+    const xml2m = buildXml(
+      '35260111222333000181550010000000011000000021',
+      1,
+    ).replace('Produto API Publica', `Produto API Publica ${pad}`);
+    expect(Buffer.byteLength(xml2m, 'utf8')).toBeGreaterThan(2 * 1024 * 1024);
+    expect(Buffer.byteLength(xml2m, 'utf8')).toBeLessThan(10 * 1024 * 1024);
+
+    const audit = await request(app.getHttpServer())
+      .post('/api/v1/audits/xml')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', 'o5-xml-2mib')
+      .send({ xmlUtf8: xml2m, clientCnpj });
+    expect(audit.status).not.toBe(413);
+    expect(audit.status).toBe(200);
+    expect(audit.body.persisted).toBe(false);
+  });
+
+  it('QA E2E — audits/xml JSON > 14 MB → 413 mensagem 14 MB', async () => {
+    const huge = `{"xmlUtf8":"${'x'.repeat(15 * 1024 * 1024)}","clientCnpj":"${clientCnpj}"}`;
     const res = await request(app.getHttpServer())
-      .post('/api/api-keys')
-      .set('Cookie', cookieHeader(ownerCookies))
+      .post('/api/v1/audits/xml')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', 'json-body-15mib')
       .set('Content-Type', 'application/json')
       .send(huge);
     expect(res.status).toBe(413);

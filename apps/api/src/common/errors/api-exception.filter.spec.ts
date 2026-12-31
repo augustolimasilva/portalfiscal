@@ -64,12 +64,20 @@ describe('ApiExceptionFilter', () => {
     expect(body.correlationId).not.toBe('unknown');
   });
 
-  it('mapeia entity.too.large para BATCH_TOO_LARGE 14 MB e loga correlationId', () => {
+  it('mapeia entity.too.large em audits/xml para mensagem de 14 MB', () => {
     const err = Object.assign(new Error('request entity too large'), {
       type: 'entity.too.large',
       status: 413,
+      bodyLimitKind: 'public-xml',
     });
-    filter.catch(err, host({ correlationId: 'corr-413-1' }) as never);
+    filter.catch(
+      err,
+      host({
+        correlationId: 'corr-413-1',
+        method: 'POST',
+        path: '/api/v1/audits/xml',
+      }) as never,
+    );
     expect(statusCode).toBe(HttpStatus.PAYLOAD_TOO_LARGE);
     expect(body.code).toBe(ErrorCodes.BATCH_TOO_LARGE);
     expect(body.message).toBe(
@@ -79,6 +87,28 @@ describe('ApiExceptionFilter', () => {
     expect(warnSpy).toHaveBeenCalled();
     const logged = warnSpy.mock.calls[0]?.[0] as { correlationId?: string };
     expect(logged.correlationId).toBe('corr-413-1');
+  });
+
+  it('mapeia entity.too.large nas demais rotas para mensagem de 100 KB', () => {
+    const err = Object.assign(new Error('request entity too large'), {
+      type: 'entity.too.large',
+      status: 413,
+      bodyLimitKind: 'default',
+    });
+    filter.catch(
+      err,
+      host({
+        correlationId: 'corr-413-2',
+        method: 'POST',
+        path: '/api/auth/login',
+      }) as never,
+    );
+    expect(statusCode).toBe(HttpStatus.PAYLOAD_TOO_LARGE);
+    expect(body.code).toBe(ErrorCodes.BATCH_TOO_LARGE);
+    expect(body.message).toBe(
+      'Corpo da requisição excede o limite de 100 KB',
+    );
+    expect(warnSpy).toHaveBeenCalled();
   });
 
   it('mapeia entity.parse.failed para VALIDATION_FAILED e loga correlationId', () => {

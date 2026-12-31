@@ -19,8 +19,10 @@ import { ApiException } from './api.exception';
 
 const BODY_PARSER_JSON_INVALID_MESSAGE =
   'JSON inválido no corpo da requisição';
-const BODY_PARSER_TOO_LARGE_MESSAGE =
+const BODY_PARSER_TOO_LARGE_14MB_MESSAGE =
   'Corpo da requisição excede o limite de 14 MB';
+const BODY_PARSER_TOO_LARGE_100KB_MESSAGE =
+  'Corpo da requisição excede o limite de 100 KB';
 const FILE_TOO_LARGE_MESSAGE = 'Arquivo ou XML excede o limite de 10 MiB';
 const ROUTE_NOT_FOUND_MESSAGE = 'Rota não encontrada.';
 
@@ -84,11 +86,8 @@ export class ApiExceptionFilter implements ExceptionFilter {
     } else if (bodyParserType === 'entity.too.large') {
       status = HttpStatus.PAYLOAD_TOO_LARGE;
       code = ErrorCodes.BATCH_TOO_LARGE;
-      message = BODY_PARSER_TOO_LARGE_MESSAGE;
-      this.logger.warn(
-        { err: exception, correlationId },
-        BODY_PARSER_TOO_LARGE_MESSAGE,
-      );
+      message = resolveBodyTooLargeMessage(exception, request);
+      this.logger.warn({ err: exception, correlationId }, message);
     } else if (isFilePayloadTooLarge(exception)) {
       status = HttpStatus.PAYLOAD_TOO_LARGE;
       code = ErrorCodes.BATCH_TOO_LARGE;
@@ -221,6 +220,52 @@ function findBodyParserType(
         : undefined;
   }
   return undefined;
+}
+
+function findBodyLimitKind(
+  exception: unknown,
+): 'public-xml' | 'default' | undefined {
+  let current: unknown = exception;
+  const seen = new Set<unknown>();
+  while (current && typeof current === 'object' && !seen.has(current)) {
+    seen.add(current);
+    if (
+      'bodyLimitKind' in current &&
+      ((current as { bodyLimitKind?: unknown }).bodyLimitKind === 'public-xml' ||
+        (current as { bodyLimitKind?: unknown }).bodyLimitKind === 'default')
+    ) {
+      return (current as { bodyLimitKind: 'public-xml' | 'default' })
+        .bodyLimitKind;
+    }
+    current =
+      'cause' in current
+        ? (current as { cause?: unknown }).cause
+        : undefined;
+  }
+  return undefined;
+}
+
+function resolveBodyTooLargeMessage(
+  exception: unknown,
+  request: { method?: string; path?: string; originalUrl?: string; url?: string },
+): string {
+  const kind = findBodyLimitKind(exception);
+  if (kind === 'public-xml') {
+    return BODY_PARSER_TOO_LARGE_14MB_MESSAGE;
+  }
+  if (kind === 'default') {
+    return BODY_PARSER_TOO_LARGE_100KB_MESSAGE;
+  }
+  const method = (request.method ?? 'GET').toUpperCase();
+  const raw = request.path ?? request.originalUrl ?? request.url ?? '';
+  const pathOnly = raw.split('?')[0] ?? '';
+  if (
+    method === 'POST' &&
+    (pathOnly === '/api/v1/audits/xml' || pathOnly.endsWith('/api/v1/audits/xml'))
+  ) {
+    return BODY_PARSER_TOO_LARGE_14MB_MESSAGE;
+  }
+  return BODY_PARSER_TOO_LARGE_100KB_MESSAGE;
 }
 
 /** Multer / PayloadTooLargeException — limite de arquivo/XML (10 MiB). */
