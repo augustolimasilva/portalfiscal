@@ -28,10 +28,14 @@ describe('finding-details (#21)', () => {
     const byField = Object.fromEntries(rows.map((row) => [row.field, row]));
     expect(byField.NCM?.declared).toBe('22030000');
     expect(byField.CST?.declared).toBe('000');
-    expect(byField.cClassTrib?.declared).toBe('000001');
-    expect(byField.vBC?.declared).toBe('100.00');
+    expect(byField['Classificação tributária']?.declared).toBe('000001');
+    expect(byField['Base de cálculo']?.declared).toBe('100.00');
     expect(byField['Valor CBS']?.recalculated).toBe('10.00');
-    expect(byField.riskBrl?.declared).toBe('2.00');
+    expect(byField['Diferença de CBS (R$)']?.declared).toBe('1.00');
+    expect(byField['Risco (R$)']?.declared).toBe('2.00');
     expect(byField['Código rejeição NT']?.declared).toBe('UB35-10');
+    expect(rows.some((row) => /diffCbsBrl|riskBrl|vBC|cClassTrib/.test(row.field))).toBe(
+      false,
+    );
   });
 });

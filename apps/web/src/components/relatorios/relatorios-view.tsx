@@ -28,6 +28,7 @@ import {
   canWriteFiscalActions,
   isReadOnlySession,
 } from '@/lib/impersonation';
+import { reportAuthorLabel, reportKpiLabel } from '@/lib/labels-ui';
 
 const REPORT_TYPES: Array<{ value: ReportTypeName; label: string }> = [
   { value: 'APURACAO_ASSISTIDA_PDF', label: 'Apuração Assistida (PDF)' },
@@ -65,9 +66,27 @@ function typeLabel(type: ReportTypeName): string {
 }
 
 function sourceIdLabel(type: ReportTypeName): string {
-  if (type === 'APURACAO_ASSISTIDA_PDF') return 'Identificador do batimento';
-  if (type === 'SIMPLES_VS_REGULAR_PDF') return 'Identificador da simulação Simples';
-  return 'Identificador da simulação de Precificação';
+  if (type === 'APURACAO_ASSISTIDA_PDF') return 'Código do relatório de origem';
+  if (type === 'SIMPLES_VS_REGULAR_PDF') {
+    return 'Código da simulação Simples';
+  }
+  return 'Código da simulação de Precificação';
+}
+
+function sourceIdHint(type: ReportTypeName): string {
+  if (type === 'APURACAO_ASSISTIDA_PDF') {
+    return 'Cole o código gerado na tela de Apuração ao exportar o batimento.';
+  }
+  if (type === 'SIMPLES_VS_REGULAR_PDF') {
+    return 'Cole o código da simulação salva em Simples vs Regular.';
+  }
+  return 'Cole o código da simulação salva em Precificação.';
+}
+
+function humanizePreviewLine(line: string): string {
+  return line
+    .replaceAll('P_base=', 'Preço base=')
+    .replaceAll('P_final=', 'Preço final=');
 }
 
 export function RelatoriosView({
@@ -206,7 +225,7 @@ export function RelatoriosView({
     },
     onSuccess: (result) => {
       setGenerateMessage(
-        `Relatório enfileirado (${result.reportId.slice(0, 8)}…). Aguardando geração assíncrona.`,
+        'Relatório enfileirado. Aguardando a geração.',
       );
       setSelectedReportId(result.reportId);
       void queryClient.invalidateQueries({
@@ -288,7 +307,9 @@ export function RelatoriosView({
                 key={`${item.label}-${item.value}`}
                 className="rounded-md border border-border bg-surface3 px-3 py-2"
               >
-                <p className="text-xs text-text3">{item.label}</p>
+                <p className="text-xs text-text3">
+                  {reportKpiLabel(item.label)}
+                </p>
                 <p className="font-mono text-sm tabular-nums text-text">
                   {item.value}
                 </p>
@@ -312,14 +333,23 @@ export function RelatoriosView({
         0 ? (
           <ul className="list-disc space-y-1 pl-5 text-sm text-text2">
             {(preview.bodyLines as string[]).map((line) => (
-              <li key={line}>{line}</li>
+              <li key={line}>{humanizePreviewLine(line)}</li>
             ))}
           </ul>
         ) : null}
 
         <p className="text-xs text-text3">
-          Versão das regras fiscais: {preview.fiscalRuleVersionId}
+          Versão das regras:{' '}
+          {preview.fiscalRuleLabel ?? 'Versão das regras fiscais'}
         </p>
+        <details className="text-xs text-text3">
+          <summary className="cursor-pointer select-none text-text2">
+            Detalhe técnico da versão
+          </summary>
+          <p className="mt-1 break-all font-mono text-[11px] text-text3">
+            {preview.fiscalRuleVersionId}
+          </p>
+        </details>
       </div>
     </div>
   ) : effectiveReportId ? (
@@ -439,10 +469,13 @@ export function RelatoriosView({
                 type="text"
                 value={sourceId}
                 onChange={(event) => setSourceId(event.target.value)}
-                placeholder="Cole o identificador do relatório de origem"
+                placeholder="Cole o código do relatório de origem"
                 data-testid="relatorios-source-id"
                 className="mt-1 min-h-touch w-full rounded-md border border-border2 bg-surface3 px-3 font-mono text-sm text-text"
               />
+              <span className="mt-1 block text-xs text-text3">
+                {sourceIdHint(generateType)}
+              </span>
             </label>
           </div>
           <label className="flex min-h-touch items-center gap-2 text-sm text-text2">
@@ -460,9 +493,7 @@ export function RelatoriosView({
             data-testid="relatorios-generate-submit"
             onClick={() => generateMutation.mutate()}
           >
-            {generateMutation.isPending
-              ? 'Enfileirando…'
-              : 'Gerar (assíncrono)'}
+            {generateMutation.isPending ? 'Enfileirando…' : 'Gerar relatório'}
           </Button>
         </section>
       ) : (
@@ -512,9 +543,9 @@ export function RelatoriosView({
                         {deliveryLabel(row.deliveryStatus)}
                         {queued ? '…' : ''}
                       </span>
-                      <span className="font-mono text-xs tabular-nums text-text3">
+                      <span className="text-xs tabular-nums text-text3">
                         {formatIsoDateTime(row.createdAt)} · gerado por{' '}
-                        {row.generatedBy.slice(0, 8)}…
+                        {reportAuthorLabel(row.generatedBy)}
                       </span>
                     </button>
                     <div className="mt-2 flex flex-wrap gap-2 px-1">

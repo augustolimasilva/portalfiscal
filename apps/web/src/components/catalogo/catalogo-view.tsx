@@ -427,9 +427,14 @@ export function CatalogoView({ me, initialClientId }: CatalogoViewProps) {
                       : '—'}
                   </div>
                   <div>Base legal: {item.legalBasisRef ?? '—'}</div>
-                  <div className="break-all font-mono">
-                    Versão fiscal: {item.fiscalRuleVersionId ?? '—'}
-                  </div>
+                  <details className="text-xs text-text3">
+                    <summary className="cursor-pointer select-none text-text2">
+                      Versão das regras (detalhe técnico)
+                    </summary>
+                    <p className="mt-1 break-all font-mono text-[11px]">
+                      {item.fiscalRuleVersionId ?? '—'}
+                    </p>
+                  </details>
                   <div>Volume: {formatBrl(item.totalVolumeBrl)}</div>
                 </dl>
                 <div className="mt-3 flex flex-wrap gap-2">
@@ -618,9 +623,14 @@ function CatalogTableRow({
       </td>
       <td className="max-w-[12rem] px-3 py-2 text-xs text-text2">
         <p className="truncate">{item.legalBasisRef ?? '—'}</p>
-        <p className="mt-1 break-all font-mono text-[10px] text-text3">
-          {item.fiscalRuleVersionId ?? '—'}
-        </p>
+        <details className="mt-1 text-[10px] text-text3">
+          <summary className="cursor-pointer select-none">
+            Versão das regras
+          </summary>
+          <p className="mt-1 break-all font-mono">
+            {item.fiscalRuleVersionId ?? '—'}
+          </p>
+        </details>
       </td>
       <td className="px-3 py-2">
         <div className="flex flex-wrap gap-2">

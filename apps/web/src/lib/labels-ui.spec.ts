@@ -6,6 +6,8 @@ import {
   captureJobStatusLabel,
   findingCodeLabel,
   platformRoleLabel,
+  reportAuthorLabel,
+  reportKpiLabel,
   tenantRoleLabel,
 } from './labels-ui';
 
@@ -60,5 +62,29 @@ describe('labels-ui', () => {
     expect(findingCodeLabel('UNKNOWN_CODE_XYZ')).toBe('Divergência fiscal');
     expect(findingCodeLabel('UNKNOWN_CODE_XYZ')).not.toBe('UNKNOWN_CODE_XYZ');
     expect(findingCodeLabel('')).toBe(FINDING_CODE_FALLBACK);
+  });
+
+  it('rótulo de autor do relatório prioriza nome, depois e-mail', () => {
+    expect(
+      reportAuthorLabel({ name: 'Carlos Lima', email: 'c@ex.com' }),
+    ).toBe('Carlos Lima');
+    expect(reportAuthorLabel({ name: null, email: 'c@ex.com' })).toBe(
+      'c@ex.com',
+    );
+    expect(reportAuthorLabel({ name: 'Equipe de suporte', email: null })).toBe(
+      'Equipe de suporte',
+    );
+    expect(reportAuthorLabel({ name: null, email: null })).toBe(
+      'Usuário removido',
+    );
+    expect(reportAuthorLabel({ name: null, email: null })).not.toMatch(
+      /[0-9a-f]{8}/i,
+    );
+  });
+
+  it('traduz P_base / P_final nos KPIs da prévia', () => {
+    expect(reportKpiLabel('P_base')).toBe('Preço base');
+    expect(reportKpiLabel('P_final')).toBe('Preço final');
+    expect(reportKpiLabel('CBS')).toBe('CBS');
   });
 });

@@ -58,3 +58,26 @@ export function findingCodeLabel(code: string): string {
   }
   return FINDING_CODE_FALLBACK;
 }
+
+/** Autor do relatório: nome → e-mail → fallback (nunca UUID). */
+export function reportAuthorLabel(author: {
+  name: string | null;
+  email: string | null;
+}): string {
+  const name = author.name?.trim();
+  if (name) return name;
+  const email = author.email?.trim();
+  if (email) return email;
+  return 'Usuário removido';
+}
+
+/** KPI de prévia: P_base/P_final legados → rótulos em português. */
+export function reportKpiLabel(label: string): string {
+  if (label === 'P_base' || label === 'pBase' || label === 'pBase2027') {
+    return 'Preço base';
+  }
+  if (label === 'P_final' || label === 'pFinal' || label === 'pFinal2027') {
+    return 'Preço final';
+  }
+  return label;
+}

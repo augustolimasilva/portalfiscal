@@ -142,7 +142,7 @@ export function ApuracaoView({
     },
     onSuccess: (result) => {
       setPdfMessage(
-        `PDF executivo enfileirado (relatório ${result.reportId.slice(0, 8)}…). Acompanhe em Relatórios.`,
+        'PDF executivo enfileirado. Acompanhe em Relatórios.',
       );
       void queryClient.invalidateQueries({
         queryKey: ['reports', tenantId],
