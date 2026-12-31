@@ -36,6 +36,9 @@ describe('CaptureSyncProcessor (#53 origem real)', () => {
     decrypt: vi.fn().mockReturnValue(JSON.stringify({ mockDocs: '1' })),
   };
   const storage = { putObject: vi.fn().mockResolvedValue(undefined) };
+  const quotas = {
+    reserveXmlQuota: vi.fn().mockResolvedValue({ used: 0, max: 1000 }),
+  };
   const ingestQueue = { add: vi.fn().mockResolvedValue({ id: 'job-1' }) };
 
   let processor: CaptureSyncProcessor;
@@ -48,6 +51,7 @@ describe('CaptureSyncProcessor (#53 origem real)', () => {
     xmlBatchCreate.mockResolvedValue({});
     crypto.decrypt.mockReturnValue(JSON.stringify({ mockDocs: '1' }));
     storage.putObject.mockResolvedValue(undefined);
+    quotas.reserveXmlQuota.mockResolvedValue({ used: 0, max: 1000 });
     ingestQueue.add.mockResolvedValue({ id: 'job-1' });
   });
 
@@ -75,6 +79,7 @@ describe('CaptureSyncProcessor (#53 origem real)', () => {
       crypto as never,
       storage as never,
       adapters as never,
+      quotas as never,
       ingestQueue as never,
     );
   }
@@ -158,6 +163,7 @@ describe('CaptureSyncProcessor (#53 origem real)', () => {
       crypto as never,
       storage as never,
       adapters as never,
+      quotas as never,
       ingestQueue as never,
     );
 

@@ -29,6 +29,9 @@ describe('XmlIngestProcessor (#53)', () => {
   const storage = { getObject: vi.fn(), putObject: vi.fn() };
   const engine = { validateXml: vi.fn() };
   const progress = { publish: vi.fn() };
+  const quotas = {
+    reserveXmlQuota: vi.fn().mockResolvedValue({ used: 0, max: 1000 }),
+  };
   const auditQueue = { add: vi.fn() };
 
   let processor: XmlIngestProcessor;
@@ -41,6 +44,7 @@ describe('XmlIngestProcessor (#53)', () => {
     engine.validateXml.mockResolvedValue({ valid: true });
     progress.publish.mockResolvedValue(undefined);
     storage.putObject.mockResolvedValue(undefined);
+    quotas.reserveXmlQuota.mockResolvedValue({ used: 0, max: 1000 });
     withTenant.mockImplementation(
       async (_tenantId: string, fn: (tx: unknown) => unknown) =>
         fn({
@@ -57,6 +61,7 @@ describe('XmlIngestProcessor (#53)', () => {
       storage as never,
       engine as never,
       progress as never,
+      quotas as never,
       auditQueue as never,
     );
   });

@@ -108,8 +108,9 @@ export class XmlIngestProcessor extends WorkerHost {
       throw error;
     }
 
-    // ZIP: reserva cota após extração; se estourar, FAILED sem consumir cota.
-    if (source !== 'UPLOAD_XML') {
+    // ZIP (upload ou captura): reserva cota após extração; XML unitário já reservou 1 no upload.
+    // `container` (#53) substitui o antigo `source === 'UPLOAD_XML'`.
+    if (extraction.container !== 'XML') {
       try {
         await this.prisma.withTenant(tenantId, async (tx) => {
           await this.quotas.reserveXmlQuota(tx, tenantId, files.length);
