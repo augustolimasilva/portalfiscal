@@ -10,19 +10,13 @@ import { ApiException } from '../../common/errors/api.exception';
 import { ClientScopeGuard } from '../../common/guards/client-scope.guard';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { StorageService } from './storage.service';
+import type { XmlIngestJobData } from './xml-ingest.payload';
 import {
   MAX_SINGLE_XML_BYTES,
   MAX_XMLS_PER_BATCH,
 } from './zip-extractor';
 
-export type XmlIngestJobData = {
-  tenantId: string;
-  batchId: string;
-  clientId: string;
-  competence: string;
-  archiveKey: string;
-  source: 'UPLOAD_ZIP' | 'UPLOAD_XML';
-};
+export type { XmlIngestJobData } from './xml-ingest.payload';
 
 export type RtcAuditJobData = {
   tenantId: string;
@@ -107,6 +101,7 @@ export class IngestionService {
     });
 
     const source = isZip ? 'UPLOAD_ZIP' : 'UPLOAD_XML';
+    const container = isZip ? 'ZIP' : 'XML';
     const batchId = randomUUID();
     const ext = isZip ? '.zip' : '.xml';
     const archiveKey = `${user.tenantId}/${clientId}/${competence}/${batchId}/archive${ext}`;
@@ -143,7 +138,8 @@ export class IngestionService {
         clientId,
         competence,
         archiveKey,
-        source,
+        container,
+        origin: source,
       } satisfies XmlIngestJobData,
       {
         attempts: 3,

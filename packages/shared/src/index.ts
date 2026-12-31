@@ -49,6 +49,7 @@ export {
   uploadBatchFieldsSchema,
   uploadBatchResponseSchema,
   type BatchProgressEvent,
+  type BatchSource,
   type ListBatchesQuery,
   type UploadBatchFields,
   type UploadBatchResponse,
