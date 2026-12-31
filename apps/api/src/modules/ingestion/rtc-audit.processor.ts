@@ -1,8 +1,13 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Prisma } from '@saas-fiscal/database';
-import type { Job } from 'bullmq';
+import { ErrorCodes } from '@saas-fiscal/shared';
+import { UnrecoverableError, type Job } from 'bullmq';
 
+import {
+  decideWorkerWriteAccess,
+  loadWorkerTenantAccessSnapshot,
+} from '../../common/access/worker-tenant-access';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { FiscalEngineService } from '../fiscal-engine/fiscal-engine.service';
 import type { TaxRegimeKind } from '../fiscal-engine/fiscal-engine.types';
@@ -28,8 +33,46 @@ export class RtcAuditProcessor extends WorkerHost {
   }
 
   async process(job: Job<RtcAuditJobData>): Promise<void> {
-    const { tenantId, batchId, clientId, invoiceId, competence, taxRegime } =
-      job.data;
+    const {
+      tenantId,
+      batchId,
+      clientId,
+      invoiceId,
+      competence,
+      taxRegime,
+      adminReprocess,
+    } = job.data;
+
+    // Espelha a borda HTTP (auditoria/IA pós-ingest). Admin reprocess (#70)
+    // propaga `adminReprocess` a partir do xml-ingest e não revalida status.
+    if (!adminReprocess) {
+      const snapshot = await loadWorkerTenantAccessSnapshot(
+        this.prisma,
+        tenantId,
+      );
+      if (!snapshot) {
+        this.logger.warn(
+          { tenantId, batchId, invoiceId },
+          'rtc-audit encerrado: escritório não encontrado',
+        );
+        throw new UnrecoverableError(ErrorCodes.TENANT_ACCESS_DENIED);
+      }
+      const decision = decideWorkerWriteAccess(snapshot);
+      if (!decision.allow) {
+        this.logger.warn(
+          {
+            tenantId,
+            batchId,
+            invoiceId,
+            accessLevel: decision.accessLevel,
+            status: snapshot.status,
+            code: decision.code,
+          },
+          'rtc-audit encerrado sem gravar achados: tenant sem acesso FULL',
+        );
+        throw new UnrecoverableError(decision.code);
+      }
+    }
 
     const version = await this.prisma.withTenant(tenantId, async (tx) => {
       const active = await tx.fiscalRuleVersion.findFirst({

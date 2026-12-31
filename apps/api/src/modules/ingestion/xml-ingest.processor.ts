@@ -2,8 +2,13 @@ import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Prisma } from '@saas-fiscal/database';
 import { ErrorCodes } from '@saas-fiscal/shared';
-import type { Job, Queue } from 'bullmq';
+import { UnrecoverableError, type Job, type Queue } from 'bullmq';
 
+import {
+  decideWorkerWriteAccess,
+  isAdminBatchReprocessJob,
+  loadWorkerTenantAccessSnapshot,
+} from '../../common/access/worker-tenant-access';
 import { ApiException } from '../../common/errors/api.exception';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { QuotaService } from '../billing/quota.service';
@@ -54,6 +59,40 @@ export class XmlIngestProcessor extends WorkerHost {
       captureJobId,
       reprocessCount,
     } = job.data;
+
+    const adminReprocess = isAdminBatchReprocessJob(job.data);
+
+    // Espelha TenantAccessGuard da borda HTTP (upload). Reprocessamento
+    // backoffice (#70) passa `reprocessCount` e não revalida o status.
+    if (!adminReprocess) {
+      const snapshot = await loadWorkerTenantAccessSnapshot(
+        this.prisma,
+        tenantId,
+      );
+      if (!snapshot) {
+        await this.failTenantAccess(
+          tenantId,
+          batchId,
+          captureJobId,
+          ErrorCodes.TENANT_ACCESS_DENIED,
+          'BLOCKED',
+          'tenant_missing',
+        );
+        throw new UnrecoverableError(ErrorCodes.TENANT_ACCESS_DENIED);
+      }
+      const decision = decideWorkerWriteAccess(snapshot);
+      if (!decision.allow) {
+        await this.failTenantAccess(
+          tenantId,
+          batchId,
+          captureJobId,
+          decision.code,
+          decision.accessLevel,
+          snapshot.status,
+        );
+        throw new UnrecoverableError(decision.code);
+      }
+    }
 
     let extraction;
     try {
@@ -234,6 +273,7 @@ export class XmlIngestProcessor extends WorkerHost {
             fileContent: file.content,
             parsed,
             xsdValid: xsd.valid,
+            adminReprocess,
           });
         }
 
@@ -312,6 +352,7 @@ export class XmlIngestProcessor extends WorkerHost {
     fileContent: Buffer;
     parsed: ParsedInvoice;
     xsdValid: boolean;
+    adminReprocess: boolean;
   }): Promise<void> {
     const {
       tenantId,
@@ -322,6 +363,7 @@ export class XmlIngestProcessor extends WorkerHost {
       fileContent,
       parsed,
       xsdValid,
+      adminReprocess,
     } = input;
 
     const xmlKey = `${tenantId}/${clientId}/${competence}/${batchId}/xmls/${parsed.accessKey44}.xml`;
@@ -437,6 +479,7 @@ export class XmlIngestProcessor extends WorkerHost {
           invoiceId,
           competence,
           taxRegime,
+          ...(adminReprocess ? { adminReprocess: true as const } : {}),
         } satisfies RtcAuditJobData,
         {
           attempts: 4,
@@ -448,6 +491,65 @@ export class XmlIngestProcessor extends WorkerHost {
     } else {
       await this.markDedupedBatchProgress(tenantId, batchId);
     }
+  }
+
+  /**
+   * Bloqueio de TenantAccessPolicy: FAILED definitivo, zera totalFiles
+   * (libera cota reservada), sem resultado parcial.
+   */
+  private async failTenantAccess(
+    tenantId: string,
+    batchId: string,
+    captureJobId: string | undefined,
+    code: string,
+    accessLevel: string,
+    status: string,
+  ): Promise<void> {
+    this.logger.warn(
+      {
+        tenantId,
+        batchId,
+        accessLevel,
+        status,
+        code,
+      },
+      'xml-ingest encerrado sem processar: tenant sem acesso FULL',
+    );
+    try {
+      await this.prisma.withTenant(tenantId, async (tx) => {
+        const existing = await tx.xmlBatch.findFirst({
+          where: { id: batchId, tenantId },
+          select: { id: true },
+        });
+        if (existing) {
+          await tx.xmlBatch.update({
+            where: { id: batchId },
+            data: {
+              status: 'FAILED',
+              errorSummary: code,
+              totalFiles: 0,
+              processedFiles: 0,
+              failedFiles: 0,
+              finishedAt: new Date(),
+            },
+          });
+        }
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `xml-ingest falha ao marcar TENANT_ACCESS batchId=${batchId}: ${message}`,
+      );
+    }
+    await this.syncLinkedCaptureJob(tenantId, captureJobId, 'FAILED', code);
+    await this.progress.publish({
+      batchId,
+      status: 'FAILED',
+      processedFiles: 0,
+      totalFiles: 0,
+      failedFiles: 0,
+      percent: 100,
+    });
   }
 
   /**
