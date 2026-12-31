@@ -300,6 +300,7 @@ export interface AsaasBillingAdapter {
 }
 
 /** Janela mensal de cotas (IA/XML): America/Sao_Paulo via `currentMonthWindowUtc` em `@saas-fiscal/shared`. */
+**Seed `starter`:** `pnpm --filter @saas-fiscal/database prisma:seed` depois das migrations (`ON CONFLICT (code) DO NOTHING`). Billing, cotas e cadastro leem nomes, preços e limites só de `plans`.
 
 // 3. WhatsApp Cloud API Oficial (Meta) — Envio somente após confirmação manual
 export interface WhatsAppMetaAdapter {
