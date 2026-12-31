@@ -246,6 +246,11 @@ describe('XmlIngestProcessor (#53)', () => {
                 errorSummary: null,
               }),
             ),
+            updateMany: xmlBatchUpdateMany,
+            findUnique: xmlBatchFindUnique.mockResolvedValue({
+              id: 'batch-cap-ok',
+              reprocessCount: 0,
+            }),
             findFirst: xmlBatchFindFirst.mockResolvedValue({
               id: 'batch-cap-ok',
               processedFiles: 2,
