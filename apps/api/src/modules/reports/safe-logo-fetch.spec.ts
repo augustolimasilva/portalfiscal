@@ -21,6 +21,177 @@ const TINY_PNG = Buffer.from(
   'base64',
 );
 
+/** IPv4s cobertos por isBlockedIpv4 (CA-47.9). */
+const BLOCKED_V4_SAMPLES = [
+  '100.64.0.1',
+  '192.0.0.1',
+  '192.0.1.1', // 192.0.0.0/16 (mantido)
+  '198.18.0.1',
+  '198.51.100.1',
+  '203.0.113.1',
+  '0.0.0.0',
+  '10.0.0.1',
+  '172.16.0.1',
+  '192.168.0.1',
+  '169.254.169.254',
+  '224.0.0.1',
+  '127.0.0.1',
+] as const;
+
+function ipv4ToHextets(ip: string): { hi: string; lo: string; dotted: string } {
+  const [a, b, c, d] = ip.split('.').map((p) => Number(p)) as [
+    number,
+    number,
+    number,
+    number,
+  ];
+  const hi = ((a << 8) | b).toString(16);
+  const lo = ((c << 8) | d).toString(16);
+  return { hi, lo, dotted: ip };
+}
+
+function embedForms(ip: string): string[] {
+  const { hi, lo, dotted } = ipv4ToHextets(ip);
+  const [a, b, c, d] = ip.split('.').map((p) => Number(p)) as [
+    number,
+    number,
+    number,
+    number,
+  ];
+  // NAT64 local /48 (RFC 6052): g3=hi, g4=(u<<8)|c com u=0, g5=d<<8
+  const nat64Local = `64:ff9b:1:${hi}:${c.toString(16)}:${(d << 8).toString(16)}::`;
+
+  // Teredo: cliente = ip → últimos 32 bits = ip XOR 0xff por octeto
+  const rawHi = (((a ^ 0xff) << 8) | (b ^ 0xff)).toString(16);
+  const rawLo = (((c ^ 0xff) << 8) | (d ^ 0xff)).toString(16);
+  const teredo = `2001:0:4136:e378:8000:63bf:${rawHi}:${rawLo}`;
+
+  return [
+    `0:0:0:0:0:ffff:${hi}:${lo}`,
+    `::ffff:${dotted}`,
+    `::ffff:${hi}:${lo}`,
+    `::ffff:0:${hi}:${lo}`,
+    `::ffff:0:${dotted}`,
+    `64:ff9b::${hi}:${lo}`,
+    nat64Local,
+    `2002:${hi}:${lo}::`,
+    teredo,
+    `::${dotted}`,
+    `::${hi}:${lo}`,
+  ];
+}
+
+describe('isBlockedIp — formas IPv6 embutidas (#47)', () => {
+  it('CA-47.2 — formas embutidas com IPv4 público → false', () => {
+    const allowed = [
+      '2002:0808:0808::',
+      '64:ff9b::808:808',
+      '64:ff9b:1:808:8:800::',
+      '::ffff:8.8.8.8',
+      '0:0:0:0:0:ffff:808:808',
+      '::ffff:0:808:808',
+      '2001:0:4136:e378:8000:63bf:f7f7:f7f7', // Teredo cliente 8.8.8.8
+    ];
+    for (const addr of allowed) {
+      expect(isBlockedIp(addr), addr).toBe(false);
+    }
+  });
+
+  it('CA-47.3 — casos literais do corpo final → true', () => {
+    expect(isBlockedIp('0:0:0:0:0:ffff:7f00:1')).toBe(true);
+    expect(isBlockedIp('64:ff9b::7f00:1')).toBe(true);
+    expect(isBlockedIp('2002:7f00:1::')).toBe(true);
+  });
+
+  it('CA-47.4 — IPv4-mapped em qualquer grafia → true', () => {
+    for (const addr of [
+      '::ffff:127.0.0.1',
+      '::ffff:7f00:1',
+      '0:0:0:0:0:ffff:127.0.0.1',
+      '0:0:0:0:0:FFFF:7F00:1',
+    ]) {
+      expect(isBlockedIp(addr), addr).toBe(true);
+    }
+  });
+
+  it('CA-47.5 — IPv4-translated → true', () => {
+    expect(isBlockedIp('::ffff:0:7f00:1')).toBe(true);
+    expect(isBlockedIp('::ffff:0:127.0.0.1')).toBe(true);
+  });
+
+  it('CA-47.6 — NAT64 local /48 → true', () => {
+    expect(isBlockedIp('64:ff9b:1:7f00:0:100::')).toBe(true); // 127.0.0.1
+    expect(isBlockedIp('64:ff9b:1:a9fe:a9:fe00::')).toBe(true); // 169.254.169.254
+  });
+
+  it('CA-47.7 — Teredo (cliente invertido) → true', () => {
+    expect(isBlockedIp('2001:0:4136:e378:8000:63bf:80ff:fffe')).toBe(true); // 127.0.0.1
+    expect(isBlockedIp('2001:0:4136:e378:8000:63bf:9bbf:fffe')).toBe(true); // 100.64.0.1
+  });
+
+  it('CA-47.8 — IPv4-compatível → true; ::1 e :: bloqueados', () => {
+    expect(isBlockedIp('::127.0.0.1')).toBe(true);
+    expect(isBlockedIp('::7f00:1')).toBe(true);
+    expect(isBlockedIp('::a00:1')).toBe(true); // 10.0.0.1
+    expect(isBlockedIp('::1')).toBe(true);
+    expect(isBlockedIp('::')).toBe(true);
+  });
+
+  it('CA-47.9 — todas as faixas isBlockedIpv4 em cada forma embutida', () => {
+    for (const v4 of BLOCKED_V4_SAMPLES) {
+      for (const form of embedForms(v4)) {
+        expect(isBlockedIp(form), `${form} (${v4})`).toBe(true);
+      }
+    }
+  });
+
+  it('CA-47.10 — maiúsculas e zona → true', () => {
+    const cases = [
+      '0:0:0:0:0:FFFF:7F00:1%eth0',
+      '64:FF9B::7F00:1%25eth0',
+      '::FFFF:127.0.0.1%eth0',
+      '2002:7F00:1::%eth0',
+      '2001:0:4136:E378:8000:63BF:80FF:FFFE%wlan0',
+    ];
+    for (const addr of cases) {
+      expect(isBlockedIp(addr), addr).toBe(true);
+    }
+  });
+
+  it('CA-47.11 — zeros à esquerda nos grupos; malformados → true', () => {
+    expect(isBlockedIp('0064:ff9b:0000:0000:0000:0000:7f00:0001')).toBe(true);
+    expect(isBlockedIp('2002:7f00:0001::')).toBe(true);
+    // mais de um ::
+    expect(isBlockedIp('1::2::3')).toBe(true);
+    // grupo acima de ffff
+    expect(isBlockedIp('::gggg')).toBe(true);
+    expect(isBlockedIp('::10000:1')).toBe(true);
+  });
+
+  it('CA-47.13 — faixas IPv6 nativas continuam bloqueadas', () => {
+    expect(isBlockedIp('::1')).toBe(true);
+    expect(isBlockedIp('::')).toBe(true);
+    expect(isBlockedIp('fe80::1')).toBe(true);
+    expect(isBlockedIp('fc00::1')).toBe(true);
+    expect(isBlockedIp('fd12:3456:789a::1')).toBe(true);
+    expect(isBlockedIp('ff00::1')).toBe(true);
+    expect(isBlockedIp('2001:db8::1')).toBe(true);
+  });
+
+  it('CA-47.14 — 192.0.0.0/16 mantido (não só /24)', () => {
+    expect(isBlockedIp('192.0.1.1')).toBe(true);
+    expect(isBlockedIp('192.0.0.1')).toBe(true);
+    expect(isBlockedIp('::ffff:192.0.1.1')).toBe(true);
+    expect(isBlockedIp('2002:c000:101::')).toBe(true); // 192.0.1.1 via 6to4
+  });
+
+  it('CA-47.23 — isBlockedIp exportado e aplicável fora do fluxo do logo', () => {
+    expect(typeof isBlockedIp).toBe('function');
+    expect(isBlockedIp('8.8.8.8')).toBe(false);
+    expect(isBlockedIp('0:0:0:0:0:ffff:7f00:1')).toBe(true);
+  });
+});
+
 describe('safeFetchLogoImage (SSRF)', () => {
   it('aceita data:image', async () => {
     const dataUrl = `data:image/png;base64,${TINY_PNG.toString('base64')}`;
@@ -159,13 +330,71 @@ describe('safeFetchLogoImage (SSRF)', () => {
     expect(buf?.equals(TINY_PNG)).toBe(true);
   });
 
-  it('N1-R3: conexão usa o IP validado mesmo se o DNS mudar depois', async () => {
+  it('CA-47.15 — formas alternativas de IPv4 na URL normalizam e bloqueiam', async () => {
+    const fetchImpl = vi.fn();
+    for (const host of [
+      '2130706433',
+      '0x7f000001',
+      '0177.0.0.1',
+      '127.1',
+      '0x7f.1',
+    ]) {
+      // WHATWG URL pode rejeitar alguns; o importante é não baixar.
+      let url: string;
+      try {
+        url = new URL(`https://${host}/logo.png`).toString();
+      } catch {
+        continue;
+      }
+      const buf = await safeFetchLogoImage(url, {
+        fetchImpl: fetchImpl as typeof fetch,
+      });
+      expect(buf, host).toBeNull();
+    }
+    // IPv6 expandido em colchetes: parser comprime; filtro ainda bloqueia.
+    const mapped = await safeFetchLogoImage(
+      'https://[0:0:0:0:0:ffff:7f00:1]/logo.png',
+      { fetchImpl: fetchImpl as typeof fetch },
+    );
+    expect(mapped).toBeNull();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('CA-47.16 — DNS que resolve para forma embutida bloqueada → null', async () => {
+    for (const address of [
+      '0:0:0:0:0:ffff:7f00:1',
+      '64:ff9b::a00:1',
+      '2002:c0a8:1::',
+    ]) {
+      const fetchImpl = vi.fn();
+      const buf = await safeFetchLogoImage('https://cdn.example/logo.png', {
+        fetchImpl: fetchImpl as typeof fetch,
+        lookup: async () => [{ address, family: 6 }],
+      });
+      expect(buf, address).toBeNull();
+      expect(fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+
+  it('CA-47.17 — lista mista (público + embutido bloqueado) → null', async () => {
+    const fetchImpl = vi.fn();
+    const buf = await safeFetchLogoImage('https://cdn.example/logo.png', {
+      fetchImpl: fetchImpl as typeof fetch,
+      lookup: async () => [
+        { address: '93.184.216.34', family: 4 },
+        { address: '64:ff9b::7f00:1', family: 6 },
+      ],
+    });
+    expect(buf).toBeNull();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('CA-47.18 — DNS rebinding: connect usa só IP validado; lookup fixado recusa embutido', async () => {
     let validationCalls = 0;
     const connectIps: string[] = [];
 
     const lookup = vi.fn(async (_hostname?: string) => {
       validationCalls += 1;
-      // 1ª resolução (validação): IP público. Qualquer nova consulta → metadata.
       if (validationCalls === 1) {
         return [{ address: '93.184.216.34', family: 4 }];
       }
@@ -196,7 +425,6 @@ describe('safeFetchLogoImage (SSRF)', () => {
         expect(init?.redirect).toBe('error');
         expect(init?.dispatcher).toBeDefined();
 
-        // Forma clássica (family definido).
         const connectedIp = await new Promise<string>((resolve, reject) => {
           connectLookup('cdn.example', { family: 4 }, (err, address) => {
             if (err) reject(err);
@@ -205,7 +433,6 @@ describe('safeFetchLogoImage (SSRF)', () => {
         });
         expect(connectedIp).toBe('93.184.216.34');
 
-        // Forma Node 22 autoSelectFamily (`all: true`) → array.
         const connectedAll = await new Promise<LogoDnsAddress[]>(
           (resolve, reject) => {
             connectLookup('cdn.example', { all: true }, (err, address) => {
@@ -218,7 +445,6 @@ describe('safeFetchLogoImage (SSRF)', () => {
           { address: '93.184.216.34', family: 4 },
         ]);
 
-        // Se a conexão reconsultasse o resolvedor injetado, pegaria o metadata IP.
         const rebound = await lookup('cdn.example');
         expect(rebound[0]?.address).toBe('169.254.169.254');
 
@@ -230,7 +456,124 @@ describe('safeFetchLogoImage (SSRF)', () => {
     });
 
     expect(buf?.equals(TINY_PNG)).toBe(true);
-    // Validação DNS uma vez + a chamada explícita no teste para provar rebinding.
+    expect(lookup.mock.calls.length).toBe(2);
+    expect(connectIps).toContain('93.184.216.34');
+    expect(connectIps).not.toContain('169.254.169.254');
+
+    // Defesa em profundidade: pin com forma embutida bloqueada falha.
+    const evilPin = createPinnedConnectLookup([
+      { address: '0:0:0:0:0:ffff:7f00:1', family: 6 },
+    ]);
+    let pinErr: Error | null = null;
+    evilPin('cdn.example', { all: true }, (err) => {
+      pinErr = err;
+    });
+    expect(pinErr).toBeInstanceOf(Error);
+  });
+
+  it('CA-47.20 — credenciais e localhost → null', async () => {
+    const fetchImpl = vi.fn();
+    expect(
+      await safeFetchLogoImage('https://user:pass@cdn.example/logo.png', {
+        fetchImpl: fetchImpl as typeof fetch,
+        lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      }),
+    ).toBeNull();
+    expect(
+      await safeFetchLogoImage('https://localhost/logo.png', {
+        fetchImpl: fetchImpl as typeof fetch,
+      }),
+    ).toBeNull();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('CA-47.21 — porta não muda a decisão (só o IP)', async () => {
+    const fetchImpl = vi.fn(async () => {
+      return new Response(TINY_PNG, {
+        status: 200,
+        headers: { 'Content-Type': 'image/png' },
+      });
+    });
+    const ok = await safeFetchLogoImage('https://cdn.example:8443/logo.png', {
+      fetchImpl: fetchImpl as typeof fetch,
+      lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    });
+    expect(ok?.equals(TINY_PNG)).toBe(true);
+
+    const blocked = await safeFetchLogoImage('https://cdn.example:8443/logo.png', {
+      fetchImpl: fetchImpl as typeof fetch,
+      lookup: async () => [{ address: '10.0.0.1', family: 4 }],
+    });
+    expect(blocked).toBeNull();
+  });
+
+  it('N1-R3: conexão usa o IP validado mesmo se o DNS mudar depois', async () => {
+    let validationCalls = 0;
+    const connectIps: string[] = [];
+
+    const lookup = vi.fn(async (_hostname?: string) => {
+      validationCalls += 1;
+      if (validationCalls === 1) {
+        return [{ address: '93.184.216.34', family: 4 }];
+      }
+      return [{ address: '169.254.169.254', family: 4 }];
+    });
+
+    let connectLookup = createPinnedConnectLookup([
+      { address: '93.184.216.34', family: 4 },
+    ]);
+
+    const buf = await safeFetchLogoImage('https://cdn.example/logo.png', {
+      lookup,
+      buildConnectLookup: (addresses) => {
+        const pinned = createPinnedConnectLookup(addresses);
+        connectLookup = (hostname, options, callback) => {
+          pinned(hostname, options, (err, address, family) => {
+            if (Array.isArray(address)) {
+              for (const row of address) connectIps.push(row.address);
+            } else if (typeof address === 'string' && address.length > 0) {
+              connectIps.push(address);
+            }
+            callback(err, address, family);
+          });
+        };
+        return connectLookup;
+      },
+      undiciFetch: async (_url, init) => {
+        expect(init?.redirect).toBe('error');
+        expect(init?.dispatcher).toBeDefined();
+
+        const connectedIp = await new Promise<string>((resolve, reject) => {
+          connectLookup('cdn.example', { family: 4 }, (err, address) => {
+            if (err) reject(err);
+            else resolve(String(address));
+          });
+        });
+        expect(connectedIp).toBe('93.184.216.34');
+
+        const connectedAll = await new Promise<LogoDnsAddress[]>(
+          (resolve, reject) => {
+            connectLookup('cdn.example', { all: true }, (err, address) => {
+              if (err) reject(err);
+              else resolve(address as LogoDnsAddress[]);
+            });
+          },
+        );
+        expect(connectedAll).toEqual([
+          { address: '93.184.216.34', family: 4 },
+        ]);
+
+        const rebound = await lookup('cdn.example');
+        expect(rebound[0]?.address).toBe('169.254.169.254');
+
+        return new Response(TINY_PNG, {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        }) as never;
+      },
+    });
+
+    expect(buf?.equals(TINY_PNG)).toBe(true);
     expect(lookup.mock.calls.length).toBe(2);
     expect(connectIps).toContain('93.184.216.34');
     expect(connectIps).not.toContain('169.254.169.254');
@@ -277,9 +620,7 @@ describe('safeFetchLogoImage (SSRF)', () => {
     expect(family).toBe(4);
   });
 
-  it('produção: conexão HTTPS real via undici.Agent + lookup pinado (options.all)', async () => {
-    // Servidor local: o pin usa 127.0.0.1 só no connect (validação SSRF vê IP público).
-    // Exercita o Agent de produção com autoSelectFamily/`all:true` do Node 22.
+  it('CA-47.22 — HTTPS com createPinnedConnectLookup real confere Host e SNI', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'logo-pin-'));
     const keyPath = join(dir, 'key.pem');
     const certPath = join(dir, 'cert.pem');
@@ -305,22 +646,40 @@ describe('safeFetchLogoImage (SSRF)', () => {
     const key = readFileSync(keyPath);
     const cert = readFileSync(certPath);
 
-    const connectOpts: Array<{ all?: boolean }> = [];
-    const server = createServer({ key, cert }, (_req, res) => {
-      res.writeHead(200, {
-        'Content-Type': 'image/png',
-        'Content-Length': TINY_PNG.length,
-      });
-      res.end(TINY_PNG);
-    });
+    const received: { host: string | null; servername: string | null } = {
+      host: null,
+      servername: null,
+    };
+
+    const server = createServer(
+      {
+        key,
+        cert,
+        SNICallback: (servername, cb) => {
+          received.servername = servername;
+          cb(null, undefined);
+        },
+      },
+      (req, res) => {
+        received.host = typeof req.headers.host === 'string' ? req.headers.host : null;
+        res.writeHead(200, {
+          'Content-Type': 'image/png',
+          'Content-Length': TINY_PNG.length,
+        });
+        res.end(TINY_PNG);
+      },
+    );
 
     await new Promise<void>((resolve) => {
       server.listen(0, '127.0.0.1', () => resolve());
     });
     const port = (server.address() as AddressInfo).port;
+    const expectedHost = `logo.test:${port}`;
 
     try {
-      // Prova direta: string form falha; array form (como createPinnedConnectLookup) funciona.
+      const connectOpts: Array<{ all?: boolean }> = [];
+
+      // Prova: forma string antiga quebra com autoSelectFamily.
       const brokenAgent = new Agent({
         connect: {
           rejectUnauthorized: false,
@@ -331,7 +690,6 @@ describe('safeFetchLogoImage (SSRF)', () => {
                   ? Boolean((options as { all?: boolean }).all)
                   : undefined,
             });
-            // Forma antiga — quebra com autoSelectFamily
             cb(null, '127.0.0.1', 4);
           },
         },
@@ -347,24 +705,40 @@ describe('safeFetchLogoImage (SSRF)', () => {
       const buf = await safeFetchLogoImage(
         `https://logo.test:${port}/logo.png`,
         {
-          // Validação SSRF: IP público. Connect: pinado em 127.0.0.1 via lookup all-aware.
           lookup: async () => [{ address: '93.184.216.34', family: 4 }],
-          buildConnectLookup: () => {
-            // createPinnedConnectLookup recusa 127.0.0.1 (correto).
-            // Aqui usamos a mesma semântica all-aware, pinando o IP do servidor de teste.
-            return (_hostname, options, callback) => {
-              const all =
-                Boolean(
-                  options &&
-                    typeof options === 'object' &&
-                    'all' in options &&
-                    (options as { all?: boolean }).all === true,
-                );
-              if (all) {
-                callback(null, [{ address: '127.0.0.1', family: 4 }]);
-              } else {
-                callback(null, '127.0.0.1', 4);
-              }
+          // Usa createPinnedConnectLookup real sobre o IP validado; depois
+          // redireciona o TCP para o servidor local (harness) sem trocar a
+          // semântica all-aware de produção.
+          buildConnectLookup: (addresses) => {
+            const productionLookup = createPinnedConnectLookup(addresses);
+            return (hostname, options, callback) => {
+              productionLookup(hostname, options, (err, addressOrList, family) => {
+                if (err) {
+                  callback(err, '');
+                  return;
+                }
+                // Confirma que o pin de produção devolveu o IP público validado.
+                if (Array.isArray(addressOrList)) {
+                  expect(addressOrList.some((r) => r.address === '93.184.216.34')).toBe(
+                    true,
+                  );
+                  const all =
+                    Boolean(
+                      options &&
+                        typeof options === 'object' &&
+                        'all' in options &&
+                        (options as { all?: boolean }).all === true,
+                    );
+                  if (all) {
+                    callback(null, [{ address: '127.0.0.1', family: 4 }]);
+                  } else {
+                    callback(null, '127.0.0.1', 4);
+                  }
+                  return;
+                }
+                expect(addressOrList).toBe('93.184.216.34');
+                callback(null, '127.0.0.1', family ?? 4);
+              });
             };
           },
           createAgent: (connectLookup) =>
@@ -380,6 +754,8 @@ describe('safeFetchLogoImage (SSRF)', () => {
       expect(buf).not.toBeNull();
       expect(buf!.equals(TINY_PNG)).toBe(true);
       expect(connectOpts.some((o) => o.all === true)).toBe(true);
+      expect(received.host).toBe(expectedHost);
+      expect(received.servername).toBe('logo.test');
     } finally {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
@@ -387,7 +763,6 @@ describe('safeFetchLogoImage (SSRF)', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
-
 });
 
 afterEach(() => {
