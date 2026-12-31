@@ -103,6 +103,27 @@ export class BillingWebhookService {
     `;
 
     if (inserted === 0) {
+      // R3-O1: reenvio HTTP do mesmo evento FAILED reenfileira na hora (não espera o sweep).
+      const existing = await this.platformPrisma.billingWebhookEvent.findUnique({
+        where: { asaasEventId },
+        select: { status: true, attempts: true },
+      });
+      if (
+        existing?.status === 'FAILED' &&
+        existing.attempts < 5
+      ) {
+        await this.queue.add(
+          'asaas-webhook',
+          { asaasEventId },
+          {
+            jobId: `retry:${asaasEventId}:${Date.now()}`,
+            attempts: 10,
+            backoff: { type: 'exponential', delay: 2_000 },
+            removeOnComplete: 1000,
+            removeOnFail: 5000,
+          },
+        );
+      }
       return { ok: true };
     }
 

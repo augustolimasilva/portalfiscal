@@ -2,8 +2,24 @@ import { describe, expect, it } from 'vitest';
 
 import {
   resolveXmlIngestExtraction,
+  xmlIngestQuotaAlreadyReserved,
   XmlIngestPayloadError,
 } from './xml-ingest.payload';
+
+describe('xmlIngestQuotaAlreadyReserved (R3-B1)', () => {
+  it('true com quotaReserved ou origem de captura', () => {
+    expect(xmlIngestQuotaAlreadyReserved({ quotaReserved: true })).toBe(true);
+    expect(xmlIngestQuotaAlreadyReserved({ origin: 'SIEG' })).toBe(true);
+    expect(xmlIngestQuotaAlreadyReserved({ origin: 'QIVE' })).toBe(true);
+    expect(xmlIngestQuotaAlreadyReserved({ source: 'FOCUS_NFE' })).toBe(true);
+  });
+
+  it('false para upload do portal', () => {
+    expect(xmlIngestQuotaAlreadyReserved({ origin: 'UPLOAD_ZIP' })).toBe(false);
+    expect(xmlIngestQuotaAlreadyReserved({ origin: 'UPLOAD_XML' })).toBe(false);
+    expect(xmlIngestQuotaAlreadyReserved({})).toBe(false);
+  });
+});
 
 describe('resolveXmlIngestExtraction (#53)', () => {
   it('container=ZIP extrai ZIP independente do origin', () => {

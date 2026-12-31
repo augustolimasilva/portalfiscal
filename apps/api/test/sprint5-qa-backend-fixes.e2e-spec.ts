@@ -1,8 +1,10 @@
+import { getQueueToken } from '@nestjs/bullmq';
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { PrismaClient } from '@saas-fiscal/database';
 import { ErrorCodes } from '@saas-fiscal/shared';
 import * as argon2 from 'argon2';
+import type { Queue } from 'bullmq';
 import cookieParser from 'cookie-parser';
 import { randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
@@ -32,6 +34,7 @@ describe('Sprint 5 QA backend fixes B1–B3 / O1–O4 (#69)', () => {
   let admin: PrismaClient;
   let webhookService: BillingWebhookService;
   let asaas: MockAsaasBillingAdapter;
+  let billingQueue: Queue;
 
   const suffix = randomUUID().slice(0, 8);
   const ownerEmail = `qa-owner-${suffix}@example.com`;
@@ -113,6 +116,7 @@ describe('Sprint 5 QA backend fixes B1–B3 / O1–O4 (#69)', () => {
     await app.init();
 
     webhookService = app.get(BillingWebhookService);
+    billingQueue = app.get<Queue>(getQueueToken('billing-webhook'));
     asaas = app.get(ASAAS_BILLING_ADAPTER) as MockAsaasBillingAdapter;
 
     const ownerLogin = await request(app.getHttpServer())
@@ -562,5 +566,65 @@ describe('Sprint 5 QA backend fixes B1–B3 / O1–O4 (#69)', () => {
     });
     expect(after?.attempts).toBe(5);
     expect(after?.status).toBe('PROCESSED');
+  });
+
+  it('R3-O1 — reenvio HTTP de evento FAILED reenfileira na hora', async () => {
+    const sub = await admin.subscription.findFirst({
+      where: { tenantId, asaasSubId: { not: null } },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(sub?.asaasSubId).toBeTruthy();
+
+    const failedId = `evt_failed_retry_${suffix}`;
+    await admin.billingWebhookEvent.create({
+      data: {
+        id: randomUUID(),
+        asaasEventId: failedId,
+        eventType: 'PAYMENT_CONFIRMED',
+        asaasSubId: sub!.asaasSubId,
+        status: 'FAILED',
+        attempts: 1,
+        lastError: 'ASAAS_UNAVAILABLE',
+        payloadJson: {
+          id: failedId,
+          event: 'PAYMENT_CONFIRMED',
+          payment: { subscription: sub!.asaasSubId, status: 'CONFIRMED' },
+        },
+      },
+    });
+
+    const beforeJobs = await billingQueue.getJobs([
+      'waiting',
+      'delayed',
+      'active',
+    ]);
+    const beforeCount = beforeJobs.filter(
+      (j) => j.data.asaasEventId === failedId,
+    ).length;
+
+    const res = await request(app.getHttpServer())
+      .post('/api/billing/asaas/webhook')
+      .set('asaas-access-token', webhookToken)
+      .send({
+        id: failedId,
+        event: 'PAYMENT_CONFIRMED',
+        payment: { subscription: sub!.asaasSubId, status: 'CONFIRMED' },
+      });
+    expect(res.status).toBe(200);
+
+    const afterJobs = await billingQueue.getJobs([
+      'waiting',
+      'delayed',
+      'active',
+    ]);
+    const afterCount = afterJobs.filter(
+      (j) => j.data.asaasEventId === failedId,
+    ).length;
+    expect(afterCount).toBeGreaterThan(beforeCount);
+
+    const row = await admin.billingWebhookEvent.findUnique({
+      where: { asaasEventId: failedId },
+    });
+    expect(row?.status).toBe('FAILED');
   });
 });

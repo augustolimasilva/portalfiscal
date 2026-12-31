@@ -16,11 +16,15 @@ describe('CaptureSyncProcessor (#53 origem real)', () => {
   const credentialUpdate = vi.fn();
   const clientFindFirst = vi.fn();
   const credentialFindFirst = vi.fn();
+  const tenantFindUnique = vi.fn();
+  const subscriptionFindFirst = vi.fn();
 
   const prisma = {
     withTenant: vi.fn(
       async (_tenantId: string, fn: (tx: unknown) => unknown) =>
         fn({
+          tenant: { findUnique: tenantFindUnique },
+          subscription: { findFirst: subscriptionFindFirst },
           integrationCredential: {
             findFirst: credentialFindFirst,
             update: credentialUpdate,
@@ -45,6 +49,11 @@ describe('CaptureSyncProcessor (#53 origem real)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    tenantFindUnique.mockResolvedValue({
+      status: 'ACTIVE',
+      trialEndsAt: null,
+    });
+    subscriptionFindFirst.mockResolvedValue(null);
     clientFindFirst.mockResolvedValue({ cnpj: '11222333000181' });
     captureJobUpdate.mockResolvedValue({});
     credentialUpdate.mockResolvedValue({});
@@ -124,6 +133,7 @@ describe('CaptureSyncProcessor (#53 origem real)', () => {
           clientId: 'client-1',
           container: 'ZIP',
           origin: provider,
+          quotaReserved: true,
         }),
         expect.any(Object),
       );
@@ -135,6 +145,87 @@ describe('CaptureSyncProcessor (#53 origem real)', () => {
       expect(payload).not.toHaveProperty('source');
     });
   }
+
+  it.each(['PAST_DUE', 'SUSPENDED'] as const)(
+    'R3-B2 — tenant %s encerra sem importar nem criar lote',
+    async (status) => {
+      tenantFindUnique.mockResolvedValue({
+        status,
+        trialEndsAt: null,
+      });
+      credentialFindFirst.mockResolvedValue({
+        id: 'cred-1',
+        tenantId: 't1',
+        clientId: 'client-1',
+        provider: 'SIEG',
+        active: true,
+        credentialsEnc: 'enc',
+        lastNsu: null,
+      });
+
+      processor = buildProcessor('SIEG');
+      await processor.process({
+        data: {
+          tenantId: 't1',
+          captureJobId: 'cap-blocked',
+          credentialId: 'cred-1',
+          clientId: 'client-1',
+        },
+      } as never);
+
+      expect(xmlBatchCreate).not.toHaveBeenCalled();
+      expect(ingestQueue.add).not.toHaveBeenCalled();
+      expect(storage.putObject).not.toHaveBeenCalled();
+      expect(captureJobUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: 'FAILED',
+            errorMessage:
+              status === 'PAST_DUE'
+                ? 'TENANT_PAST_DUE'
+                : 'TENANT_ACCESS_DENIED',
+          }),
+        }),
+      );
+    },
+  );
+
+  it('R3-B2 — trial expirado encerra sem importar', async () => {
+    tenantFindUnique.mockResolvedValue({
+      status: 'TRIAL',
+      trialEndsAt: new Date(Date.now() - 60_000),
+    });
+    credentialFindFirst.mockResolvedValue({
+      id: 'cred-1',
+      tenantId: 't1',
+      clientId: 'client-1',
+      provider: 'SIEG',
+      active: true,
+      credentialsEnc: 'enc',
+      lastNsu: null,
+    });
+
+    processor = buildProcessor('SIEG');
+    await processor.process({
+      data: {
+        tenantId: 't1',
+        captureJobId: 'cap-trial',
+        credentialId: 'cred-1',
+        clientId: 'client-1',
+      },
+    } as never);
+
+    expect(xmlBatchCreate).not.toHaveBeenCalled();
+    expect(ingestQueue.add).not.toHaveBeenCalled();
+    expect(captureJobUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'FAILED',
+          errorMessage: 'TENANT_PAST_DUE',
+        }),
+      }),
+    );
+  });
 
   it('captura sem documentos não cria lote nem enfileira xml-ingest', async () => {
     credentialFindFirst.mockResolvedValue({

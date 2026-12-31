@@ -3,7 +3,12 @@ import { Logger } from '@nestjs/common';
 import type { Job, Queue } from 'bullmq';
 import AdmZip from 'adm-zip';
 import { randomUUID } from 'node:crypto';
+import { ErrorCodes } from '@saas-fiscal/shared';
 
+import {
+  resolveTenantAccess,
+  type TenantStatusName,
+} from '../../common/access/tenant-access.policy';
 import { ApiException } from '../../common/errors/api.exception';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
@@ -12,7 +17,6 @@ import { CaptureAdapterRegistry } from '../ingestion/adapters/capture-adapter.re
 import type { CaptureProvider } from '../ingestion/adapters/xml-capture.adapter';
 import type { XmlIngestJobData } from '../ingestion/ingestion.service';
 import { StorageService } from '../ingestion/storage.service';
-import { ErrorCodes } from '@saas-fiscal/shared';
 
 export type CaptureSyncJobData = {
   tenantId: string;
@@ -41,6 +45,49 @@ export class CaptureSyncProcessor extends WorkerHost {
 
   override async process(job: Job<CaptureSyncJobData>): Promise<void> {
     const { tenantId, captureJobId, credentialId, clientId } = job.data;
+
+    // R3-B2: worker respeita TenantAccessPolicy (não importa em PAST_DUE/SUSPENDED/trial expirado).
+    const accessSnapshot = await this.prisma.withTenant(tenantId, async (tx) => {
+      const tenant = await tx.tenant.findUnique({
+        where: { id: tenantId },
+        select: { status: true, trialEndsAt: true },
+      });
+      if (!tenant) return null;
+      const latestSub = await tx.subscription.findFirst({
+        where: { tenantId },
+        orderBy: { createdAt: 'desc' },
+        select: { currentPeriodEnd: true },
+      });
+      return {
+        status: tenant.status as TenantStatusName,
+        trialEndsAt: tenant.trialEndsAt,
+        canceledPeriodEnd: latestSub?.currentPeriodEnd ?? null,
+      };
+    });
+    if (!accessSnapshot) {
+      await this.failJob(tenantId, captureJobId, 'Escritório não encontrado');
+      return;
+    }
+    const accessLevel = resolveTenantAccess(accessSnapshot);
+    if (accessLevel !== 'FULL') {
+      this.logger.warn(
+        {
+          tenantId,
+          captureJobId,
+          accessLevel,
+          status: accessSnapshot.status,
+        },
+        'Captura encerrada sem importar: tenant sem acesso FULL',
+      );
+      await this.failJob(
+        tenantId,
+        captureJobId,
+        accessLevel === 'READ_ONLY'
+          ? ErrorCodes.TENANT_PAST_DUE
+          : ErrorCodes.TENANT_ACCESS_DENIED,
+      );
+      return;
+    }
 
     const credential = await this.prisma.withTenant(tenantId, async (tx) => {
       return tx.integrationCredential.findFirst({
@@ -196,6 +243,8 @@ export class CaptureSyncProcessor extends WorkerHost {
               | 'QIVE'
               | 'FOCUS_NFE'
               | 'NUVEM_FISCAL',
+            // Cota já reservada acima — xml-ingest não reserva de novo (R3-B1).
+            quotaReserved: true,
           } satisfies XmlIngestJobData,
           {
             attempts: 3,

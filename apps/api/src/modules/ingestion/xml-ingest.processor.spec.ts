@@ -83,6 +83,7 @@ describe('XmlIngestProcessor (#53)', () => {
         archiveKey: 't1/c1/2026-12/batch-1/archive.zip',
         container: 'ZIP',
         origin: 'SIEG',
+        quotaReserved: true,
       }),
     ).resolves.toBeUndefined();
 
@@ -91,6 +92,41 @@ describe('XmlIngestProcessor (#53)', () => {
       expect(data).not.toHaveProperty('source');
     }
     expect(storage.getObject).toHaveBeenCalledOnce();
+    // Captura já reservou na criação do lote.
+    expect(quotas.reserveXmlQuota).not.toHaveBeenCalled();
+  });
+
+  it('R3-B1 — captura SIEG/quotaReserved não chama reserveXmlQuota de novo', async () => {
+    storage.getObject.mockResolvedValue(buildZipWithXml());
+    await runJob({
+      tenantId: 't1',
+      batchId: 'batch-cap',
+      clientId: 'c1',
+      competence: '2026-12',
+      archiveKey: 't1/c1/2026-12/batch-cap/archive.zip',
+      container: 'ZIP',
+      origin: 'SIEG',
+      quotaReserved: true,
+    });
+    expect(quotas.reserveXmlQuota).not.toHaveBeenCalled();
+  });
+
+  it('R3-B1 — UPLOAD_ZIP continua reservando cota após extração', async () => {
+    storage.getObject.mockResolvedValue(buildZipWithXml());
+    await runJob({
+      tenantId: 't1',
+      batchId: 'batch-up',
+      clientId: 'c1',
+      competence: '2026-12',
+      archiveKey: 't1/c1/2026-12/batch-up/archive.zip',
+      container: 'ZIP',
+      origin: 'UPLOAD_ZIP',
+    });
+    expect(quotas.reserveXmlQuota).toHaveBeenCalledWith(
+      expect.anything(),
+      't1',
+      1,
+    );
   });
 
   it('container=XML lê XML único sem passar pelo extrator ZIP', async () => {

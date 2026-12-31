@@ -13,6 +13,7 @@ import type { RtcAuditJobData } from './ingestion.service';
 import { StorageService } from './storage.service';
 import {
   resolveXmlIngestExtraction,
+  xmlIngestQuotaAlreadyReserved,
   type XmlIngestJobData,
 } from './xml-ingest.payload';
 import {
@@ -108,9 +109,12 @@ export class XmlIngestProcessor extends WorkerHost {
       throw error;
     }
 
-    // ZIP (upload ou captura): reserva cota após extração; XML unitário já reservou 1 no upload.
-    // `container` (#53) substitui o antigo `source === 'UPLOAD_XML'`.
-    if (extraction.container !== 'XML') {
+    // ZIP upload: reserva cota após extração. XML unitário já reservou 1 no upload.
+    // Captura (SIEG/Qive/…): cota já reservada na criação do lote — não reservar de novo (R3-B1).
+    if (
+      extraction.container !== 'XML' &&
+      !xmlIngestQuotaAlreadyReserved(job.data)
+    ) {
       try {
         await this.prisma.withTenant(tenantId, async (tx) => {
           await this.quotas.reserveXmlQuota(tx, tenantId, files.length);
