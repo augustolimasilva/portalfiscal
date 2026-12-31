@@ -108,7 +108,8 @@ export class AiCreditsService {
         data: {
           tenantId: input.tenantId,
           clientId: input.clientId ?? null,
-          userId: input.userId ?? null,
+          userId:
+            input.userId && input.userId.length > 0 ? input.userId : null,
           feature: FEATURE_ENUM[input.feature],
           provider: PROVIDER_ENUM[input.provider],
           model: input.model,

@@ -808,6 +808,87 @@ describe('PostgreSQL RLS isolation', () => {
     });
   });
 
+  it('CA-67.37 — auth_lookup_api_key_by_hash devolve só campos estreitos', async () => {
+    const keyId = randomUUID();
+    const rawKey = `fp_live_abcdefgh_${'a'.repeat(43)}`;
+    const keyHash = sha256(rawKey);
+    await admin.apiKey.create({
+      data: {
+        id: keyId,
+        tenantId: tenantAId,
+        name: 'RLS lookup',
+        keyPrefix: 'fp_live_abcdefgh',
+        keyHash,
+        scopes: ['audits:read'],
+        rateLimitRpm: 120,
+        createdBy: userAId,
+      },
+    });
+
+    const rows = await app.$queryRaw<
+      Array<{
+        id: string;
+        tenant_id: string;
+        scopes: string[];
+        rate_limit_rpm: number;
+        revoked_at: Date | null;
+        key_hash?: string;
+      }>
+    >`SELECT * FROM auth_lookup_api_key_by_hash(${keyHash})`;
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.id).toBe(keyId);
+    expect(rows[0]?.tenant_id).toBe(tenantAId);
+    expect(rows[0]?.scopes).toEqual(['audits:read']);
+    expect(rows[0]?.rate_limit_rpm).toBe(120);
+    expect(rows[0]?.revoked_at).toBeNull();
+    expect(rows[0]?.key_hash).toBeUndefined();
+    expect(Object.keys(rows[0] ?? {}).sort()).toEqual(
+      ['id', 'rate_limit_rpm', 'revoked_at', 'scopes', 'tenant_id'].sort(),
+    );
+
+    await admin.apiKey.deleteMany({ where: { id: keyId } });
+  });
+
+  it('CA-67.36 — api_keys isoladas entre tenants sob RLS', async () => {
+    const keyA = randomUUID();
+    const keyB = randomUUID();
+    await admin.apiKey.createMany({
+      data: [
+        {
+          id: keyA,
+          tenantId: tenantAId,
+          name: 'A',
+          keyPrefix: 'fp_live_aaaaaaa1',
+          keyHash: sha256('key-a'),
+          scopes: ['audits:read'],
+          createdBy: userAId,
+        },
+        {
+          id: keyB,
+          tenantId: tenantBId,
+          name: 'B',
+          keyPrefix: 'fp_live_bbbbbbb1',
+          keyHash: sha256('key-b'),
+          scopes: ['audits:write'],
+          createdBy: userBId,
+        },
+      ],
+    });
+
+    const seenA = await withTenantTransaction(app, tenantAId, async (tx) => {
+      return tx.apiKey.findMany({ where: { tenantId: tenantAId } });
+    });
+    expect(seenA.map((k) => k.id)).toEqual([keyA]);
+
+    const cross = await withTenantTransaction(app, tenantAId, async (tx) => {
+      return tx.apiKey.findFirst({ where: { id: keyB } });
+    });
+    expect(cross).toBeNull();
+
+    await admin.apiKey.deleteMany({ where: { id: { in: [keyA, keyB] } } });
+  });
+
   it('CA-69.52 — assinaturas isoladas entre tenants sob RLS', async () => {
     const subA = await admin.subscription.create({
       data: {

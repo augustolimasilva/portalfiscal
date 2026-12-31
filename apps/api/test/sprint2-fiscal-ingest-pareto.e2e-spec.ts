@@ -131,6 +131,23 @@ describe('Sprint 2 — Auth hardening, ingestão e Pareto E2E', () => {
     admin = new PrismaClient({ datasources: { db: { url: migrationUrl } } });
     await admin.$connect();
 
+    const starter = await admin.plan.findFirst({
+      where: { code: 'starter', active: true },
+    });
+    if (!starter) {
+      await admin.plan.create({
+        data: {
+          code: 'starter',
+          name: 'Starter',
+          priceCents: 9900,
+          maxClients: 10,
+          maxXmlsMonth: 1000,
+          maxAiCredits: 100,
+          active: true,
+        },
+      });
+    }
+
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();

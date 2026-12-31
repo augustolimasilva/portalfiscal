@@ -1,0 +1,614 @@
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { PrismaClient } from '@saas-fiscal/database';
+import { CRC_DISCLAIMER, ErrorCodes } from '@saas-fiscal/shared';
+import * as argon2 from 'argon2';
+import cookieParser from 'cookie-parser';
+import { randomUUID } from 'node:crypto';
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { AppModule } from '../src/app.module';
+import { ApiExceptionFilter } from '../src/common/errors/api-exception.filter';
+import { cookieHeader, parseCookies } from './helpers';
+
+const migrationUrl = process.env.DATABASE_MIGRATION_URL;
+const platformUrl = process.env.DATABASE_PLATFORM_URL;
+
+if (!migrationUrl || !platformUrl) {
+  throw new Error('DATABASE_MIGRATION_URL e DATABASE_PLATFORM_URL são obrigatórios');
+}
+
+function buildXml(accessKey44: string, crt = 1): string {
+  return `
+<nfeSimulado>
+  <accessKey44>${accessKey44}</accessKey44>
+  <crt>${crt}</crt>
+  <issuerCnpj>11222333000181</issuerCnpj>
+  <totalAmountBrl>1000.00</totalAmountBrl>
+  <declaredCbsBrl>9.00</declaredCbsBrl>
+  <declaredIbsBrl>1.00</declaredIbsBrl>
+  <item>
+    <itemNumber>1</itemNumber>
+    <xProd>Produto API Publica</xProd>
+    <ncm>22030000</ncm>
+    <cfop>5102</cfop>
+    <quantity>1</quantity>
+    <unitValueBrl>1000.00</unitValueBrl>
+    <totalValueBrl>1000.00</totalValueBrl>
+    <cst>000</cst>
+    <cClassTrib>000001</cClassTrib>
+    <declaredCbsBrl>9.00</declaredCbsBrl>
+    <declaredIbsBrl>1.00</declaredIbsBrl>
+    <hasIbscbsGroup>true</hasIbscbsGroup>
+  </item>
+</nfeSimulado>`;
+}
+
+describe('Sprint 5 — API Pública v1 e API Keys E2E (#67)', () => {
+  let app: INestApplication;
+  let admin: PrismaClient;
+
+  const suffix = randomUUID().slice(0, 8);
+  const ownerEmail = `pub-owner-${suffix}@example.com`;
+  const adminEmail = `pub-admin-${suffix}@example.com`;
+  const password = 'SenhaForte10!';
+
+  let tenantId = '';
+  let tenantBId = '';
+  let planStarterId = '';
+  let planOtherId = '';
+  let clientCnpj = '';
+  let clientBCnpj = '';
+  let ownerCookies: Record<string, string> = {};
+  let adminCookies: Record<string, string> = {};
+  let apiKeyRaw = '';
+  let apiKeyId = '';
+  let readOnlyKey = '';
+
+  beforeAll(async () => {
+    process.env.RTC_ENGINE_MODE = 'mock';
+    process.env.AI_GATEWAY_MODE = 'mock';
+    process.env.STORAGE_MODE = 'local';
+    process.env.LOCAL_STORAGE_ROOT =
+      process.env.LOCAL_STORAGE_ROOT ?? `/tmp/saas-fiscal-pub-${suffix}`;
+    process.env.ENCRYPTION_MASTER_KEY =
+      process.env.ENCRYPTION_MASTER_KEY ??
+      '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    process.env.JWT_TENANT_ACCESS_SECRET =
+      process.env.JWT_TENANT_ACCESS_SECRET ?? 'a'.repeat(64);
+    process.env.JWT_TENANT_REFRESH_SECRET =
+      process.env.JWT_TENANT_REFRESH_SECRET ?? 'b'.repeat(64);
+    process.env.JWT_PLATFORM_ACCESS_SECRET =
+      process.env.JWT_PLATFORM_ACCESS_SECRET ?? 'c'.repeat(64);
+    process.env.JWT_PLATFORM_REFRESH_SECRET =
+      process.env.JWT_PLATFORM_REFRESH_SECRET ?? 'd'.repeat(64);
+    process.env.REDIS_URL = process.env.REDIS_URL ?? 'redis://127.0.0.1:6379';
+
+    admin = new PrismaClient({ datasources: { db: { url: migrationUrl } } });
+    await admin.$connect();
+
+    const starter =
+      (await admin.plan.findFirst({ where: { code: 'starter' } })) ??
+      (await admin.plan.create({
+        data: {
+          code: 'starter',
+          name: 'Starter',
+          priceCents: 9900,
+          maxClients: 10,
+          maxXmlsMonth: 1000,
+          maxAiCredits: 100,
+        },
+      }));
+    planStarterId = starter.id;
+
+    const other = await admin.plan.create({
+      data: {
+        code: `other-${suffix}`,
+        name: 'Other Plan',
+        priceCents: 1,
+        maxClients: 5,
+        maxXmlsMonth: 100,
+        maxAiCredits: 50,
+        active: true,
+        featuresJson: { publicApi: false },
+      },
+    });
+    planOtherId = other.id;
+
+    const existingRule = await admin.fiscalRuleVersion.findFirst({
+      where: { isActive: true },
+    });
+    if (!existingRule) {
+      await admin.fiscalRuleVersion.create({
+        data: {
+          id: randomUUID(),
+          rtcRegularVersion: 'mock-1.0.0',
+          rtcSimplesVersion: 'mock-1.0.0',
+          cclasstribDate: new Date('2026-01-01'),
+          siscomexNcmDate: new Date('2026-01-01'),
+          checksumSha256: `checksum-pub-${suffix}`,
+          isActive: true,
+          deployedAt: new Date(),
+        },
+      });
+    }
+
+    const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
+    clientCnpj = `2${suffix.replace(/\D/g, '').padEnd(13, '0')}`.slice(0, 14);
+    clientBCnpj = `3${suffix.replace(/\D/g, '').padEnd(13, '0')}`.slice(0, 14);
+
+    const tenant = await admin.tenant.create({
+      data: {
+        cnpj: `1${suffix.replace(/\D/g, '').padEnd(13, '0')}`.slice(0, 14),
+        name: `Public API Office ${suffix}`,
+        slug: `pub-${suffix}`,
+        planId: planStarterId,
+        status: 'ACTIVE',
+        users: {
+          create: [
+            {
+              email: ownerEmail,
+              name: 'Owner',
+              role: 'TENANT_OWNER',
+              passwordHash,
+              active: true,
+              emailVerifiedAt: new Date(),
+            },
+            {
+              email: adminEmail,
+              name: 'Admin',
+              role: 'FISCAL_ADMIN',
+              passwordHash,
+              active: true,
+              emailVerifiedAt: new Date(),
+            },
+          ],
+        },
+        clients: {
+          create: {
+            cnpj: clientCnpj,
+            razaoSocial: 'Cliente A',
+            taxRegime: 'SIMPLES_NACIONAL',
+            active: true,
+          },
+        },
+      },
+      include: { users: true, clients: true },
+    });
+    tenantId = tenant.id;
+
+    const tenantB = await admin.tenant.create({
+      data: {
+        cnpj: `9${suffix.replace(/\D/g, '').padEnd(13, '0')}`.slice(0, 14),
+        name: `Other Tenant ${suffix}`,
+        slug: `pub-b-${suffix}`,
+        planId: planOtherId,
+        status: 'ACTIVE',
+        users: {
+          create: {
+            email: `owner-b-${suffix}@example.com`,
+            name: 'Owner B',
+            role: 'TENANT_OWNER',
+            passwordHash,
+            active: true,
+            emailVerifiedAt: new Date(),
+          },
+        },
+        clients: {
+          create: {
+            cnpj: clientBCnpj,
+            razaoSocial: 'Cliente B',
+            taxRegime: 'LUCRO_PRESUMIDO',
+            active: true,
+          },
+        },
+      },
+    });
+    tenantBId = tenantB.id;
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+
+    app = moduleRef.createNestApplication();
+    app.use(cookieParser());
+    app.setGlobalPrefix('api');
+    app.useGlobalFilters(new ApiExceptionFilter());
+    await app.init();
+
+    const loginOwner = await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({ email: ownerEmail, password });
+    expect([200, 201]).toContain(loginOwner.status);
+    ownerCookies = parseCookies(loginOwner);
+
+    const loginAdmin = await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({ email: adminEmail, password });
+    expect([200, 201]).toContain(loginAdmin.status);
+    adminCookies = parseCookies(loginAdmin);
+  }, 120_000);
+
+  afterAll(async () => {
+    await app?.close();
+    await admin?.$disconnect();
+  });
+
+  it('CA-67.5 — FISCAL_ADMIN não gerencia API Keys', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/api/api-keys')
+      .set('Cookie', cookieHeader(adminCookies));
+    expect(res.status).toBe(403);
+  });
+
+  it('CA-67.3 / CA-67.4 — cria e lista chave sem segredo', async () => {
+    const created = await request(app.getHttpServer())
+      .post('/api/api-keys')
+      .set('Cookie', cookieHeader(ownerCookies))
+      .send({
+        name: 'Integração ERP',
+        scopes: ['audits:write', 'audits:read', 'classify:write'],
+        rateLimitRpm: 999,
+      });
+    // rateLimitRpm no body → strict schema → 400
+    expect(created.status).toBe(400);
+    expect(created.body.code).toBe(ErrorCodes.VALIDATION_FAILED);
+
+    const ok = await request(app.getHttpServer())
+      .post('/api/api-keys')
+      .set('Cookie', cookieHeader(ownerCookies))
+      .send({
+        name: 'Integração ERP',
+        scopes: ['audits:write', 'audits:read', 'classify:write'],
+      });
+    expect(ok.status).toBe(201);
+    expect(ok.body.apiKey).toMatch(/^fp_live_/);
+    expect(ok.body.rateLimitRpm).toBe(120);
+    expect(ok.body.keyHash).toBeUndefined();
+    apiKeyRaw = ok.body.apiKey as string;
+    apiKeyId = ok.body.id as string;
+
+    const list = await request(app.getHttpServer())
+      .get('/api/api-keys')
+      .set('Cookie', cookieHeader(ownerCookies));
+    expect(list.status).toBe(200);
+    expect(list.body.data[0].apiKey).toBeUndefined();
+    expect(list.body.data[0].keyHash).toBeUndefined();
+    expect(list.body.data[0].keyPrefix).toMatch(/^fp_live_/);
+
+    const readOnly = await request(app.getHttpServer())
+      .post('/api/api-keys')
+      .set('Cookie', cookieHeader(ownerCookies))
+      .send({ name: 'Read only', scopes: ['audits:read'] });
+    expect(readOnly.status).toBe(201);
+    readOnlyKey = readOnly.body.apiKey as string;
+  });
+
+  it('CA-67.1 / CA-67.2 — auth e escopos', async () => {
+    const missing = await request(app.getHttpServer()).get(
+      `/api/v1/clients/${clientCnpj}/risk-summary?competence=2026-01`,
+    );
+    expect(missing.status).toBe(401);
+
+    const bad = await request(app.getHttpServer())
+      .get(`/api/v1/clients/${clientCnpj}/risk-summary?competence=2026-01`)
+      .set('X-API-Key', 'fp_live_ffffffff_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx');
+    expect(bad.status).toBe(401);
+
+    const scope = await request(app.getHttpServer())
+      .post('/api/v1/audits/xml')
+      .set('X-API-Key', readOnlyKey)
+      .set('Idempotency-Key', 'scope-1')
+      .send({ xmlUtf8: buildXml('35260111222333000181550010000000011000000001') });
+    expect(scope.status).toBe(403);
+  });
+
+  it('CA-67.12 — Idempotency-Key obrigatório', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/api/v1/audits/xml')
+      .set('X-API-Key', apiKeyRaw)
+      .send({ xmlUtf8: buildXml('35260111222333000181550010000000011000000002') });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe(ErrorCodes.IDEMPOTENCY_KEY_REQUIRED);
+  });
+
+  it('CA-67.24 / CA-67.38 / CA-67.44 / CA-67.45 — auditoria síncrona', async () => {
+    const accessKey = '35260111222333000181550010000000011000000003';
+    const res = await request(app.getHttpServer())
+      .post('/api/v1/audits/xml')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', 'audit-xml-1')
+      .send({
+        xmlUtf8: buildXml(accessKey, 1),
+        clientCnpj,
+      });
+    expect(res.status).toBe(200);
+    expect(res.body.persisted).toBe(false);
+    expect(res.body.meta.disclaimer).toBe(CRC_DISCLAIMER);
+    expect(res.body.meta.fiscalRuleVersionId).toBeTruthy();
+    expect(res.body.meta.rtcRegularVersion).toBeTruthy();
+    expect(res.headers['x-ratelimit-limit']).toBeTruthy();
+
+    const batches = await admin.xmlBatch.count({
+      where: { tenantId, source: 'PUBLIC_API' },
+    });
+    // ainda sem lote criado nesta chamada
+    expect(batches).toBe(0);
+
+    const noRegime = await request(app.getHttpServer())
+      .post('/api/v1/audits/xml')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', 'audit-xml-no-regime')
+      .send({ xmlUtf8: buildXml('35260111222333000181550010000000011000000004', 3) });
+    expect(noRegime.status).toBe(400);
+    expect(noRegime.body.code).toBe(ErrorCodes.VALIDATION_FAILED);
+  });
+
+  it('CA-67.14 / CA-67.16 — idempotência replay e conflito', async () => {
+    const accessKey = '35260111222333000181550010000000011000000005';
+    const body = { xmlUtf8: buildXml(accessKey, 1), clientCnpj };
+    const first = await request(app.getHttpServer())
+      .post('/api/v1/audits/xml')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', 'replay-1')
+      .send(body);
+    expect(first.status).toBe(200);
+
+    const replay = await request(app.getHttpServer())
+      .post('/api/v1/audits/xml')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', 'replay-1')
+      .send(body);
+    expect(replay.status).toBe(200);
+    expect(replay.headers['idempotent-replayed']).toBe('true');
+    expect(replay.body.accessKey44).toBe(first.body.accessKey44);
+
+    const conflict = await request(app.getHttpServer())
+      .post('/api/v1/audits/xml')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', 'replay-1')
+      .send({
+        xmlUtf8: buildXml('35260111222333000181550010000000011000000006', 1),
+        clientCnpj,
+      });
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.code).toBe(ErrorCodes.IDEMPOTENCY_KEY_REUSED);
+  });
+
+  it('CA-67.25 / CA-67.27 / CA-67.28 — lote público e isolamento', async () => {
+    const xml = buildXml('35260111222333000181550010000000011000000007', 1);
+    const created = await request(app.getHttpServer())
+      .post('/api/v1/audits/batches')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', 'batch-1')
+      .field('clientCnpj', clientCnpj)
+      .field('competence', '2026-01')
+      .attach('file', Buffer.from(xml, 'utf8'), 'nota.xml');
+    expect(created.status).toBe(202);
+    expect(created.body.batchId).toBeTruthy();
+    expect(created.body.status).toBe('QUEUED');
+
+    const row = await admin.xmlBatch.findUnique({
+      where: { id: created.body.batchId },
+    });
+    expect(row?.source).toBe('PUBLIC_API');
+    expect(row?.tenantId).toBe(tenantId);
+
+    const audit = await admin.auditLog.findFirst({
+      where: {
+        tenantId,
+        action: 'PUBLIC_API_BATCH_CREATED',
+        actorType: 'API_KEY',
+        actorId: apiKeyId,
+      },
+    });
+    expect(audit).toBeTruthy();
+
+    const status = await request(app.getHttpServer())
+      .get(`/api/v1/audits/batches/${created.body.batchId}`)
+      .set('X-API-Key', apiKeyRaw);
+    expect(status.status).toBe(200);
+    expect(status.body.meta.disclaimer).toBe(CRC_DISCLAIMER);
+    expect(status.body.source).toBe('PUBLIC_API');
+
+    const foreign = await request(app.getHttpServer())
+      .post('/api/v1/audits/batches')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', 'batch-foreign')
+      .field('clientCnpj', clientBCnpj)
+      .field('competence', '2026-01')
+      .attach('file', Buffer.from(xml, 'utf8'), 'nota.xml');
+    expect(foreign.status).toBe(404);
+    expect(foreign.body.code).toBe(ErrorCodes.CLIENT_NOT_FOUND);
+  });
+
+  it('CA-67.41 / CA-67.43 — risk-summary zerado e competence inválida', async () => {
+    const empty = await request(app.getHttpServer())
+      .get(`/api/v1/clients/${clientCnpj}/risk-summary?competence=2026-06`)
+      .set('X-API-Key', apiKeyRaw);
+    expect(empty.status).toBe(200);
+    expect(empty.body.totalRiskBrl).toBe('0.00');
+    expect(empty.body.semaphore).toBe('GREEN');
+    expect(empty.body.topFindings).toEqual([]);
+    expect(empty.body.meta.disclaimer).toBe(CRC_DISCLAIMER);
+
+    const bad = await request(app.getHttpServer())
+      .get(`/api/v1/clients/${clientCnpj}/risk-summary`)
+      .set('X-API-Key', apiKeyRaw);
+    expect(bad.status).toBe(400);
+    expect(bad.body.code).toBe(ErrorCodes.VALIDATION_FAILED);
+
+    const other = await request(app.getHttpServer())
+      .get(`/api/v1/clients/${clientBCnpj}/risk-summary?competence=2026-01`)
+      .set('X-API-Key', apiKeyRaw);
+    expect(other.status).toBe(404);
+  });
+
+  it('CA-67.29 / CA-67.31 — classify grava sugestão sem aprovar', async () => {
+    const missingCnpj = await request(app.getHttpServer())
+      .post('/api/v1/classify/cclasstrib')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', 'classify-missing')
+      .send({
+        ncm: '22030000',
+        cfop: '5102',
+        xProd: 'Cerveja artesanal',
+      });
+    expect(missingCnpj.status).toBe(400);
+
+    const res = await request(app.getHttpServer())
+      .post('/api/v1/classify/cclasstrib')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', 'classify-1')
+      .send({
+        clientCnpj,
+        ncm: '22030000',
+        cfop: '5102',
+        xProd: 'Cerveja artesanal API',
+      });
+    expect(res.status).toBe(200);
+    expect(['AI_SUGGESTED', 'MANUAL_REVIEW', 'APPROVED']).toContain(
+      res.body.catalogStatus,
+    );
+    expect(res.body.catalogStatus).not.toBe('APPROVED');
+    expect(res.body.meta.disclaimer).toBe(CRC_DISCLAIMER);
+
+    const catalog = await admin.clientProductCatalog.findUnique({
+      where: { id: res.body.catalogId },
+    });
+    expect(catalog?.status).not.toBe('APPROVED');
+    expect(catalog?.approvedCst).toBeNull();
+
+    const audit = await admin.auditLog.findFirst({
+      where: {
+        tenantId,
+        action: 'PUBLIC_API_CLASSIFY_SUGGESTED',
+        actorType: 'API_KEY',
+        actorId: apiKeyId,
+      },
+    });
+    expect(audit).toBeTruthy();
+  });
+
+  it('CA-67.34 — PAST_DUE bloqueia batches/classify e libera GET/xml', async () => {
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: { status: 'PAST_DUE' },
+    });
+
+    const getOk = await request(app.getHttpServer())
+      .get(`/api/v1/clients/${clientCnpj}/risk-summary?competence=2026-01`)
+      .set('X-API-Key', apiKeyRaw);
+    expect(getOk.status).toBe(200);
+
+    const xmlOk = await request(app.getHttpServer())
+      .post('/api/v1/audits/xml')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', 'past-due-xml')
+      .send({
+        xmlUtf8: buildXml('35260111222333000181550010000000011000000008', 1),
+        clientCnpj,
+      });
+    expect(xmlOk.status).toBe(200);
+
+    const batchDenied = await request(app.getHttpServer())
+      .post('/api/v1/audits/batches')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', 'past-due-batch')
+      .field('clientCnpj', clientCnpj)
+      .field('competence', '2026-01')
+      .attach(
+        'file',
+        Buffer.from(
+          buildXml('35260111222333000181550010000000011000000009', 1),
+          'utf8',
+        ),
+        'nota.xml',
+      );
+    expect(batchDenied.status).toBe(403);
+    expect(batchDenied.body.code).toBe(ErrorCodes.TENANT_PAST_DUE);
+
+    // CA-67.9 — revogação permitida em PAST_DUE; criação bloqueada
+    const createDenied = await request(app.getHttpServer())
+      .post('/api/api-keys')
+      .set('Cookie', cookieHeader(ownerCookies))
+      .send({ name: 'x', scopes: ['audits:read'] });
+    expect(createDenied.status).toBe(403);
+    expect(createDenied.body.code).toBe(ErrorCodes.TENANT_PAST_DUE);
+
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: { status: 'ACTIVE' },
+    });
+  });
+
+  it('CA-67.35 — SUSPENDED bloqueia toda /api/v1', async () => {
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: { status: 'SUSPENDED' },
+    });
+    const res = await request(app.getHttpServer())
+      .get(`/api/v1/clients/${clientCnpj}/risk-summary?competence=2026-01`)
+      .set('X-API-Key', apiKeyRaw);
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe(ErrorCodes.TENANT_ACCESS_DENIED);
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: { status: 'ACTIVE' },
+    });
+  });
+
+  it('CA-67.6 — revogação lógica 204 e 401 seguinte', async () => {
+    const revoked = await request(app.getHttpServer())
+      .delete(`/api/api-keys/${apiKeyId}`)
+      .set('Cookie', cookieHeader(ownerCookies));
+    expect(revoked.status).toBe(204);
+
+    const row = await admin.apiKey.findUnique({ where: { id: apiKeyId } });
+    expect(row?.revokedAt).toBeTruthy();
+
+    const after = await request(app.getHttpServer())
+      .get(`/api/v1/clients/${clientCnpj}/risk-summary?competence=2026-01`)
+      .set('X-API-Key', apiKeyRaw);
+    expect(after.status).toBe(401);
+  });
+
+  it('CA-67.7 — revogar chave de outro tenant → 404', async () => {
+    const foreignKey = await admin.apiKey.create({
+      data: {
+        tenantId: tenantBId,
+        name: 'Foreign',
+        keyPrefix: `fp_live_${suffix}`.slice(0, 16),
+        keyHash: `hash-foreign-${suffix}`,
+        scopes: ['audits:read'],
+        createdBy: (await admin.tenantUser.findFirst({
+          where: { tenantId: tenantBId },
+        }))!.id,
+      },
+    });
+
+    const res = await request(app.getHttpServer())
+      .delete(`/api/api-keys/${foreignKey.id}`)
+      .set('Cookie', cookieHeader(ownerCookies));
+    expect(res.status).toBe(404);
+
+    const still = await admin.apiKey.findUnique({ where: { id: foreignKey.id } });
+    expect(still?.revokedAt).toBeNull();
+  });
+
+  it('CA-67.40 — OpenAPI publicado', async () => {
+    const { buildPublicApiOpenApiDocument, setupPublicApiOpenApi } =
+      await import('../src/modules/public-api/openapi');
+    const document = buildPublicApiOpenApiDocument(app);
+    expect(document.paths['/api/v1/audits/xml']).toBeTruthy();
+    expect(JSON.stringify(document)).toContain('IDEMPOTENCY_KEY_REUSED');
+    expect(JSON.stringify(document)).toContain(
+      'IDEMPOTENCY_REQUEST_IN_PROGRESS',
+    );
+    expect(JSON.stringify(document)).toContain('X-API-Key');
+    expect(JSON.stringify(document)).toContain('Idempotency-Key');
+    // Monta UI/JSON no app (igual ao bootstrap de main.ts).
+    setupPublicApiOpenApi(app);
+  });
+});

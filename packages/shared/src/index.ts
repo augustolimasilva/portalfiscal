@@ -171,3 +171,26 @@ export {
   type NotificationPreviewRequest,
   type NotificationTemplateName,
 } from './schemas/notifications';
+export {
+  apiKeyScopeSchema,
+  createApiKeyRequestSchema,
+  listApiKeysQuerySchema,
+  type ApiKeyScope,
+  type CreateApiKeyRequest,
+  type ListApiKeysQuery,
+} from './schemas/api-keys';
+export {
+  competenceMonthSchema,
+  publicAuditXmlJsonSchema,
+  publicBatchStatusResponseSchema,
+  publicClassifyRequestSchema,
+  publicClassifyResponseSchema,
+  publicClientRiskSummaryResponseSchema,
+  publicCreateBatchFieldsSchema,
+  publicCreateBatchResponseSchema,
+  publicRiskSummaryQuerySchema,
+  type PublicAuditXmlJson,
+  type PublicClassifyRequest,
+  type PublicCreateBatchFields,
+  type PublicRiskSummaryQuery,
+} from './schemas/public-api';

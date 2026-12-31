@@ -29,6 +29,8 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { PricingModule } from './modules/pricing/pricing.module';
 import { ReconciliationsModule } from './modules/reconciliations/reconciliations.module';
 import { ReportsModule } from './modules/reports/reports.module';
+import { ApiKeysModule } from './modules/api-keys/api-keys.module';
+import { PublicApiModule } from './modules/public-api/public-api.module';
 import { SecurityPlaceholdersModule } from './modules/security-placeholders/security-placeholders.module';
 import { SimplesSimModule } from './modules/simples-sim/simples-sim.module';
 import { TenantsModule } from './modules/tenants/tenants.module';
@@ -89,6 +91,8 @@ import { TenantsModule } from './modules/tenants/tenants.module';
     ReportsModule,
     IntegrationsModule,
     NotificationsModule,
+    ApiKeysModule,
+    PublicApiModule,
     SecurityPlaceholdersModule,
   ],
   controllers: [HealthController],
