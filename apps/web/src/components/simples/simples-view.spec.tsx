@@ -197,9 +197,7 @@ describe('SimplesView (#32)', () => {
     );
     expect(screen.queryByText('fiscalRuleVersionId')).not.toBeInTheDocument();
     expect(screen.queryByText('simplesEngineVersion')).not.toBeInTheDocument();
-    expect(screen.getByTestId('crc-disclaimer')).toHaveTextContent(
-      CRC_DISCLAIMER,
-    );
+    expect(screen.queryByTestId('crc-disclaimer')).not.toBeInTheDocument();
     expect(screen.getByTestId('simples-export-pdf')).not.toBeDisabled();
   });
 

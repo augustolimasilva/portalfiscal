@@ -110,6 +110,9 @@ export class ReportsService {
             outputFormat,
             singlePage: body.type === 'APURACAO_ASSISTIDA_PDF',
             exportRows: built.exportRows ?? [],
+            ...(user.impersonationId
+              ? { generatedByKind: 'platform_support' }
+              : {}),
           } as Prisma.InputJsonValue,
         },
       });
@@ -192,19 +195,29 @@ export class ReportsService {
       const ruleById = new Map(rules.map((r) => [r.id, r]));
 
       return {
-        data: rows.map((r) => ({
-          id: r.id,
-          clientId: r.clientId,
-          competence: r.competence,
-          type: r.type,
-          title: r.title,
-          version: r.version,
-          deliveryStatus: r.deliveryStatus,
-          fiscalRuleVersionId: r.fiscalRuleVersionId,
-          fiscalRuleLabel: formatFiscalRuleLabel(ruleById.get(r.fiscalRuleVersionId)),
-          generatedBy: toGeneratedByDto(authorById.get(r.generatedBy)),
-          createdAt: r.createdAt.toISOString(),
-        })),
+        data: rows.map((r) => {
+          const meta =
+            r.metadataJson && typeof r.metadataJson === 'object'
+              ? (r.metadataJson as Record<string, unknown>)
+              : {};
+          return {
+            id: r.id,
+            clientId: r.clientId,
+            competence: r.competence,
+            type: r.type,
+            title: r.title,
+            version: r.version,
+            deliveryStatus: r.deliveryStatus,
+            fiscalRuleVersionId: r.fiscalRuleVersionId,
+            fiscalRuleLabel: formatFiscalRuleLabel(
+              ruleById.get(r.fiscalRuleVersionId),
+            ),
+            generatedBy: toGeneratedByDto(authorById.get(r.generatedBy), {
+              isPlatformSupport: meta.generatedByKind === 'platform_support',
+            }),
+            createdAt: r.createdAt.toISOString(),
+          };
+        }),
         meta: {
           page: query.page,
           pageSize: query.pageSize,
@@ -263,7 +276,9 @@ export class ReportsService {
       aiSummaryText: report.aiSummaryText,
       fiscalRuleVersionId: report.fiscalRuleVersionId,
       fiscalRuleLabel: formatFiscalRuleLabel(loaded.rule ?? undefined),
-      generatedBy: toGeneratedByDto(loaded.author ?? undefined),
+      generatedBy: toGeneratedByDto(loaded.author ?? undefined, {
+        isPlatformSupport: metadata.generatedByKind === 'platform_support',
+      }),
       meta: {
         fiscalRuleVersionId: report.fiscalRuleVersionId,
         disclaimer: CRC_DISCLAIMER,
@@ -457,8 +472,10 @@ export class ReportsService {
         { label: 'Risco total (R$)', value: run.totalRiskBrl.toFixed(2) },
       ],
       bodyLines: [
-        `sourceKind: ${String(summary.sourceKind ?? '')}`,
-        `fiscalRuleVersionId: ${String(summary.fiscalRuleVersionId ?? fiscalRuleVersionId)}`,
+        `Conciliadas: ${run.matchedCount}`,
+        `Divergentes: ${run.divergentCount}`,
+        `Ausentes no sistema: ${run.missingInSystemCount}`,
+        `Risco total (R$): ${run.totalRiskBrl.toFixed(2)}`,
       ],
       notices: [
         'Aviso: o retorno oficial da Apuração Assistida CBS é incremental. Notas presentes no sistema e ausentes no arquivo são apenas informativas e não entram no risco.',
@@ -766,12 +783,19 @@ export type ReportAuthorDto = {
   email: string | null;
 };
 
-/** Resolve autor via tenant_users (RLS). Sem match → Equipe de suporte (sem id). */
+/**
+ * Resolve autor via tenant_users (RLS).
+ * Plataforma/impersonação → Equipe de suporte; não encontrado → Usuário removido.
+ */
 export function toGeneratedByDto(
   user: { name: string; email: string } | undefined | null,
+  opts?: { isPlatformSupport?: boolean },
 ): ReportAuthorDto {
-  if (!user) {
+  if (opts?.isPlatformSupport) {
     return { name: 'Equipe de suporte', email: null };
+  }
+  if (!user) {
+    return { name: 'Usuário removido', email: null };
   }
   const name = user.name.trim() || null;
   const email = user.email.trim() || null;
@@ -779,6 +803,22 @@ export function toGeneratedByDto(
     return { name: 'Usuário removido', email: null };
   }
   return { name, email };
+}
+
+function isSyncNotes(notes: string | null | undefined): boolean {
+  const n = notes?.trim().toLowerCase() ?? '';
+  return n.startsWith('sync:');
+}
+
+function isMockVersionLabel(value: string | null | undefined): boolean {
+  if (!value) return false;
+  return /^mock([:_-]|$)/i.test(value.trim()) || value.toLowerCase().includes('mock-');
+}
+
+function formatBrDate(date: Date): string {
+  const iso = date.toISOString().slice(0, 10);
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
 }
 
 export function formatFiscalRuleLabel(
@@ -793,21 +833,29 @@ export function formatFiscalRuleLabel(
     | null,
 ): string {
   if (!rule) return 'Versão das regras fiscais';
-  const notes = rule.notes?.trim();
-  if (notes) return notes;
-  const date =
-    rule.cclasstribDate ?? rule.deployedAt ?? null;
+  const notes = rule.notes?.trim() ?? '';
+  const date = rule.cclasstribDate ?? rule.deployedAt ?? null;
+  const regime = rule.rtcRegularVersion?.trim() ?? '';
+  const regimeFriendly = isMockVersionLabel(regime) ? '' : regime;
+
+  if (isSyncNotes(notes)) {
+    if (date) {
+      return `Regras vigentes (atualização automática) · desde ${formatBrDate(date)}`;
+    }
+    return 'Regras vigentes (atualização automática)';
+  }
+
+  if (notes && !isSyncNotes(notes)) return notes;
+
   if (date) {
-    const iso = date.toISOString().slice(0, 10);
-    const [y, m, d] = iso.split('-');
-    const br = `${d}/${m}/${y}`;
-    if (rule.rtcRegularVersion) {
-      return `Vigente desde ${br} · regime ${rule.rtcRegularVersion}`;
+    const br = formatBrDate(date);
+    if (regimeFriendly) {
+      return `Vigente desde ${br} · regime ${regimeFriendly}`;
     }
     return `Vigente desde ${br}`;
   }
-  if (rule.rtcRegularVersion) {
-    return `Regime regular ${rule.rtcRegularVersion}`;
+  if (regimeFriendly) {
+    return `Regime regular ${regimeFriendly}`;
   }
   return 'Versão das regras fiscais';
 }

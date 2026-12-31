@@ -1,11 +1,9 @@
 'use client';
 
-import { CRC_DISCLAIMER } from '@saas-fiscal/shared';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
 import { AuthErrorBanner } from '@/components/auth/auth-error';
-import { CrcDisclaimerBlock } from '@/components/fiscal/crc-disclaimer-block';
 import { LoadingBlock } from '@/components/fiscal/loading-block';
 import { ReadOnlyNotice } from '@/components/fiscal/read-only-notice';
 import { Button } from '@/components/ui/button';
@@ -19,6 +17,7 @@ import {
   canRunSimulations,
   isReadOnlySession,
 } from '@/lib/impersonation';
+import { displayEngineVersion } from '@/lib/labels-ui';
 import { buildSimplesCompareRequest } from '@/lib/simples-request';
 
 type SimplesViewProps = {
@@ -121,7 +120,7 @@ export function SimplesView({ me, initialClientId }: SimplesViewProps) {
           Simples vs Regime Regular
         </h1>
         <p className="mt-1 text-sm text-text2">
-          Comparativo gerado pelos sidecars oficiais RTC da Receita Federal
+          Comparativo com as calculadoras oficiais RTC da Receita Federal
         </p>
       </header>
 
@@ -255,7 +254,7 @@ export function SimplesView({ me, initialClientId }: SimplesViewProps) {
       </div>
 
       {compareMutation.isPending ? (
-        <LoadingBlock label="Consultando sidecars RTC…" />
+        <LoadingBlock label="Consultando calculadoras RTC…" />
       ) : null}
 
       {result ? (
@@ -334,7 +333,7 @@ export function SimplesView({ me, initialClientId }: SimplesViewProps) {
                 className="font-mono text-text"
                 data-testid="simples-engine-version"
               >
-                {result.versions.simplesEngineVersion}
+                {displayEngineVersion(result.versions.simplesEngineVersion)}
               </dd>
             </div>
             <div>
@@ -343,7 +342,7 @@ export function SimplesView({ me, initialClientId }: SimplesViewProps) {
                 className="font-mono text-text"
                 data-testid="regular-engine-version"
               >
-                {result.versions.regularEngineVersion}
+                {displayEngineVersion(result.versions.regularEngineVersion)}
               </dd>
             </div>
             <div>
@@ -352,7 +351,8 @@ export function SimplesView({ me, initialClientId }: SimplesViewProps) {
                 className="text-text"
                 data-testid="simples-fiscal-rule-version"
               >
-                Regime {result.versions.regularEngineVersion}
+                Regime{' '}
+                {displayEngineVersion(result.versions.regularEngineVersion)}
               </dd>
             </div>
           </dl>
@@ -367,10 +367,6 @@ export function SimplesView({ me, initialClientId }: SimplesViewProps) {
               {result.versions.fiscalRuleVersionId}
             </p>
           </details>
-
-          <CrcDisclaimerBlock
-            disclaimer={result.meta.disclaimer || CRC_DISCLAIMER}
-          />
         </section>
       ) : null}
     </div>

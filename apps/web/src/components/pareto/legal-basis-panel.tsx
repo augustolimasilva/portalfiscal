@@ -113,7 +113,7 @@ export function LegalBasisPanel({
         aria-modal="true"
         aria-labelledby={titleId}
         data-testid="legal-basis-panel"
-        className="fixed inset-y-0 right-0 z-50 flex w-full max-w-full flex-col border-l border-border bg-bg2 shadow-brand tablet:max-w-[420px] desktop:static desktop:z-0 desktop:max-w-none desktop:w-[min(100%,440px)] desktop:shrink-0 desktop:shadow-none"
+        className="fixed inset-x-0 bottom-0 top-12 z-50 flex max-h-[calc(100dvh-3rem)] w-full max-w-full flex-col border-l border-t border-border bg-bg2 pb-[max(5.5rem,env(safe-area-inset-bottom))] shadow-brand tablet:inset-y-0 tablet:left-auto tablet:right-0 tablet:top-0 tablet:max-h-none tablet:max-w-[420px] tablet:border-t-0 tablet:pb-0 desktop:static desktop:z-0 desktop:max-h-none desktop:max-w-none desktop:w-[min(100%,440px)] desktop:shrink-0 desktop:border-0 desktop:pb-0 desktop:shadow-none"
       >
         <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
           <div className="min-w-0">

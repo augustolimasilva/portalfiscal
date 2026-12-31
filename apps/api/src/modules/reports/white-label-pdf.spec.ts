@@ -22,7 +22,7 @@ describe('renderWhiteLabelPdf', () => {
         { label: 'Conciliadas', value: '1' },
         { label: 'Risco', value: '15.00' },
       ],
-      bodyLines: ['sourceKind: debitos', `ref: ${ruleId}`],
+      bodyLines: ['Conciliadas: 1', 'Risco total (R$): 15.00'],
       notices: [
         'Aviso: o retorno oficial da Apuração Assistida CBS é incremental.',
       ],
@@ -34,7 +34,9 @@ describe('renderWhiteLabelPdf', () => {
     expect(countPdfPages(result.buffer)).toBe(1);
 
     const extracted = extractPdfText(result.buffer);
-    expect(extracted).toContain(`fiscal_rule_version_id: ${ruleId}`);
+    expect(extracted).not.toContain('fiscal_rule_version_id');
+    expect(extracted).not.toContain(ruleId);
+    expect(extracted).not.toContain('sourceKind');
     expect(countDisclaimerOccurrences(result.buffer)).toBe(1);
     // Logo embutido como imagem (não texto "Logo: <url>")
     expect(extracted).not.toContain('Logo:');
@@ -43,7 +45,7 @@ describe('renderWhiteLabelPdf', () => {
     expect(result.buffer.toString('latin1')).toContain('/Subtype /Image');
   });
 
-  it('CA-47.26 — logo bloqueado pelo SSRF: PDF sem logo, com CRC e version id', async () => {
+  it('CA-47.26 — logo bloqueado pelo SSRF: PDF sem logo, com CRC e sem version id', async () => {
     const ruleId = 'cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee';
     const result = await renderWhiteLabelPdfDetailed({
       title: 'Relatório sem logo',
@@ -60,16 +62,17 @@ describe('renderWhiteLabelPdf', () => {
 
     expect(result.buffer.subarray(0, 4).toString('utf8')).toBe('%PDF');
     const extracted = extractPdfText(result.buffer);
-    expect(extracted).toContain(`fiscal_rule_version_id: ${ruleId}`);
+    expect(extracted).not.toContain('fiscal_rule_version_id');
+    expect(extracted).not.toContain(ruleId);
     expect(countDisclaimerOccurrences(result.buffer)).toBeGreaterThanOrEqual(1);
     // Sem logo embutido (fetch SSRF devolveu null).
     expect(result.buffer.toString('latin1')).not.toContain('/Subtype /Image');
   });
 
-  it('repete o rodapé uma única vez em cada página quando há múltiplas páginas', async () => {
+  it('repete o CRC uma única vez em cada página quando há múltiplas páginas', async () => {
     const ruleId = 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee';
     const longLines = Array.from({ length: 80 }, (_, i) =>
-      `Linha de conteúdo ${i + 1}: valores salvos P_base=10.00 CBS=1.00 IBS=0.10`,
+      `Linha de conteúdo ${i + 1}: valores salvos Preço base=10.00 CBS=1.00 IBS=0.10`,
     );
     const result = await renderWhiteLabelPdfDetailed({
       title: 'Relatório longo',
@@ -87,9 +90,8 @@ describe('renderWhiteLabelPdf', () => {
     expect(countPdfPages(result.buffer)).toBe(result.pageCount);
     expect(countDisclaimerOccurrences(result.buffer)).toBe(result.pageCount);
     const extracted = extractPdfText(result.buffer);
-    const versionHits =
-      extracted.split(`fiscal_rule_version_id: ${ruleId}`).length - 1;
-    expect(versionHits).toBe(result.pageCount);
+    expect(extracted).not.toContain('fiscal_rule_version_id');
+    expect(extracted.split(ruleId).length - 1).toBe(0);
   });
 });
 

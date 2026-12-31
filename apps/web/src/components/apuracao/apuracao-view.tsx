@@ -72,6 +72,7 @@ export function ApuracaoView({
   );
   const [pdfMessage, setPdfMessage] = useState<string | null>(null);
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
+  const [copyMessage, setCopyMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const clientsQuery = useQuery({
@@ -263,6 +264,46 @@ export function ApuracaoView({
               value={String(latest.missingInSystemCount)}
             />
             <Kpi label="Risco total" value={formatBrl(latest.totalRiskBrl)} />
+          </div>
+
+          <div
+            className="rounded-md border border-border bg-surface2 px-3 py-3"
+            data-testid="apuracao-source-code"
+          >
+            <p className="text-sm font-medium text-text">
+              Código do relatório de origem
+            </p>
+            <p className="mt-1 text-xs text-text3">
+              Use este código em Relatórios para gerar o PDF da Apuração.
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <code
+                className="min-w-0 flex-1 break-all rounded-md border border-border2 bg-surface3 px-2 py-2 font-mono text-xs text-text"
+                data-testid="apuracao-source-code-value"
+              >
+                {latest.id}
+              </code>
+              <Button
+                type="button"
+                variant="secondary"
+                data-testid="apuracao-source-code-copy"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(latest.id);
+                    setCopyMessage('Código copiado.');
+                  } catch {
+                    setCopyMessage('Não foi possível copiar. Selecione o código manualmente.');
+                  }
+                }}
+              >
+                Copiar
+              </Button>
+            </div>
+            {copyMessage ? (
+              <p className="mt-2 text-xs text-emerald" data-testid="apuracao-copy-ok">
+                {copyMessage}
+              </p>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap gap-2">

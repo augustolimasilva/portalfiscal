@@ -190,6 +190,14 @@ describe('PrecificacaoView (#32)', () => {
     expect(screen.getByTestId('pricing-export-pdf')).toHaveTextContent(
       /Exportar PDF Consultivo/i,
     );
+    expect(screen.getByTestId('pricing-export-csv')).toHaveTextContent(
+      'Exportar CSV',
+    );
+    expect(screen.getByTestId('pricing-export-xlsx')).toHaveTextContent(
+      'Exportar XLSX',
+    );
+    expect(screen.queryByTestId('crc-disclaimer')).not.toBeInTheDocument();
+    expect(screen.queryByText(/sidecars/i)).not.toBeInTheDocument();
   });
 
   it('envia Lucro Real 8,8%/0,1% como 0.088/0.001 e exibe P_final 95,19', async () => {

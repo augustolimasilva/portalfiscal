@@ -28,15 +28,21 @@ describe('toGeneratedByDto / formatFiscalRuleLabel', () => {
     });
   });
 
-  it('marca Equipe de suporte quando não há tenant_user (impersonação/plataforma)', () => {
+  it('marca Usuário removido quando não há tenant_user', () => {
     expect(toGeneratedByDto(null)).toEqual({
-      name: 'Equipe de suporte',
+      name: 'Usuário removido',
       email: null,
     });
     expect(toGeneratedByDto(undefined)).toEqual({
-      name: 'Equipe de suporte',
+      name: 'Usuário removido',
       email: null,
     });
+  });
+
+  it('marca Equipe de suporte para autor de plataforma/impersonação', () => {
+    expect(
+      toGeneratedByDto(null, { isPlatformSupport: true }),
+    ).toEqual({ name: 'Equipe de suporte', email: null });
   });
 
   it('marca Usuário removido quando o registro existe sem nome/e-mail', () => {
@@ -59,11 +65,24 @@ describe('toGeneratedByDto / formatFiscalRuleLabel', () => {
         rtcRegularVersion: '1.2.0',
       }),
     ).toBe('Vigente desde 15/01/2026 · regime 1.2.0');
+    expect(
+      formatFiscalRuleLabel({
+        notes: 'sync:boot',
+        cclasstribDate: new Date('2026-01-01T00:00:00.000Z'),
+        rtcRegularVersion: 'mock-1.0.0',
+      }),
+    ).toBe('Regras vigentes (atualização automática) · desde 01/01/2026');
+    expect(
+      formatFiscalRuleLabel({
+        notes: 'sync:boot',
+        rtcRegularVersion: 'mock-1.0.0',
+      }),
+    ).toBe('Regras vigentes (atualização automática)');
   });
 });
 
 describe('ReportsService.list — generatedBy via RLS', () => {
-  it('resolve nome/e-mail em tenant_users e Equipe de suporte para id órfão', async () => {
+  it('resolve nome/e-mail em tenant_users e Usuário removido para id órfão', async () => {
     const prisma = {
       withTenant: vi.fn(),
     };
@@ -170,7 +189,7 @@ describe('ReportsService.list — generatedBy via RLS', () => {
       email: 'ana@escritorio.com',
     });
     expect(result.data[1]?.generatedBy).toEqual({
-      name: 'Equipe de suporte',
+      name: 'Usuário removido',
       email: null,
     });
     expect(result.data[0]?.fiscalRuleLabel).toContain('Vigente desde');

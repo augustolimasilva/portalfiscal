@@ -5,7 +5,6 @@ import { useEffect, useState } from 'react';
 
 import { AuthErrorBanner } from '@/components/auth/auth-error';
 import { CompetenceSelector } from '@/components/fiscal/competence-selector';
-import { CrcDisclaimerBlock } from '@/components/fiscal/crc-disclaimer-block';
 import { LoadingBlock } from '@/components/fiscal/loading-block';
 import { ReadOnlyNotice } from '@/components/fiscal/read-only-notice';
 import { Button } from '@/components/ui/button';
@@ -541,7 +540,7 @@ export function PrecificacaoView({
               data-testid="pricing-export-csv"
               onClick={() => exportMutation.mutate('csv')}
             >
-              Export CSV
+              Exportar CSV
             </Button>
             <Button
               type="button"
@@ -550,7 +549,7 @@ export function PrecificacaoView({
               data-testid="pricing-export-xlsx"
               onClick={() => exportMutation.mutate('xlsx')}
             >
-              Export XLSX
+              Exportar XLSX
             </Button>
             <Button
               type="button"
@@ -590,9 +589,6 @@ export function PrecificacaoView({
             </div>
           ) : null}
 
-          <CrcDisclaimerBlock
-            disclaimer={simulation?.meta.disclaimer}
-          />
         </section>
       ) : null}
     </div>

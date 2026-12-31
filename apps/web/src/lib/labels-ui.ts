@@ -81,3 +81,30 @@ export function reportKpiLabel(label: string): string {
   }
   return label;
 }
+
+/** Versões mock do motor RTC — ocultas fora de desenvolvimento. */
+export function displayEngineVersion(value: string | null | undefined): string {
+  const raw = value?.trim() ?? '';
+  if (!raw) return '—';
+  const isMock =
+    /^mock([:_-]|$)/i.test(raw) || raw.toLowerCase().includes('mock-');
+  if (isMock && process.env.NODE_ENV !== 'development') {
+    return 'Versão oficial';
+  }
+  if (raw.toLowerCase().startsWith('sync:')) {
+    return 'Atualização automática';
+  }
+  return raw;
+}
+
+/** Remove linhas técnicas legadas da prévia (sourceKind / UUID). */
+export function sanitizeReportPreviewLine(line: string): string | null {
+  const trimmed = line.trim();
+  if (!trimmed) return null;
+  if (/^sourceKind\s*:/i.test(trimmed)) return null;
+  if (/^fiscalRuleVersionId\s*:/i.test(trimmed)) return null;
+  if (/fiscal_rule_version_id/i.test(trimmed)) return null;
+  return trimmed
+    .replaceAll('P_base=', 'Preço base=')
+    .replaceAll('P_final=', 'Preço final=');
+}

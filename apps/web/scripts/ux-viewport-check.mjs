@@ -47,6 +47,8 @@ const appPaths = [
   '/app/apuracao',
   '/app/relatorios',
   '/app/prioridades',
+  '/app/precificacao',
+  '/app/simples',
 ];
 
 const FORBIDDEN_UI = [
@@ -76,6 +78,13 @@ const FORBIDDEN_UI = [
   'Choose File',
   'No file chosen',
   'placeholder="UUID"',
+  'Export CSV',
+  'Export XLSX',
+  'sidecars',
+  'sync:boot',
+  'mock-',
+  'sourceKind',
+  'fiscal_rule_version_id',
 ];
 
 function parseAlpha(bg) {
@@ -191,7 +200,12 @@ async function main() {
           });
         }
 
-        if (path === '/app/apuracao' || path === '/app/relatorios') {
+        if (
+          path === '/app/apuracao' ||
+          path === '/app/relatorios' ||
+          path === '/app/precificacao' ||
+          path === '/app/simples'
+        ) {
           const crcCount = await page.evaluate(() => {
             const text = document.body.innerText;
             const needle =

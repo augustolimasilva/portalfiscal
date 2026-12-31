@@ -4,10 +4,12 @@ import {
   FINDING_CODE_FALLBACK,
   FINDING_CODE_LABELS,
   captureJobStatusLabel,
+  displayEngineVersion,
   findingCodeLabel,
   platformRoleLabel,
   reportAuthorLabel,
   reportKpiLabel,
+  sanitizeReportPreviewLine,
   tenantRoleLabel,
 } from './labels-ui';
 
@@ -86,5 +88,21 @@ describe('labels-ui', () => {
     expect(reportKpiLabel('P_base')).toBe('Preço base');
     expect(reportKpiLabel('P_final')).toBe('Preço final');
     expect(reportKpiLabel('CBS')).toBe('CBS');
+  });
+
+  it('oculta versões mock fora de desenvolvimento', () => {
+    expect(displayEngineVersion('mock-1.0.0')).toBe('Versão oficial');
+    expect(displayEngineVersion('rtc-regular-1.2.0')).toBe('rtc-regular-1.2.0');
+    expect(displayEngineVersion('sync:boot')).toBe('Atualização automática');
+  });
+
+  it('remove linhas técnicas da prévia de relatório', () => {
+    expect(sanitizeReportPreviewLine('sourceKind: debitos')).toBeNull();
+    expect(
+      sanitizeReportPreviewLine('fiscalRuleVersionId: aaaaaaaa-bbbb'),
+    ).toBeNull();
+    expect(
+      sanitizeReportPreviewLine('1. P_base=10 CBS=1 P_final=11'),
+    ).toBe('1. Preço base=10 CBS=1 Preço final=11');
   });
 });

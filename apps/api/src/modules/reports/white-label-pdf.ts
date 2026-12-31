@@ -34,7 +34,7 @@ const PAGE_BOTTOM_MARGIN = FOOTER_BAND + 12;
 
 /**
  * Gera PDF white-label determinístico (sem recalcular tributos).
- * Rodapé de todas as páginas: fiscal_rule_version_id + CRC_DISCLAIMER literal (uma vez).
+ * Rodapé de todas as páginas: CRC_DISCLAIMER literal (uma vez). Sem UUID técnico.
  */
 export async function renderWhiteLabelPdf(
   input: WhiteLabelPdfInput,
@@ -55,7 +55,7 @@ export async function renderWhiteLabelPdfDetailed(
       size: 'A4',
       bufferPages: true,
       autoFirstPage: true,
-      // Sem compressão: disclaimer CRC e version id ficam legíveis no PDF (QA/auditoria).
+      // Sem compressão: disclaimer CRC fica legível no PDF (QA/auditoria).
       compress: false,
       margins: {
         top: 48,
@@ -66,7 +66,7 @@ export async function renderWhiteLabelPdfDetailed(
       info: {
         Title: input.title,
         Author: input.tenantName,
-        Subject: `fiscal_rule_version_id=${input.fiscalRuleVersionId}`,
+        Subject: input.title,
       },
     });
     const chunks: Buffer[] = [];
@@ -174,7 +174,7 @@ export async function renderWhiteLabelPdfDetailed(
 
 function paintFooter(
   doc: InstanceType<typeof PDFDocument>,
-  fiscalRuleVersionId: string,
+  _fiscalRuleVersionId: string,
 ): void {
   const pageHeight = doc.page.height;
   const pageWidth = doc.page.width;
@@ -191,17 +191,12 @@ function paintFooter(
     .stroke();
 
   doc.font('Helvetica');
-  doc.fillColor('#334155').fontSize(7);
-  doc.text(`fiscal_rule_version_id: ${fiscalRuleVersionId}`, 48, bandTop + 4, {
-    width: pageWidth - 96,
-    lineBreak: false,
-  });
-
   // Disclaimer CRC literal (WinAnsi: acentos viram escapes octais no stream).
+  // Sem fiscal_rule_version_id / UUID no rodapé (linguagem do contador).
   doc.fillColor('#475569').fontSize(6);
-  doc.text(CRC_DISCLAIMER, 48, bandTop + 16, {
+  doc.text(CRC_DISCLAIMER, 48, bandTop + 8, {
     width: pageWidth - 96,
-    height: FOOTER_BAND - 20,
+    height: FOOTER_BAND - 14,
     align: 'left',
   });
 }
