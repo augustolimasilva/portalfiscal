@@ -559,6 +559,49 @@ describe('Sprint 5 — API Pública v1 e API Keys E2E (#67)', () => {
     });
   });
 
+  it('CA-67.35b — CANCELED após current_period_end → TENANT_ACCESS_DENIED; dentro do período → FULL', async () => {
+    const pastEnd = new Date(Date.now() - 60_000);
+    const futureEnd = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+    const sub = await admin.subscription.create({
+      data: {
+        tenantId,
+        planId: planStarterId,
+        status: 'CANCELED',
+        currentPeriodEnd: pastEnd,
+        asaasCustomerId: `cus_pub_${suffix}`,
+        asaasSubId: `sub_pub_${suffix}`,
+      },
+    });
+
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: { status: 'CANCELED' },
+    });
+
+    const blocked = await request(app.getHttpServer())
+      .get(`/api/v1/clients/${clientCnpj}/risk-summary?competence=2026-01`)
+      .set('X-API-Key', apiKeyRaw);
+    expect(blocked.status).toBe(403);
+    expect(blocked.body.code).toBe(ErrorCodes.TENANT_ACCESS_DENIED);
+
+    await admin.subscription.update({
+      where: { id: sub.id },
+      data: { currentPeriodEnd: futureEnd },
+    });
+
+    const allowed = await request(app.getHttpServer())
+      .get(`/api/v1/clients/${clientCnpj}/risk-summary?competence=2026-01`)
+      .set('X-API-Key', apiKeyRaw);
+    expect(allowed.status).toBe(200);
+
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: { status: 'ACTIVE' },
+    });
+    await admin.subscription.delete({ where: { id: sub.id } });
+  });
+
   it('CA-67.6 — revogação lógica 204 e 401 seguinte', async () => {
     const revoked = await request(app.getHttpServer())
       .delete(`/api/api-keys/${apiKeyId}`)
