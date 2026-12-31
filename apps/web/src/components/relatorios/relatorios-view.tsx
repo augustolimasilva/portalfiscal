@@ -28,7 +28,12 @@ import {
   canWriteFiscalActions,
   isReadOnlySession,
 } from '@/lib/impersonation';
-import { reportAuthorLabel, reportKpiLabel } from '@/lib/labels-ui';
+import {
+  reportAuthorLabel,
+  reportKpiLabel,
+  reportKpiValue,
+  sanitizeReportPreviewLine,
+} from '@/lib/labels-ui';
 
 const REPORT_TYPES: Array<{ value: ReportTypeName; label: string }> = [
   { value: 'APURACAO_ASSISTIDA_PDF', label: 'Apuração Assistida (PDF)' },
@@ -75,18 +80,12 @@ function sourceIdLabel(type: ReportTypeName): string {
 
 function sourceIdHint(type: ReportTypeName): string {
   if (type === 'APURACAO_ASSISTIDA_PDF') {
-    return 'Cole o código gerado na tela de Apuração ao exportar o batimento.';
+    return 'Na Apuração Assistida, após o batimento, use o campo “Código do relatório de origem” e o botão Copiar.';
   }
   if (type === 'SIMPLES_VS_REGULAR_PDF') {
     return 'Cole o código da simulação salva em Simples vs Regular.';
   }
   return 'Cole o código da simulação salva em Precificação.';
-}
-
-function humanizePreviewLine(line: string): string {
-  return line
-    .replaceAll('P_base=', 'Preço base=')
-    .replaceAll('P_final=', 'Preço final=');
 }
 
 export function RelatoriosView({
@@ -311,7 +310,7 @@ export function RelatoriosView({
                   {reportKpiLabel(item.label)}
                 </p>
                 <p className="font-mono text-sm tabular-nums text-text">
-                  {item.value}
+                  {reportKpiValue(item.label, item.value)}
                 </p>
               </div>
             );
@@ -329,14 +328,22 @@ export function RelatoriosView({
           />
         </label>
 
-        {(Array.isArray(preview.bodyLines) ? preview.bodyLines : []).length >
-        0 ? (
-          <ul className="list-disc space-y-1 pl-5 text-sm text-text2">
-            {(preview.bodyLines as string[]).map((line) => (
-              <li key={line}>{humanizePreviewLine(line)}</li>
-            ))}
-          </ul>
-        ) : null}
+        {(() => {
+          const lines = (Array.isArray(preview.bodyLines)
+            ? preview.bodyLines
+            : []
+          )
+            .map((line) => sanitizeReportPreviewLine(String(line)))
+            .filter((line): line is string => Boolean(line));
+          if (lines.length === 0) return null;
+          return (
+            <ul className="list-disc space-y-1 pl-5 text-sm text-text2">
+              {lines.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          );
+        })()}
 
         <p className="text-xs text-text3">
           Versão das regras:{' '}

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { TenantAuthContext } from '../../common/auth/auth.types';
 import {
+  formatBrlPt,
   formatFiscalRuleLabel,
   ReportsService,
   toGeneratedByDto,
@@ -28,15 +29,21 @@ describe('toGeneratedByDto / formatFiscalRuleLabel', () => {
     });
   });
 
-  it('marca Equipe de suporte quando não há tenant_user (impersonação/plataforma)', () => {
+  it('marca Usuário removido quando não há tenant_user', () => {
     expect(toGeneratedByDto(null)).toEqual({
-      name: 'Equipe de suporte',
+      name: 'Usuário removido',
       email: null,
     });
     expect(toGeneratedByDto(undefined)).toEqual({
-      name: 'Equipe de suporte',
+      name: 'Usuário removido',
       email: null,
     });
+  });
+
+  it('marca Equipe de suporte para autor de plataforma/impersonação', () => {
+    expect(
+      toGeneratedByDto(null, { isPlatformSupport: true }),
+    ).toEqual({ name: 'Equipe de suporte', email: null });
   });
 
   it('marca Usuário removido quando o registro existe sem nome/e-mail', () => {
@@ -44,6 +51,12 @@ describe('toGeneratedByDto / formatFiscalRuleLabel', () => {
       name: 'Usuário removido',
       email: null,
     });
+  });
+
+  it('formata risco em BRL pt-BR', () => {
+    expect(formatBrlPt(26)).toMatch(/R\$\s*26,00/);
+    expect(formatBrlPt('26.00')).toMatch(/R\$\s*26,00/);
+    expect(formatBrlPt(26)).not.toContain('26.00');
   });
 
   it('monta rótulo amigável da versão fiscal', () => {
@@ -59,11 +72,24 @@ describe('toGeneratedByDto / formatFiscalRuleLabel', () => {
         rtcRegularVersion: '1.2.0',
       }),
     ).toBe('Vigente desde 15/01/2026 · regime 1.2.0');
+    expect(
+      formatFiscalRuleLabel({
+        notes: 'sync:boot',
+        cclasstribDate: new Date('2026-01-01T00:00:00.000Z'),
+        rtcRegularVersion: 'mock-1.0.0',
+      }),
+    ).toBe('Regras vigentes (atualização automática) · desde 01/01/2026');
+    expect(
+      formatFiscalRuleLabel({
+        notes: 'sync:boot',
+        rtcRegularVersion: 'mock-1.0.0',
+      }),
+    ).toBe('Regras vigentes (atualização automática)');
   });
 });
 
 describe('ReportsService.list — generatedBy via RLS', () => {
-  it('resolve nome/e-mail em tenant_users e Equipe de suporte para id órfão', async () => {
+  it('resolve nome/e-mail em tenant_users, Equipe de suporte para platform_users e Usuário removido para id órfão', async () => {
     const prisma = {
       withTenant: vi.fn(),
     };
@@ -72,6 +98,16 @@ describe('ReportsService.list — generatedBy via RLS', () => {
     const auditLog = {} as never;
     const rag = {} as never;
     const reportPdfQueue = {} as never;
+    const ORPHAN = '99999999-9999-4999-8999-999999999999';
+    const platformPrisma = {
+      platformUser: {
+        findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
+          where.id.in
+            .filter((id) => id === PLATFORM)
+            .map((id) => ({ id })),
+        ),
+      },
+    };
 
     const rows = [
       {
@@ -97,6 +133,18 @@ describe('ReportsService.list — generatedBy via RLS', () => {
         fiscalRuleVersionId: RULE,
         generatedBy: PLATFORM,
         createdAt: new Date('2026-12-30T13:00:00.000Z'),
+      },
+      {
+        id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+        clientId: CLIENT,
+        competence: '2026-12',
+        type: 'APURACAO_ASSISTIDA_PDF' as const,
+        title: 'Relatório órfão',
+        version: 1,
+        deliveryStatus: 'GENERATED' as const,
+        fiscalRuleVersionId: RULE,
+        generatedBy: ORPHAN,
+        createdAt: new Date('2026-12-30T14:00:00.000Z'),
       },
     ];
 
@@ -150,6 +198,7 @@ describe('ReportsService.list — generatedBy via RLS', () => {
       auditLog,
       rag,
       reportPdfQueue,
+      platformPrisma as never,
     );
 
     const user: TenantAuthContext = {
@@ -173,10 +222,16 @@ describe('ReportsService.list — generatedBy via RLS', () => {
       name: 'Equipe de suporte',
       email: null,
     });
+    expect(result.data[2]?.generatedBy).toEqual({
+      name: 'Usuário removido',
+      email: null,
+    });
     expect(result.data[0]?.fiscalRuleLabel).toContain('Vigente desde');
     expect(JSON.stringify(result.data)).not.toMatch(
       new RegExp(OWNER.slice(0, 8)),
     );
+    expect(JSON.stringify(result.data)).not.toContain('@fiscospulse');
+    expect(platformPrisma.platformUser.findMany).toHaveBeenCalled();
     expect(prisma.withTenant).toHaveBeenCalled();
   });
 });

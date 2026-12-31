@@ -4,6 +4,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useEffect, useId, useState } from 'react';
 
 import { AuthErrorBanner } from '@/components/auth/auth-error';
+import { CrcDisclaimerBlock } from '@/components/fiscal/crc-disclaimer-block';
 import { SemaphoreBadge } from '@/components/fiscal/semaphore-badge';
 import {
   AlertConfirmModal,
@@ -27,7 +28,7 @@ import {
   parseFindingDetails,
 } from '@/lib/finding-details';
 import { formatBrl, formatIsoDate } from '@/lib/format';
-import { findingCodeLabel } from '@/lib/labels-ui';
+import { displayEngineVersion, findingCodeLabel } from '@/lib/labels-ui';
 import {
   findingSeverityLabel,
   findingStatusLabel,
@@ -94,11 +95,40 @@ export function LegalBasisPanel({
     explainMutation.reset();
   }, [finding?.id]);
 
+  // Em mobile/tablet o painel cobre o rodapé do shell: CRC fica no painel
+  // e o rodapé do AppShell é ocultado para manter uma única ocorrência.
+  useEffect(() => {
+    if (!open) return;
+    document.body.dataset.legalBasisOpen = 'true';
+    const footer = document.querySelector<HTMLElement>(
+      '[data-testid="app-crc-footer"]',
+    );
+    const mq = window.matchMedia('(min-width: 1280px)');
+    const apply = () => {
+      if (!footer) return;
+      if (mq.matches) {
+        footer.classList.remove('hidden');
+      } else {
+        footer.classList.add('hidden');
+      }
+    };
+    apply();
+    mq.addEventListener('change', apply);
+    return () => {
+      delete document.body.dataset.legalBasisOpen;
+      footer?.classList.remove('hidden');
+      mq.removeEventListener('change', apply);
+    };
+  }, [open]);
+
   if (!open || !finding) return null;
 
   const details = parseFindingDetails(finding.detailsJson);
   const rows = buildComparativeRows(details);
   const inPareto = clientRow != null ? isInPareto80Band(clientRow) : false;
+  const panelDisclaimer = meta?.disclaimer?.trim()
+    ? meta.disclaimer
+    : undefined;
 
   return (
     <>
@@ -113,7 +143,7 @@ export function LegalBasisPanel({
         aria-modal="true"
         aria-labelledby={titleId}
         data-testid="legal-basis-panel"
-        className="fixed inset-y-0 right-0 z-50 flex w-full max-w-full flex-col border-l border-border bg-bg2 shadow-brand tablet:max-w-[420px] desktop:static desktop:z-0 desktop:max-w-none desktop:w-[min(100%,440px)] desktop:shrink-0 desktop:shadow-none"
+        className="fixed inset-x-0 bottom-0 top-12 z-50 flex max-h-[calc(100dvh-3rem)] w-full max-w-full flex-col border-l border-t border-border bg-bg2 shadow-brand tablet:inset-y-0 tablet:left-auto tablet:right-0 tablet:top-0 tablet:max-h-none tablet:max-w-[420px] tablet:border-t-0 desktop:static desktop:z-0 desktop:max-h-none desktop:max-w-none desktop:w-[min(100%,440px)] desktop:shrink-0 desktop:border-0 desktop:shadow-none"
       >
         <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
           <div className="min-w-0">
@@ -177,8 +207,13 @@ export function LegalBasisPanel({
               <>
                 <div>
                   <dt className="text-xs text-text3">Regime regular</dt>
-                  <dd className="font-mono text-xs text-text2">
-                    {meta.rtcRegularVersion}
+                  <dd
+                    className="font-mono text-xs text-text2"
+                    data-testid="legal-basis-regime-version"
+                  >
+                    {displayEngineVersion(meta.rtcRegularVersion, {
+                      engineMode: meta.engineMode,
+                    })}
                   </dd>
                 </div>
                 <div>
@@ -207,9 +242,13 @@ export function LegalBasisPanel({
             </details>
             <div>
               <dt className="text-xs text-text3">Vigência</dt>
-              <dd className="font-mono text-xs text-text2">
-                {formatIsoDate(finding.effectiveFrom)} —{' '}
-                {formatIsoDate(finding.effectiveTo)}
+              <dd
+                className="font-mono text-xs text-text2"
+                data-testid="legal-basis-vigencia"
+              >
+                {finding.effectiveTo
+                  ? `${formatIsoDate(finding.effectiveFrom)} — ${formatIsoDate(finding.effectiveTo)}`
+                  : `a partir de ${formatIsoDate(finding.effectiveFrom)}`}
               </dd>
             </div>
           </dl>
@@ -389,6 +428,13 @@ export function LegalBasisPanel({
             </section>
           ) : null}
 
+        </div>
+
+        <div
+          data-testid="legal-basis-crc"
+          className="shrink-0 border-t border-border bg-bg2 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] desktop:hidden"
+        >
+          <CrcDisclaimerBlock disclaimer={panelDisclaimer} />
         </div>
       </aside>
 

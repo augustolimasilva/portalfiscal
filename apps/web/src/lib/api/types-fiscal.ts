@@ -13,6 +13,8 @@ export type FiscalDisclaimerMeta = {
   cclasstribDate: string;
   siscomexNcmDate: string;
   disclaimer: string;
+  /** mock | http | sandbox | homolog — origem do motor RTC, quando disponível. */
+  engineMode?: string;
 };
 
 export type ClientRecord = {
@@ -466,6 +468,8 @@ export type SimplesCompareResponse = {
     disclaimer: string;
     simplesEngineVersion: string;
     regularEngineVersion: string;
+    /** mock | http | sandbox | homolog — origem do motor RTC. */
+    engineMode?: string;
   };
 };
 

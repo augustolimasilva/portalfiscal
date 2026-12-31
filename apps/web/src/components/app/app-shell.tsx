@@ -150,8 +150,14 @@ export function AppShell({ me, children }: AppShellProps) {
             {children}
           </main>
 
-          <footer className="border-t border-border px-3 py-4 laptop:px-6">
-            <p className="max-w-5xl text-xs leading-relaxed text-text3">
+          <footer
+            data-testid="app-crc-footer"
+            className="border-t border-border px-3 py-4 laptop:px-6"
+          >
+            <p
+              data-testid="app-crc-disclaimer"
+              className="max-w-5xl text-xs leading-relaxed text-text3"
+            >
               {CRC_DISCLAIMER}
             </p>
           </footer>

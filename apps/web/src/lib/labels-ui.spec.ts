@@ -4,10 +4,13 @@ import {
   FINDING_CODE_FALLBACK,
   FINDING_CODE_LABELS,
   captureJobStatusLabel,
+  displayEngineVersion,
   findingCodeLabel,
   platformRoleLabel,
   reportAuthorLabel,
   reportKpiLabel,
+  reportKpiValue,
+  sanitizeReportPreviewLine,
   tenantRoleLabel,
 } from './labels-ui';
 
@@ -86,5 +89,35 @@ describe('labels-ui', () => {
     expect(reportKpiLabel('P_base')).toBe('Preço base');
     expect(reportKpiLabel('P_final')).toBe('Preço final');
     expect(reportKpiLabel('CBS')).toBe('CBS');
+  });
+
+  it('formata risco legado 26.00 em BRL pt-BR na prévia', () => {
+    expect(reportKpiValue('Risco total (R$)', '26.00')).toMatch(/R\$\s*26,00/);
+    expect(reportKpiValue('Risco total', '26.00')).toMatch(/R\$\s*26,00/);
+    expect(reportKpiValue('Conciliadas', '3')).toBe('3');
+    expect(reportKpiValue('Risco total', 'R$ 26,00')).toBe('R$ 26,00');
+  });
+
+  it('oculta versões mock/teste fora de desenvolvimento sem rotular como oficial', () => {
+    expect(displayEngineVersion('mock-1.0.0')).toBe('Versão de teste');
+    expect(
+      displayEngineVersion('rtc-regular-1.2.0', { engineMode: 'mock' }),
+    ).toBe('Versão de teste');
+    expect(
+      displayEngineVersion('1.4.2', { engineMode: 'sandbox' }),
+    ).toBe('Versão de teste');
+    expect(displayEngineVersion('rtc-regular-1.2.0')).toBe('rtc-regular-1.2.0');
+    expect(displayEngineVersion('sync:boot')).toBe('Atualização automática');
+    expect(displayEngineVersion('mock-1.0.0')).not.toBe('Versão oficial');
+  });
+
+  it('remove linhas técnicas da prévia de relatório', () => {
+    expect(sanitizeReportPreviewLine('sourceKind: debitos')).toBeNull();
+    expect(
+      sanitizeReportPreviewLine('fiscalRuleVersionId: aaaaaaaa-bbbb'),
+    ).toBeNull();
+    expect(
+      sanitizeReportPreviewLine('1. P_base=10 CBS=1 P_final=11'),
+    ).toBe('1. Preço base=10 CBS=1 Preço final=11');
   });
 });

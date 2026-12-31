@@ -154,6 +154,46 @@ describe('RelatoriosView rótulos (QA E2E #98)', () => {
     expect(screen.getByText(/Vigente desde 01\/01\/2026/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Gerar relatório' })).toBeTruthy();
     expect(screen.getByText('Código do relatório de origem')).toBeTruthy();
+    expect(
+      screen.getByText(/após o batimento, use o campo “Código do relatório de origem”/i),
+    ).toBeTruthy();
+    expect(screen.queryByText(/sourceKind/i)).toBeNull();
+    expect(screen.queryByText(/fiscalRuleVersionId\s*:/i)).toBeNull();
+  });
+
+  it('exibe Usuário removido quando o autor não tem nome/e-mail', async () => {
+    beforeEachMocks();
+    vi.mocked(reportsApi.list).mockResolvedValue({
+      data: [
+        {
+          id: reportId,
+          clientId,
+          competence: '2026-12',
+          type: 'APURACAO_ASSISTIDA_PDF',
+          title: 'Relatório QA',
+          version: 1,
+          deliveryStatus: 'GENERATED',
+          fiscalRuleVersionId: '33333333-3333-4333-8333-333333333333',
+          fiscalRuleLabel: 'Regras vigentes (atualização automática)',
+          generatedBy: { name: 'Usuário removido', email: null },
+          createdAt: new Date().toISOString(),
+        },
+      ],
+      meta: {
+        page: 1,
+        pageSize: 30,
+        total: 1,
+        totalPages: 1,
+        fiscalRuleVersionId: '33333333-3333-4333-8333-333333333333',
+        disclaimer: 'CRC',
+      },
+    } as never);
+
+    render(<RelatoriosView me={me()} />, { wrapper });
+
+    await waitFor(() => {
+      expect(screen.getByText(/gerado por Usuário removido/i)).toBeTruthy();
+    });
   });
 });
 
@@ -222,7 +262,11 @@ function beforeEachMocks() {
       { label: 'P_base', value: '100.00' },
       { label: 'P_final', value: '110.00' },
     ],
-    bodyLines: ['1. P_base=100.00 CBS=9.00 IBS=1.00 P_final=110.00'],
+    bodyLines: [
+      'sourceKind: debitos',
+      'fiscalRuleVersionId: 33333333-3333-4333-8333-333333333333',
+      '1. P_base=100.00 CBS=9.00 IBS=1.00 P_final=110.00',
+    ],
     notices: [],
     aiSummaryText: null,
     fiscalRuleVersionId: '33333333-3333-4333-8333-333333333333',

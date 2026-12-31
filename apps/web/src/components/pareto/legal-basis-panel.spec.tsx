@@ -95,6 +95,24 @@ afterEach(() => {
 });
 
 describe('LegalBasisPanel (#32)', () => {
+  it('oculta mock-… do regime regular fora de development', () => {
+    renderPanel({
+      meta: {
+        fiscalRuleVersionId: finding.fiscalRuleVersionId,
+        rtcRegularVersion: 'mock-1.0.0',
+        cclasstribDate: '2026-01-01',
+        siscomexNcmDate: '2026-01-01',
+        disclaimer: CRC_DISCLAIMER,
+        engineMode: 'mock',
+      },
+    });
+    expect(screen.getByTestId('legal-basis-regime-version')).toHaveTextContent(
+      'Versão de teste',
+    );
+    expect(screen.queryByText('mock-1.0.0')).not.toBeInTheDocument();
+    expect(screen.queryByText('Versão oficial')).not.toBeInTheDocument();
+  });
+
   it('habilita Explicar com IA e abre modal de alerta WhatsApp/E-mail', async () => {
     vi.mocked(aiApi.explainFinding).mockResolvedValue({
       findingId: finding.id,
@@ -114,11 +132,26 @@ describe('LegalBasisPanel (#32)', () => {
 
     renderPanel({ tenantId: 't1' });
 
-    expect(screen.queryByTestId('crc-disclaimer')).not.toBeInTheDocument();
+    expect(screen.getByTestId('legal-basis-crc')).toBeInTheDocument();
+    expect(screen.getByTestId('crc-disclaimer')).toHaveTextContent(
+      CRC_DISCLAIMER,
+    );
+    expect(screen.getByTestId('legal-basis-crc').className).toMatch(
+      /desktop:hidden/,
+    );
     expect(screen.getByText('Alíquota de CBS divergente')).toBeInTheDocument();
     expect(screen.queryByText('CBS_RATE_DIVERGENCE')).not.toBeInTheDocument();
     expect(screen.getByText('Versão das regras')).toBeInTheDocument();
     expect(screen.getByText('Regime regular')).toBeInTheDocument();
+    expect(screen.getByTestId('legal-basis-regime-version')).toHaveTextContent(
+      '1.0.0',
+    );
+    expect(screen.getByTestId('legal-basis-vigencia')).toHaveTextContent(
+      'a partir de 01/01/2026',
+    );
+    expect(screen.getByTestId('legal-basis-vigencia')).not.toHaveTextContent(
+      '— —',
+    );
     expect(screen.queryByText('fiscalRuleVersionId')).not.toBeInTheDocument();
     expect(screen.queryByText('rtcRegularVersion')).not.toBeInTheDocument();
     expect(screen.queryByText('diffCbsBrl')).not.toBeInTheDocument();

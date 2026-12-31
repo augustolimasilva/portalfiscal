@@ -121,6 +121,9 @@ describe('ReportsService.download (#50 + #66)', () => {
       auditLog as never,
       rag,
       reportPdfQueue,
+      {
+        platformUser: { findMany: vi.fn(async () => []) },
+      } as never,
     );
   });
 

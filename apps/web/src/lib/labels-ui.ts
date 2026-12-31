@@ -79,5 +79,85 @@ export function reportKpiLabel(label: string): string {
   if (label === 'P_final' || label === 'pFinal' || label === 'pFinal2027') {
     return 'Preço final';
   }
+  if (label === 'Risco total (R$)') {
+    return 'Risco total';
+  }
   return label;
+}
+
+/** KPI monetário legado (`26.00`) → `R$ 26,00` na prévia. */
+export function reportKpiValue(label: string, value: string): string {
+  const raw = value.trim();
+  if (!raw) return value;
+  if (/^R\$\s*\d/.test(raw) && raw.includes(',')) return value;
+  const moneyLabel = /risco|preço|valor|brl|r\$/i.test(label);
+  if (!moneyLabel || !/^-?\d+(\.\d+)?$/.test(raw)) return value;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return value;
+  return n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+export type EngineDisplayContext = {
+  /** Modo do motor / fonte das regras (mock, sandbox, homolog…). */
+  engineMode?: string | null;
+};
+
+function isTestEngineMode(mode: string | null | undefined): boolean {
+  const m = mode?.trim().toLowerCase() ?? '';
+  return (
+    m === 'mock' ||
+    m === 'sandbox' ||
+    m === 'homolog' ||
+    m === 'homologacao' ||
+    m === 'homologação'
+  );
+}
+
+function looksLikeMockVersion(value: string): boolean {
+  return (
+    /^mock([:_-]|$)/i.test(value) || value.toLowerCase().includes('mock-')
+  );
+}
+
+/**
+ * Versões do motor RTC.
+ * Em modo de teste (mock/sandbox/homolog) ou com valor mock: "Versão de teste".
+ * Fora de development, o valor cru `mock-…` nunca é exibido.
+ * Nunca rotula como oficial o que é de teste.
+ */
+export function displayEngineVersion(
+  value: string | null | undefined,
+  ctx?: EngineDisplayContext,
+): string {
+  const raw = value?.trim() ?? '';
+  if (!raw) return '—';
+  const testMode = isTestEngineMode(ctx?.engineMode);
+  const mockValue = looksLikeMockVersion(raw);
+
+  if (process.env.NODE_ENV === 'development' && !testMode) {
+    if (raw.toLowerCase().startsWith('sync:')) {
+      return 'Atualização automática';
+    }
+    return raw;
+  }
+
+  if (testMode || mockValue) {
+    return 'Versão de teste';
+  }
+  if (raw.toLowerCase().startsWith('sync:')) {
+    return 'Atualização automática';
+  }
+  return raw;
+}
+
+/** Remove linhas técnicas legadas da prévia (sourceKind / UUID). */
+export function sanitizeReportPreviewLine(line: string): string | null {
+  const trimmed = line.trim();
+  if (!trimmed) return null;
+  if (/^sourceKind\s*:/i.test(trimmed)) return null;
+  if (/^fiscalRuleVersionId\s*:/i.test(trimmed)) return null;
+  if (/fiscal_rule_version_id/i.test(trimmed)) return null;
+  return trimmed
+    .replaceAll('P_base=', 'Preço base=')
+    .replaceAll('P_final=', 'Preço final=');
 }

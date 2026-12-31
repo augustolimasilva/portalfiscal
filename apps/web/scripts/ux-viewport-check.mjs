@@ -47,6 +47,8 @@ const appPaths = [
   '/app/apuracao',
   '/app/relatorios',
   '/app/prioridades',
+  '/app/precificacao',
+  '/app/simples',
 ];
 
 const FORBIDDEN_UI = [
@@ -76,6 +78,16 @@ const FORBIDDEN_UI = [
   'Choose File',
   'No file chosen',
   'placeholder="UUID"',
+  'Export CSV',
+  'Export XLSX',
+  'sidecars',
+  'sync:boot',
+  'mock-',
+  'sourceKind',
+  'fiscal_rule_version_id',
+  'access_key_44',
+  'Chave (access_key_44)',
+  'Versão oficial',
 ];
 
 function parseAlpha(bg) {
@@ -191,7 +203,12 @@ async function main() {
           });
         }
 
-        if (path === '/app/apuracao' || path === '/app/relatorios') {
+        if (
+          path === '/app/apuracao' ||
+          path === '/app/relatorios' ||
+          path === '/app/precificacao' ||
+          path === '/app/simples'
+        ) {
           const crcCount = await page.evaluate(() => {
             const text = document.body.innerText;
             const needle =
@@ -237,6 +254,172 @@ async function main() {
       }
     }
   }
+
+  // B1 — painel Base legal em 360 px: CRC visível e sem sobreposição (dark/light).
+  const findingFixture = {
+    id: 'f1111111-1111-4111-8111-111111111111',
+    clientId: 'c1111111-1111-4111-8111-111111111111',
+    invoiceId: 'i1111111-1111-4111-8111-111111111111',
+    invoiceItemId: null,
+    competence: '2026-12',
+    code: 'CBS_RATE_DIVERGENCE',
+    severity: 'HIGH',
+    status: 'OPEN',
+    riskBrl: '150.00',
+    title: 'Divergência de CBS (UX B1)',
+    legalBasisRef: 'LC 214/2025 art. 10',
+    legalBasisText: 'Texto legal de exemplo para o painel.',
+    fiscalRuleVersionId: '33333333-3333-4333-8333-333333333333',
+    effectiveFrom: '2026-01-01',
+    effectiveTo: null,
+    detailsJson: {
+      ncm: '22030000',
+      declared: { cst: '000', cClassTrib: '000001', cbsBrl: '9.00', ibsBrl: '1.00' },
+      recalculated: {
+        cbsBrl: '10.00',
+        ibsBrl: '2.00',
+        cbsRate: '0.9',
+        ibsRate: '0.1',
+      },
+      diffCbsBrl: '1.00',
+      riskBrl: '150.00',
+    },
+    resolvedBy: null,
+    resolvedAt: null,
+    createdAt: '2026-12-01T10:00:00.000Z',
+  };
+  const fiscalMeta = {
+    fiscalRuleVersionId: findingFixture.fiscalRuleVersionId,
+    rtcRegularVersion: '1.0.0',
+    cclasstribDate: '2026-01-01',
+    siscomexNcmDate: '2026-01-01',
+    disclaimer:
+      'Ferramenta auxiliar de apoio à gestão fiscal baseada nas tabelas públicas da Reforma Tributária (LC 214/2025). Os resultados e sugestões assistidas por IA não substituem a análise técnica e validação obrigatória do profissional de contabilidade (CRC).',
+  };
+
+  await page.route('**/api/prioridades/summary**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        competence: '2026-12',
+        totalRiskBrl: '150.00',
+        top80PercentClients: [
+          {
+            clientId: findingFixture.clientId,
+            cnpj: '12345678000199',
+            razaoSocial: 'Cliente UX B1',
+            riskBrl: '150.00',
+            cumulativeRiskPercent: 100,
+            semaphore: 'RED',
+            openFindingsCount: 1,
+          },
+        ],
+        meta: fiscalMeta,
+      }),
+    });
+  });
+  await page.route('**/api/prioridades/findings**', async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        data: [findingFixture],
+        meta: {
+          page: 1,
+          pageSize: 50,
+          total: 1,
+          totalPages: 1,
+          ...fiscalMeta,
+        },
+      }),
+    });
+  });
+
+  for (const theme of ['dark', 'light']) {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto(`${BASE}/app/prioridades`, { waitUntil: 'networkidle' });
+    await page.evaluate((t) => {
+      document.documentElement.setAttribute('data-theme', t);
+      localStorage.setItem('fp-theme', t);
+    }, theme);
+    await page.waitForTimeout(250);
+
+    const findingBtn = page.getByRole('button', {
+      name: /Divergência de CBS \(UX B1\)/i,
+    });
+    await findingBtn.click();
+    await page.getByTestId('legal-basis-panel').waitFor({ state: 'visible' });
+    await page.getByTestId('legal-basis-crc').waitFor({ state: 'visible' });
+
+    const overlap = await page.evaluate(() => {
+      const crc = document.querySelector('[data-testid="legal-basis-crc"]');
+      const panel = document.querySelector('[data-testid="legal-basis-panel"]');
+      if (!crc || !panel) {
+        return { ok: false, reason: 'missing-elements' };
+      }
+      const box = crc.getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0) {
+        return { ok: false, reason: 'crc-zero-size', box };
+      }
+      const samples = [
+        [box.left + box.width * 0.15, box.top + box.height * 0.35],
+        [box.left + box.width * 0.5, box.top + box.height * 0.5],
+        [box.left + box.width * 0.85, box.top + box.height * 0.65],
+      ];
+      const hits = samples.map(([x, y]) => {
+        const el = document.elementFromPoint(x, y);
+        const coveredByCrc =
+          Boolean(el) &&
+          (crc === el || crc.contains(el) || el.closest?.('[data-testid="legal-basis-crc"]'));
+        return {
+          x,
+          y,
+          tag: el?.tagName ?? null,
+          testId: el?.closest?.('[data-testid]')?.getAttribute('data-testid') ?? null,
+          coveredByCrc,
+        };
+      });
+      const footerHidden = document
+        .querySelector('[data-testid="app-crc-footer"]')
+        ?.classList.contains('hidden');
+      return {
+        ok: hits.every((h) => h.coveredByCrc) && footerHidden === true,
+        hits,
+        footerHidden,
+        box: {
+          top: box.top,
+          bottom: box.bottom,
+          height: box.height,
+          viewportHeight: window.innerHeight,
+        },
+      };
+    });
+
+    results.push({
+      check: 'legal-basis-crc-360',
+      theme,
+      viewport: '360',
+      ...overlap,
+    });
+    if (!overlap.ok) {
+      failures += 1;
+      console.error('LEGAL_BASIS_CRC_OVERLAP', { theme, overlap });
+    }
+
+    await page
+      .getByTestId('legal-basis-panel')
+      .getByRole('button', { name: 'Fechar' })
+      .click();
+    await page.getByTestId('legal-basis-panel').waitFor({ state: 'detached' });
+  }
+
+  await page.unroute('**/api/prioridades/summary**');
+  await page.unroute('**/api/prioridades/findings**');
 
   // Banner sólido: tenta impersonação se credenciais de plataforma existirem.
   const adminEmail = process.env.PLATFORM_ADMIN_EMAIL;
