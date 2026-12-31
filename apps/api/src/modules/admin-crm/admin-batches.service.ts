@@ -128,6 +128,7 @@ export class AdminBatchesService {
     }
 
     const ingestSource = resolveIngestSourceFromArchiveKey(row.r2_archive_key);
+    const container = ingestSource === 'UPLOAD_XML' ? 'XML' : 'ZIP';
     const jobId = `reprocess-${row.id}-${row.reprocess_count}`;
     const jobData: XmlIngestJobData = {
       tenantId: row.tenant_id,
@@ -135,6 +136,9 @@ export class AdminBatchesService {
       clientId: row.client_id,
       competence: row.competence,
       archiveKey: row.r2_archive_key,
+      // Formato #53: cotas/extração usam `container`; `source`/`origin` só legado/log.
+      container,
+      origin: batch.source,
       source: ingestSource,
       reprocessCount: row.reprocess_count,
       skipQuotaReservation: true,
