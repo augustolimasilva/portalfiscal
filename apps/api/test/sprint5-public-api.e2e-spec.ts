@@ -1,5 +1,5 @@
-import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Prisma, PrismaClient } from '@saas-fiscal/database';
 import { CRC_DISCLAIMER, ErrorCodes } from '@saas-fiscal/shared';
 import * as argon2 from 'argon2';
@@ -10,6 +10,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { AppModule } from '../src/app.module';
 import { ApiExceptionFilter } from '../src/common/errors/api-exception.filter';
+import { configureHttpBodyParsers } from '../src/common/http/configure-http-app';
+import { setupPublicApiOpenApi } from '../src/modules/public-api/openapi';
 import { cookieHeader, parseCookies } from './helpers';
 
 const migrationUrl = process.env.DATABASE_MIGRATION_URL;
@@ -46,7 +48,7 @@ function buildXml(accessKey44: string, crt = 1): string {
 }
 
 describe('Sprint 5 — API Pública v1 e API Keys E2E (#67)', () => {
-  let app: INestApplication;
+  let app: NestExpressApplication;
   let admin: PrismaClient;
 
   const suffix = randomUUID().slice(0, 8);
@@ -211,13 +213,13 @@ describe('Sprint 5 — API Pública v1 e API Keys E2E (#67)', () => {
       imports: [AppModule],
     }).compile();
 
-    app = moduleRef.createNestApplication();
+    app = moduleRef.createNestApplication<NestExpressApplication>({
+      bodyParser: false,
+    });
+    configureHttpBodyParsers(app);
     app.use(cookieParser());
     app.setGlobalPrefix('api');
     app.useGlobalFilters(new ApiExceptionFilter());
-    const { setupPublicApiOpenApi } = await import(
-      '../src/modules/public-api/openapi'
-    );
     setupPublicApiOpenApi(app);
     await app.init();
 
@@ -607,6 +609,72 @@ describe('Sprint 5 — API Pública v1 e API Keys E2E (#67)', () => {
       data: { status: 'ACTIVE' },
     });
     await admin.subscription.delete({ where: { id: sub.id } });
+  });
+
+  it('QA N1 — cota XML atômica sob concorrência (1×202 + 5×402)', async () => {
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: { limitOverridesJson: { maxXmlsMonth: 1 } },
+    });
+    // Zera uso do mês: batches anteriores com totalFiles > 0 contam na cota.
+    await admin.xmlBatch.updateMany({
+      where: { tenantId },
+      data: { totalFiles: 0 },
+    });
+
+    const xml = buildXml('35260111222333000181550010000000011000000020', 1);
+    const results = await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        request(app.getHttpServer())
+          .post('/api/v1/audits/batches')
+          .set('X-API-Key', apiKeyRaw)
+          .set('Idempotency-Key', `quota-race-${i}-${suffix}`)
+          .field('clientCnpj', clientCnpj)
+          .field('competence', '2026-01')
+          .attach('file', Buffer.from(xml, 'utf8'), `race-${i}.xml`),
+      ),
+    );
+
+    const accepted = results.filter((r) => r.status === 202);
+    const denied = results.filter((r) => r.status === 402);
+    expect(accepted).toHaveLength(1);
+    expect(denied).toHaveLength(5);
+    for (const r of denied) {
+      expect(r.body.code).toBe(ErrorCodes.TENANT_QUOTA_EXCEEDED);
+    }
+
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: { limitOverridesJson: Prisma.DbNull },
+    });
+  });
+
+  it('QA N2 — JSON xmlUtf8 > 10 MiB → 413 BATCH_TOO_LARGE (parser 14 MiB)', async () => {
+    const hugeXml = `${'a'.repeat(10 * 1024 * 1024 + 1)}`;
+    const res = await request(app.getHttpServer())
+      .post('/api/v1/audits/xml')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', 'json-too-large')
+      .send({ xmlUtf8: hugeXml, clientCnpj });
+    expect(res.status).toBe(413);
+    expect(res.body.code).toBe(ErrorCodes.BATCH_TOO_LARGE);
+  });
+
+  it('QA E2E — page=0 devolve mensagem em português', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/api/api-keys?page=0')
+      .set('Cookie', cookieHeader(ownerCookies));
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe(ErrorCodes.VALIDATION_FAILED);
+    const issues = (res.body.details?.issues ?? []) as Array<{
+      message: string;
+    }>;
+    expect(issues.some((i) => /página|mínimo 1/i.test(i.message))).toBe(true);
+    expect(
+      issues.every(
+        (i) => !/greater than or equal|Number must be/i.test(i.message),
+      ),
+    ).toBe(true);
   });
 
   it('QA B2 — Idempotency-Key vazio → VALIDATION_FAILED', async () => {

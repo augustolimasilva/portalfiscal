@@ -24,8 +24,17 @@ export const createApiKeyRequestSchema = z
   .strict();
 
 export const listApiKeysQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).default(1),
-  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  page: z.coerce
+    .number({ invalid_type_error: 'A página deve ser um número' })
+    .int('A página deve ser um número inteiro')
+    .min(1, 'A página deve ser no mínimo 1')
+    .default(1),
+  pageSize: z.coerce
+    .number({ invalid_type_error: 'O tamanho da página deve ser um número' })
+    .int('O tamanho da página deve ser um número inteiro')
+    .min(1, 'O tamanho da página deve ser no mínimo 1')
+    .max(100, 'O tamanho da página deve ser no máximo 100')
+    .default(20),
 });
 
 export type ApiKeyScope = z.infer<typeof apiKeyScopeSchema>;

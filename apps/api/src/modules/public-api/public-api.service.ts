@@ -199,31 +199,23 @@ export class PublicApiService {
       );
     }
 
-    // O4: cota antes do putObject (evita arquivo órfão em 402).
-    await this.prisma.withTenant(auth.tenantId, async (tx) => {
-      if (isXml) {
-        await this.quotas.reserveXmlQuota(tx, auth.tenantId, 1);
-      } else {
-        await this.quotas.assertXmlQuotaAvailable(tx, auth.tenantId);
-      }
-    });
-
     const batchId = randomUUID();
     const ext = isZip ? '.zip' : '.xml';
     const archiveKey = `${auth.tenantId}/${client.id}/${competence}/${batchId}/archive${ext}`;
     const ingestSource: XmlIngestJobData['source'] = isZip
       ? 'UPLOAD_ZIP'
       : 'UPLOAD_XML';
-
-    await this.storage.putObject(
-      archiveKey,
-      buffer,
-      isZip ? 'application/zip' : 'application/xml',
-    );
-
     const meta = await this.requireFiscalMeta(auth.tenantId);
+
+    // N1: reserva/assert + create do lote na MESMA transação (cota atômica).
+    // totalFiles > 0 entra na soma de countXmlsInCurrentMonth sob FOR UPDATE.
     const batch = await this.prisma.withTenant(auth.tenantId, async (tx) => {
-      const created = await tx.xmlBatch.create({
+      if (isXml) {
+        await this.quotas.reserveXmlQuota(tx, auth.tenantId, 1);
+      } else {
+        await this.quotas.assertXmlQuotaAvailable(tx, auth.tenantId);
+      }
+      return tx.xmlBatch.create({
         data: {
           id: batchId,
           tenantId: auth.tenantId,
@@ -238,6 +230,37 @@ export class PublicApiService {
           uploadedBy: null,
         },
       });
+    });
+
+    try {
+      await this.storage.putObject(
+        archiveKey,
+        buffer,
+        isZip ? 'application/zip' : 'application/xml',
+      );
+    } catch (error) {
+      // putObject falhou: marca FAILED e zera totalFiles para liberar a cota.
+      await this.prisma.withTenant(auth.tenantId, async (tx) => {
+        await tx.xmlBatch.update({
+          where: { id: batch.id },
+          data: {
+            status: 'FAILED',
+            totalFiles: 0,
+            errorSummary:
+              error instanceof Error
+                ? error.message.slice(0, 500)
+                : 'Falha ao gravar arquivo no storage',
+          },
+        });
+      });
+      throw new ApiException(
+        ErrorCodes.STORAGE_ERROR,
+        'Falha ao gravar arquivo do lote',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+
+    await this.prisma.withTenant(auth.tenantId, async (tx) => {
       await tx.auditLog.create({
         data: {
           actorType: 'API_KEY',
@@ -245,7 +268,7 @@ export class PublicApiService {
           tenantId: auth.tenantId,
           action: 'PUBLIC_API_BATCH_CREATED',
           targetType: 'xml_batch',
-          targetId: created.id,
+          targetId: batch.id,
           payloadJson: {
             clientId: client.id,
             competence,
@@ -253,7 +276,6 @@ export class PublicApiService {
           },
         },
       });
-      return created;
     });
 
     await this.ingestQueue.add(

@@ -67,18 +67,29 @@ export class ApiExceptionFilter implements ExceptionFilter {
       status = HttpStatus.PAYLOAD_TOO_LARGE;
       code = ErrorCodes.BATCH_TOO_LARGE;
       message = 'Arquivo ou XML excede o limite de 10 MiB';
-    } else if (isMalformedJson(exception)) {
+    } else if (isBodyParserJsonError(exception)) {
       status = HttpStatus.BAD_REQUEST;
       code = ErrorCodes.VALIDATION_FAILED;
       message = 'JSON inválido no corpo da requisição';
+      this.logger.warn(
+        { err: exception, correlationId },
+        'JSON inválido no corpo da requisição',
+      );
     } else if (exception instanceof HttpException) {
       status = exception.getStatus();
       const body = exception.getResponse();
       if (typeof body === 'string') {
-        if (isJsonParseMessage(body)) {
+        if (status === HttpStatus.PAYLOAD_TOO_LARGE) {
+          code = ErrorCodes.BATCH_TOO_LARGE;
+          message = 'Arquivo ou XML excede o limite de 10 MiB';
+        } else if (isBodyParserJsonParseMessage(body, status)) {
           code = ErrorCodes.VALIDATION_FAILED;
           message = 'JSON inválido no corpo da requisição';
           status = HttpStatus.BAD_REQUEST;
+          this.logger.warn(
+            { err: exception, correlationId },
+            'JSON inválido no corpo da requisição',
+          );
         } else {
           message = body;
           code =
@@ -86,12 +97,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
               ? ErrorCodes.AUTH_UNAUTHORIZED
               : status === HttpStatus.FORBIDDEN
                 ? ErrorCodes.AUTH_FORBIDDEN
-                : status === HttpStatus.PAYLOAD_TOO_LARGE
-                  ? ErrorCodes.BATCH_TOO_LARGE
-                  : ErrorCodes.VALIDATION_FAILED;
-          if (status === HttpStatus.PAYLOAD_TOO_LARGE) {
-            message = 'Arquivo ou XML excede o limite de 10 MiB';
-          }
+                : ErrorCodes.VALIDATION_FAILED;
         }
       } else if (typeof body === 'object' && body !== null) {
         const typed = body as {
@@ -108,17 +114,21 @@ export class ApiExceptionFilter implements ExceptionFilter {
               ? typed.error
               : '';
 
-        if (isJsonParseMessage(rawMessage)) {
-          status = HttpStatus.BAD_REQUEST;
-          code = ErrorCodes.VALIDATION_FAILED;
-          message = 'JSON inválido no corpo da requisição';
-        } else if (
+        if (
           status === HttpStatus.PAYLOAD_TOO_LARGE ||
           /file too large|request entity too large/i.test(rawMessage)
         ) {
           status = HttpStatus.PAYLOAD_TOO_LARGE;
           code = ErrorCodes.BATCH_TOO_LARGE;
           message = 'Arquivo ou XML excede o limite de 10 MiB';
+        } else if (isBodyParserJsonParseMessage(rawMessage, status)) {
+          status = HttpStatus.BAD_REQUEST;
+          code = ErrorCodes.VALIDATION_FAILED;
+          message = 'JSON inválido no corpo da requisição';
+          this.logger.warn(
+            { err: exception, correlationId },
+            'JSON inválido no corpo da requisição',
+          );
         } else {
           if (typeof typed.code === 'string') {
             code = typed.code;
@@ -156,8 +166,23 @@ export class ApiExceptionFilter implements ExceptionFilter {
   }
 }
 
+function errorType(exception: unknown): string | undefined {
+  if (
+    typeof exception === 'object' &&
+    exception !== null &&
+    'type' in exception &&
+    typeof (exception as { type?: unknown }).type === 'string'
+  ) {
+    return (exception as { type: string }).type;
+  }
+  return undefined;
+}
+
 function isPayloadTooLarge(exception: unknown): boolean {
   if (exception instanceof PayloadTooLargeException) {
+    return true;
+  }
+  if (errorType(exception) === 'entity.too.large') {
     return true;
   }
   if (
@@ -170,18 +195,25 @@ function isPayloadTooLarge(exception: unknown): boolean {
   return false;
 }
 
-function isMalformedJson(exception: unknown): boolean {
-  if (!(exception instanceof Error)) {
-    return false;
-  }
-  if (exception instanceof SyntaxError) {
-    return true;
-  }
-  return isJsonParseMessage(exception.message);
+/**
+ * Erro cru do body-parser (`entity.parse.failed`).
+ */
+function isBodyParserJsonError(exception: unknown): boolean {
+  return errorType(exception) === 'entity.parse.failed';
 }
 
-function isJsonParseMessage(message: string): boolean {
-  return /JSON|Unexpected token|Expected property name|in JSON at position/i.test(
+/**
+ * Nest pode embrulhar `entity.parse.failed` em HttpException 400
+ * preservando só a mensagem do JSON.parse — nunca a de rotas 404 com "json" no path.
+ */
+function isBodyParserJsonParseMessage(
+  message: string,
+  status: number,
+): boolean {
+  if (status !== HttpStatus.BAD_REQUEST) {
+    return false;
+  }
+  return /in JSON at position|Unexpected token .+ in JSON|Expected property name or ['"]?}['"]? in JSON/i.test(
     message,
   );
 }
