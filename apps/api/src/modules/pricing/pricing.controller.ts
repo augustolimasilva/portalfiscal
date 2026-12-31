@@ -24,12 +24,13 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { ApiException } from '../../common/errors/api.exception';
 import { ClientScopeGuard } from '../../common/guards/client-scope.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { TenantAccessGuard } from '../../common/guards/tenant-access.guard';
 import { TenantAuthGuard } from '../../common/guards/tenant-auth.guard';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { PricingService } from './pricing.service';
 
 @Controller('pricing')
-@UseGuards(TenantAuthGuard, RolesGuard)
+@UseGuards(TenantAuthGuard, TenantAccessGuard, RolesGuard)
 export class PricingController {
   constructor(private readonly pricing: PricingService) {}
 

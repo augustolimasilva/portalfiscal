@@ -504,12 +504,16 @@ describe('PostgreSQL RLS isolation', () => {
         data: {
           name: 'Escritorio A Atualizado',
           openQueueEnabled: true,
+          checkoutInProgressAt: new Date(),
+          checkoutInProgressToken: 'lease-test',
         },
       });
     });
 
     expect(renamed.name).toBe('Escritorio A Atualizado');
     expect(renamed.openQueueEnabled).toBe(true);
+    expect(renamed.checkoutInProgressToken).toBe('lease-test');
+    expect(renamed.checkoutInProgressAt).toBeTruthy();
     expect(renamed.planId).toBe(planId);
     expect(renamed.status).toBe('TRIAL');
   });
@@ -678,5 +682,164 @@ describe('PostgreSQL RLS isolation', () => {
     expect(audits.map((row) => row.id).sort()).toEqual(
       [auditAId, auditBId, auditGlobalId].sort(),
     );
+  });
+
+  it('CA-69.24 — app_user não altera tenants.status/plan_id; billing_webhook_events é só platform', async () => {
+    await expect(
+      withTenantTransaction(app, tenantAId, async (tx) => {
+        await tx.$executeRaw`
+          UPDATE tenants SET status = 'SUSPENDED' WHERE id = CAST(${tenantAId} AS uuid)
+        `;
+      }),
+    ).rejects.toSatisfy(isPermissionDenied);
+
+    await expect(
+      withTenantTransaction(app, tenantAId, async (tx) => {
+        await tx.$executeRaw`
+          UPDATE tenants SET plan_id = CAST(${planBId} AS uuid) WHERE id = CAST(${tenantAId} AS uuid)
+        `;
+      }),
+    ).rejects.toSatisfy(isPermissionDenied);
+
+    await expect(app.billingWebhookEvent.findMany()).rejects.toSatisfy(
+      isPermissionDenied,
+    );
+
+    const eventId = randomUUID();
+    const created = await platform.billingWebhookEvent.create({
+      data: {
+        id: eventId,
+        asaasEventId: `evt-rls-${eventId.slice(0, 8)}`,
+        eventType: 'PAYMENT_CONFIRMED',
+        payloadJson: { id: 'x' },
+        status: 'RECEIVED',
+      },
+    });
+    expect(created.id).toBe(eventId);
+    await platform.billingWebhookEvent.deleteMany({ where: { id: eventId } }).catch(async () => {
+      // platform_user não tem DELETE — limpa via admin
+      await admin.billingWebhookEvent.deleteMany({ where: { id: eventId } });
+    });
+  });
+
+  it('app_user não altera tenants.limit_overrides_json (fora do GRANT UPDATE)', async () => {
+    await expect(
+      withTenantTransaction(app, tenantAId, async (tx) => {
+        await tx.$executeRaw`
+          UPDATE tenants
+          SET limit_overrides_json = '{"maxClients": 1}'::jsonb
+          WHERE id = CAST(${tenantAId} AS uuid)
+        `;
+      }),
+    ).rejects.toSatisfy(isPermissionDenied);
+
+    // platform_user pode gravar
+    await platform.tenant.update({
+      where: { id: tenantAId },
+      data: { limitOverridesJson: { maxClients: 33 } },
+    });
+    const row = await admin.tenant.findUnique({ where: { id: tenantAId } });
+    expect(row?.limitOverridesJson).toEqual({ maxClients: 33 });
+
+    // Isolamento: tenant B não vê dados de A via SELECT RLS
+    const seenB = await withTenantTransaction(app, tenantBId, async (tx) => {
+      return tx.tenant.findMany();
+    });
+    expect(seenB.map((t) => t.id)).toEqual([tenantBId]);
+    expect(seenB[0]?.limitOverridesJson ?? null).toBeNull();
+
+    await admin.tenant.update({
+      where: { id: tenantAId },
+      data: { limitOverridesJson: Prisma.DbNull },
+    });
+  });
+
+  it('migração de dados: copia override da assinatura mais recente para o tenant', async () => {
+    const older = { maxClients: 1 };
+    const newer = { maxClients: 77, maxXmlsMonth: 500 };
+    await admin.subscription.create({
+      data: {
+        tenantId: tenantAId,
+        planId,
+        status: 'CANCELED',
+        overrideLimitsJson: older,
+        createdAt: new Date('2025-01-01T00:00:00.000Z'),
+      },
+    });
+    await admin.subscription.create({
+      data: {
+        tenantId: tenantAId,
+        planId,
+        status: 'ACTIVE',
+        overrideLimitsJson: newer,
+        createdAt: new Date('2026-06-01T00:00:00.000Z'),
+      },
+    });
+    await admin.tenant.update({
+      where: { id: tenantAId },
+      data: { limitOverridesJson: Prisma.DbNull },
+    });
+
+    // Mesmo SQL da migration 20261231000002_tenant_limit_overrides
+    await admin.$executeRawUnsafe(`
+      UPDATE tenants t
+      SET limit_overrides_json = s.override_limits_json
+      FROM (
+        SELECT DISTINCT ON (tenant_id)
+          tenant_id,
+          override_limits_json
+        FROM subscriptions
+        ORDER BY tenant_id, created_at DESC
+      ) s
+      WHERE s.tenant_id = t.id
+        AND s.override_limits_json IS NOT NULL
+        AND t.id = '${tenantAId}'::uuid
+    `);
+
+    const migrated = await admin.tenant.findUnique({
+      where: { id: tenantAId },
+    });
+    expect(migrated?.limitOverridesJson).toEqual(newer);
+
+    await admin.subscription.deleteMany({ where: { tenantId: tenantAId } });
+    await admin.tenant.update({
+      where: { id: tenantAId },
+      data: { limitOverridesJson: Prisma.DbNull },
+    });
+  });
+
+  it('CA-69.52 — assinaturas isoladas entre tenants sob RLS', async () => {
+    const subA = await admin.subscription.create({
+      data: {
+        tenantId: tenantAId,
+        planId,
+        status: 'ACTIVE',
+        asaasCustomerId: `cus-a-${tenantAId.slice(0, 8)}`,
+        asaasSubId: `sub-a-${tenantAId.slice(0, 8)}`,
+      },
+    });
+    const subB = await admin.subscription.create({
+      data: {
+        tenantId: tenantBId,
+        planId: planBId,
+        status: 'ACTIVE',
+        asaasCustomerId: `cus-b-${tenantBId.slice(0, 8)}`,
+        asaasSubId: `sub-b-${tenantBId.slice(0, 8)}`,
+      },
+    });
+
+    const seenA = await withTenantTransaction(app, tenantAId, async (tx) => {
+      return tx.subscription.findMany({ where: { tenantId: tenantAId } });
+    });
+    expect(seenA.map((s) => s.id)).toEqual([subA.id]);
+
+    const seenB = await withTenantTransaction(app, tenantBId, async (tx) => {
+      return tx.subscription.findMany();
+    });
+    expect(seenB.map((s) => s.id)).toEqual([subB.id]);
+
+    await admin.subscription.deleteMany({
+      where: { id: { in: [subA.id, subB.id] } },
+    });
   });
 });

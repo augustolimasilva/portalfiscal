@@ -1,5 +1,8 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
-import { ErrorCodes } from '@saas-fiscal/shared';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import {
+  currentMonthWindowUtc,
+  ErrorCodes,
+} from '@saas-fiscal/shared';
 import type {
   AcceptInviteRequest,
   LoginTenantRequest,
@@ -8,6 +11,9 @@ import type {
 } from '@saas-fiscal/shared';
 import type { Response } from 'express';
 
+import {
+  resolveTenantAccess,
+} from '../../common/access/tenant-access.policy';
 import {
   clearTenantAuthCookies,
   setTenantAuthCookies,
@@ -22,6 +28,10 @@ import { slugify } from '../../common/http/request-meta';
 import { PlatformPrismaService } from '../../common/prisma/platform-prisma.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
+import { PlanLimitsService } from '../billing/plan-limits.service';
+
+const STARTER_PLAN_UNAVAILABLE_MESSAGE =
+  'Não foi possível concluir o cadastro do escritório agora. Tente novamente em alguns minutos ou fale com o suporte.';
 
 type AuthLookupRow = {
   id: string;
@@ -50,6 +60,8 @@ type InviteLookupRow = {
 
 @Injectable()
 export class TenantAuthService {
+  private readonly logger = new Logger(TenantAuthService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly platformPrisma: PlatformPrismaService,
@@ -58,6 +70,7 @@ export class TenantAuthService {
     private readonly totp: TotpService,
     private readonly auditLog: AuditLogService,
     private readonly challengeJtiStore: ChallengeJtiStore,
+    private readonly planLimits: PlanLimitsService,
   ) {}
 
   async register(
@@ -77,20 +90,19 @@ export class TenantAuthService {
       );
     }
 
-    const plan =
-      (await this.platformPrisma.plan.findFirst({
-        where: { code: 'starter', active: true },
-      })) ??
-      (await this.platformPrisma.plan.create({
-        data: {
-          code: 'starter',
-          name: 'Starter',
-          priceCents: 9900,
-          maxClients: 10,
-          maxXmlsMonth: 1000,
-          maxAiCredits: 100,
-        },
-      }));
+    const plan = await this.platformPrisma.plan.findFirst({
+      where: { code: 'starter', active: true },
+    });
+    if (!plan) {
+      this.logger.error(
+        'Plano starter ativo ausente no catálogo; cadastro de escritório recusado',
+      );
+      throw new ApiException(
+        ErrorCodes.INTERNAL_ERROR,
+        STARTER_PLAN_UNAVAILABLE_MESSAGE,
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    }
 
     const baseSlug = slugify(input.officeName) || 'escritorio';
     let slug = baseSlug;
@@ -255,8 +267,6 @@ export class TenantAuthService {
       return;
     }
 
-    await this.assertTenantAllowsAuth(selected.tenant_id);
-
     const selectedRow = selected;
     const profile = await this.prisma.withTenant(
       selectedRow.tenant_id,
@@ -279,6 +289,11 @@ export class TenantAuthService {
       await fail(selectedRow.tenant_id);
       return;
     }
+
+    await this.assertTenantAllowsAuth(
+      selectedRow.tenant_id,
+      profile.role as TenantRole,
+    );
 
     if (profile.totpEnabled) {
       const challengeToken = this.tokens.signChallenge({
@@ -331,7 +346,10 @@ export class TenantAuthService {
       throw ApiException.unauthorized('Challenge token inválido');
     }
 
-    await this.assertTenantAllowsAuth(challenge.tenantId);
+    await this.assertTenantAllowsAuth(
+      challenge.tenantId,
+      challenge.role as TenantRole,
+    );
 
     const profile = await this.prisma.withTenant(
       challenge.tenantId,
@@ -431,7 +449,10 @@ export class TenantAuthService {
       const row = rows[0];
       try {
         const claims = this.tokens.verifyTenantRefresh(refreshToken);
-        await this.assertTenantAllowsAuth(row.tenant_id);
+        await this.assertTenantAllowsAuth(
+          row.tenant_id,
+          row.role as TenantRole,
+        );
         const issued = await this.issueTenantSession({
           userId: row.id,
           tenantId: row.tenant_id,
@@ -548,31 +569,35 @@ export class TenantAuthService {
         };
       }
 
+      const latestSub = await tx.subscription.findFirst({
+        where: { tenantId: user.tenantId },
+        orderBy: { createdAt: 'desc' },
+        select: { currentPeriodEnd: true },
+      });
+      const accessLevel = resolveTenantAccess({
+        status: tenant.status,
+        trialEndsAt: tenant.trialEndsAt,
+        canceledPeriodEnd: latestSub?.currentPeriodEnd ?? null,
+      });
+
+      const limits = await this.planLimits.resolveEffectiveLimits(
+        tx,
+        user.tenantId,
+      );
+      const { startUtc, endUtc } = currentMonthWindowUtc();
       const [clientsUsed, xmlsMonthUsed, aiCreditsUsed] = await Promise.all([
         tx.client.count({ where: { tenantId: user.tenantId, active: true } }),
         tx.xmlBatch.aggregate({
           where: {
             tenantId: user.tenantId,
-            createdAt: {
-              gte: new Date(
-                new Date().getFullYear(),
-                new Date().getMonth(),
-                1,
-              ),
-            },
+            createdAt: { gte: startUtc, lt: endUtc },
           },
           _sum: { totalFiles: true },
         }),
         tx.aiUsageLog.aggregate({
           where: {
             tenantId: user.tenantId,
-            createdAt: {
-              gte: new Date(
-                new Date().getFullYear(),
-                new Date().getMonth(),
-                1,
-              ),
-            },
+            createdAt: { gte: startUtc, lt: endUtc },
           },
           _sum: { credits: true },
         }),
@@ -587,14 +612,15 @@ export class TenantAuthService {
           status: tenant.status,
           openQueueEnabled: tenant.openQueueEnabled,
           planCode: tenant.plan.code,
+          accessLevel,
         },
         quotas: {
           clientsUsed,
-          clientsMax: tenant.plan.maxClients,
+          clientsMax: limits.maxClients,
           xmlsMonthUsed: xmlsMonthUsed._sum.totalFiles ?? 0,
-          xmlsMonthMax: tenant.plan.maxXmlsMonth,
+          xmlsMonthMax: limits.maxXmlsMonth,
           aiCreditsUsed: aiCreditsUsed._sum.credits ?? 0,
-          aiCreditsMax: tenant.plan.maxAiCredits,
+          aiCreditsMax: limits.maxAiCredits,
         },
         impersonation: user.impersonationId
           ? {
@@ -639,7 +665,8 @@ export class TenantAuthService {
       );
     }
 
-    await this.assertTenantAllowsAuth(row.tenant_id);
+    // Aceite de convite em tenant BLOCKED continua bloqueado para todos.
+    await this.assertTenantAllowsAuth(row.tenant_id, null);
 
     const passwordHash = await this.passwords.hash(input.password);
 
@@ -719,19 +746,42 @@ export class TenantAuthService {
     };
   }
 
-  private async assertTenantAllowsAuth(tenantId: string): Promise<void> {
-    const tenant = await this.prisma.withTenant(tenantId, async (tx) => {
-      return tx.tenant.findUnique({
+  /**
+   * @param role papel do usuário; `null` bloqueia qualquer papel em BLOCKED
+   *   (ex.: aceite de convite).
+   */
+  private async assertTenantAllowsAuth(
+    tenantId: string,
+    role: TenantRole | null,
+  ): Promise<void> {
+    const snapshot = await this.prisma.withTenant(tenantId, async (tx) => {
+      const tenant = await tx.tenant.findUnique({
         where: { id: tenantId },
-        select: { status: true },
+        select: { status: true, trialEndsAt: true },
       });
+      if (!tenant) return null;
+      const latestSub = await tx.subscription.findFirst({
+        where: { tenantId },
+        orderBy: { createdAt: 'desc' },
+        select: { currentPeriodEnd: true },
+      });
+      return {
+        status: tenant.status,
+        trialEndsAt: tenant.trialEndsAt,
+        canceledPeriodEnd: latestSub?.currentPeriodEnd ?? null,
+      };
     });
 
-    if (
-      !tenant ||
-      tenant.status === 'SUSPENDED' ||
-      tenant.status === 'CANCELED'
-    ) {
+    if (!snapshot) {
+      throw new ApiException(
+        ErrorCodes.TENANT_ACCESS_DENIED,
+        'Este escritório está suspenso ou cancelado',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    const level = resolveTenantAccess(snapshot);
+    if (level === 'BLOCKED' && role !== 'TENANT_OWNER') {
       throw new ApiException(
         ErrorCodes.TENANT_ACCESS_DENIED,
         'Este escritório está suspenso ou cancelado',

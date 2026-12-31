@@ -3,9 +3,16 @@ import { Logger } from '@nestjs/common';
 import type { Job, Queue } from 'bullmq';
 import AdmZip from 'adm-zip';
 import { randomUUID } from 'node:crypto';
+import { ErrorCodes } from '@saas-fiscal/shared';
 
+import {
+  resolveTenantAccess,
+  type TenantStatusName,
+} from '../../common/access/tenant-access.policy';
+import { ApiException } from '../../common/errors/api.exception';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { QuotaService } from '../billing/quota.service';
 import { CaptureAdapterRegistry } from '../ingestion/adapters/capture-adapter.registry';
 import type { CaptureProvider } from '../ingestion/adapters/xml-capture.adapter';
 import type { XmlIngestJobData } from '../ingestion/ingestion.service';
@@ -30,6 +37,7 @@ export class CaptureSyncProcessor extends WorkerHost {
     private readonly crypto: CryptoService,
     private readonly storage: StorageService,
     private readonly adapters: CaptureAdapterRegistry,
+    private readonly quotas: QuotaService,
     @InjectQueue('xml-ingest') private readonly ingestQueue: Queue,
   ) {
     super();
@@ -37,6 +45,49 @@ export class CaptureSyncProcessor extends WorkerHost {
 
   override async process(job: Job<CaptureSyncJobData>): Promise<void> {
     const { tenantId, captureJobId, credentialId, clientId } = job.data;
+
+    // R3-B2: worker respeita TenantAccessPolicy (não importa em PAST_DUE/SUSPENDED/trial expirado).
+    const accessSnapshot = await this.prisma.withTenant(tenantId, async (tx) => {
+      const tenant = await tx.tenant.findUnique({
+        where: { id: tenantId },
+        select: { status: true, trialEndsAt: true },
+      });
+      if (!tenant) return null;
+      const latestSub = await tx.subscription.findFirst({
+        where: { tenantId },
+        orderBy: { createdAt: 'desc' },
+        select: { currentPeriodEnd: true },
+      });
+      return {
+        status: tenant.status as TenantStatusName,
+        trialEndsAt: tenant.trialEndsAt,
+        canceledPeriodEnd: latestSub?.currentPeriodEnd ?? null,
+      };
+    });
+    if (!accessSnapshot) {
+      await this.failJob(tenantId, captureJobId, 'Escritório não encontrado');
+      return;
+    }
+    const accessLevel = resolveTenantAccess(accessSnapshot);
+    if (accessLevel !== 'FULL') {
+      this.logger.warn(
+        {
+          tenantId,
+          captureJobId,
+          accessLevel,
+          status: accessSnapshot.status,
+        },
+        'Captura encerrada sem importar: tenant sem acesso FULL',
+      );
+      await this.failJob(
+        tenantId,
+        captureJobId,
+        accessLevel === 'READ_ONLY'
+          ? ErrorCodes.TENANT_PAST_DUE
+          : ErrorCodes.TENANT_ACCESS_DENIED,
+      );
+      return;
+    }
 
     const credential = await this.prisma.withTenant(tenantId, async (tx) => {
       return tx.integrationCredential.findFirst({
@@ -136,27 +187,47 @@ export class CaptureSyncProcessor extends WorkerHost {
           'application/zip',
         );
 
-        await this.prisma.withTenant(tenantId, async (tx) => {
-          await tx.xmlBatch.create({
-            data: {
-              id: batchId,
+        try {
+          await this.prisma.withTenant(tenantId, async (tx) => {
+            await this.quotas.reserveXmlQuota(
+              tx,
               tenantId,
-              clientId: resolvedClientId,
-              source: credential.provider as
-                | 'SIEG'
-                | 'QIVE'
-                | 'FOCUS_NFE'
-                | 'NUVEM_FISCAL',
-              status: 'QUEUED',
-              competence,
-              totalFiles: result.documents.length,
-              processedFiles: 0,
-              failedFiles: 0,
-              r2ArchiveKey: archiveKey,
-              uploadedBy: null,
-            },
+              result.documents.length,
+            );
+            await tx.xmlBatch.create({
+              data: {
+                id: batchId,
+                tenantId,
+                clientId: resolvedClientId,
+                source: credential.provider as
+                  | 'SIEG'
+                  | 'QIVE'
+                  | 'FOCUS_NFE'
+                  | 'NUVEM_FISCAL',
+                status: 'QUEUED',
+                competence,
+                totalFiles: result.documents.length,
+                processedFiles: 0,
+                failedFiles: 0,
+                r2ArchiveKey: archiveKey,
+                uploadedBy: null,
+              },
+            });
           });
-        });
+        } catch (error) {
+          if (
+            error instanceof ApiException &&
+            error.code === ErrorCodes.TENANT_QUOTA_EXCEEDED
+          ) {
+            await this.failJob(
+              tenantId,
+              captureJobId,
+              ErrorCodes.TENANT_QUOTA_EXCEEDED,
+            );
+            return;
+          }
+          throw error;
+        }
 
         await this.ingestQueue.add(
           'ingest',
@@ -172,6 +243,10 @@ export class CaptureSyncProcessor extends WorkerHost {
               | 'QIVE'
               | 'FOCUS_NFE'
               | 'NUVEM_FISCAL',
+            // Cota já reservada acima — xml-ingest não reserva de novo (R3-B1).
+            quotaReserved: true,
+            // Status terminal do lote espelha no capture_job (R3-B1).
+            captureJobId,
           } satisfies XmlIngestJobData,
           {
             attempts: 3,
@@ -181,15 +256,18 @@ export class CaptureSyncProcessor extends WorkerHost {
         docsImported = result.documents.length;
       }
 
+      // Com lote enfileirado: job permanece RUNNING até o xml-ingest terminar
+      // (COMPLETED/FAILED). Sem docs: COMPLETED imediato.
+      const batchPending = docsImported > 0;
       await this.prisma.withTenant(tenantId, async (tx) => {
         await tx.captureJob.update({
           where: { id: captureJobId },
           data: {
-            status: 'COMPLETED',
+            status: batchPending ? 'RUNNING' : 'COMPLETED',
             cursorAfter: result.nextNsu,
             docsFound: result.documents.length,
             docsImported,
-            finishedAt: new Date(),
+            finishedAt: batchPending ? null : new Date(),
             errorMessage: null,
           },
         });

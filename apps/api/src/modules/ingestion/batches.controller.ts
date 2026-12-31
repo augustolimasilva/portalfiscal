@@ -42,13 +42,14 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { ApiException } from '../../common/errors/api.exception';
 import { ClientScopeGuard } from '../../common/guards/client-scope.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { TenantAccessGuard } from '../../common/guards/tenant-access.guard';
 import { TenantAuthGuard } from '../../common/guards/tenant-auth.guard';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { BatchProgressService } from './batch-progress.service';
 import { IngestionService } from './ingestion.service';
 
 @Controller('batches')
-@UseGuards(TenantAuthGuard, RolesGuard)
+@UseGuards(TenantAuthGuard, TenantAccessGuard, RolesGuard)
 export class BatchesController {
   constructor(
     private readonly ingestion: IngestionService,

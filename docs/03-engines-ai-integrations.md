@@ -281,18 +281,26 @@ export interface XmlCaptureAdapter {
   }>;
 }
 
-// 2. Billing Asaas (Pix, Boleto, Cartão + NFS-e)
+// 2. Billing Asaas (Pix, Boleto, Cartão + NFS-e emitida pelo Asaas)
 export interface AsaasBillingAdapter {
   ensureCustomer(tenant: { id: string; name: string; cnpj: string; email: string }): Promise<string>;
   createOrUpdateSubscription(input: {
     asaasCustomerId: string;
+    asaasSubId?: string | null; // upgrade/downgrade na assinatura existente
     planCode: string;
     priceCents: number;
     billingType: 'PIX' | 'BOLETO' | 'CREDIT_CARD';
   }): Promise<{ asaasSubId: string; invoiceUrl: string }>;
-  verifyWebhookToken(headerToken: string): boolean;
+  verifyWebhookToken(headerToken: string | undefined): boolean; // timingSafeEqual(sha256)
+  getSubscription(asaasSubId: string): Promise<{ id: string; status: string; nextDueDate: string | null } | null>;
+  getPayment(asaasPaymentId: string): Promise<{ id: string; status: string } | null>;
+  listInvoices(asaasCustomerId: string): Promise<Array<{ id: string; status: string; valueCents: number; dueDate: string; invoiceUrl: string | null; nfseUrl: string | null }>>;
   // Eventos tratados: PAYMENT_CONFIRMED, PAYMENT_RECEIVED, PAYMENT_OVERDUE, SUBSCRIPTION_DELETED
+  // Webhook: grava billing_webhook_events (UNIQUE asaas_event_id), enfileira BullMQ, reconsulta Asaas sob lock.
 }
+
+/** Janela mensal de cotas (IA/XML): America/Sao_Paulo via `currentMonthWindowUtc` em `@saas-fiscal/shared`. */
+**Catálogo `starter`:** a migration de dados `20261231000001_seed_starter_plan` insere o plano com `ON CONFLICT (code) DO NOTHING`. O seed continua para os demais planos. Billing, cotas e cadastro leem nomes, preços e limites só de `plans`.
 
 // 3. WhatsApp Cloud API Oficial (Meta) — Envio somente após confirmação manual
 export interface WhatsAppMetaAdapter {

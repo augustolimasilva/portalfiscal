@@ -19,8 +19,12 @@
     "prisma:generate": "node ./scripts/prisma-generate.mjs",
     "prisma:migrate:deploy": "node ./scripts/migrate-deploy.mjs",
     "prisma:migrate:status": "node ./scripts/migrate-status.mjs",
+    "prisma:seed": "node ./scripts/seed.mjs",
     "test": "vitest run",
     "test:watch": "vitest"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.10.1"
@@ -28,6 +32,7 @@
   "devDependencies": {
     "@types/node": "^22.15.30",
     "prisma": "^6.10.1",
+    "tsx": "^4.23.18",
     "typescript": "^5.8.3",
     "vitest": "^3.2.3"
   }

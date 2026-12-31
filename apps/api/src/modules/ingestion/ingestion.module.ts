@@ -1,6 +1,7 @@
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 
+import { BillingModule } from '../billing/billing.module';
 import { FiscalEngineModule } from '../fiscal-engine/fiscal-engine.module';
 import { BatchProgressService } from './batch-progress.service';
 import { BatchesController } from './batches.controller';
@@ -11,6 +12,7 @@ import { XmlIngestProcessor } from './xml-ingest.processor';
 
 @Module({
   imports: [
+    BillingModule,
     FiscalEngineModule,
     BullModule.registerQueue(
       {

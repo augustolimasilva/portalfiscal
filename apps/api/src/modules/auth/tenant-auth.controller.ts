@@ -22,6 +22,7 @@ import {
   type AuthedRequest,
 } from '../../common/decorators/current-user.decorator';
 import { ApiException } from '../../common/errors/api.exception';
+import { TenantAccessGuard } from '../../common/guards/tenant-access.guard';
 import { TenantAuthGuard } from '../../common/guards/tenant-auth.guard';
 import {
   getRequestIp,
@@ -86,7 +87,7 @@ export class TenantAuthController {
   }
 
   @Post('logout')
-  @UseGuards(TenantAuthGuard)
+  @UseGuards(TenantAuthGuard, TenantAccessGuard)
   logout(
     @CurrentUser() user: TenantAuthContext,
     @Res({ passthrough: true }) res: Response,
@@ -98,7 +99,7 @@ export class TenantAuthController {
   }
 
   @Get('me')
-  @UseGuards(TenantAuthGuard)
+  @UseGuards(TenantAuthGuard, TenantAccessGuard)
   me(@CurrentUser() user: TenantAuthContext) {
     if (user.realm !== 'tenant') {
       throw ApiException.unauthorized();

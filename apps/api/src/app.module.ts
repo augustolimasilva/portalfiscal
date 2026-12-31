@@ -13,11 +13,13 @@ import { CorrelationIdMiddleware } from './common/correlation-id.middleware';
 import { CryptoModule } from './common/crypto/crypto.module';
 import { ApiExceptionFilter } from './common/errors/api-exception.filter';
 import { HealthController } from './common/health.controller';
+import { HTTP_LOG_REDACT_PATHS } from './common/logging/http-log-redact-paths';
 import { PrismaModule } from './common/prisma/prisma.module';
 import { AiCopilotModule } from './modules/ai-copilot/ai-copilot.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuditLogModule } from './modules/audit-log/audit-log.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { BillingModule } from './modules/billing/billing.module';
 import { ClientsModule } from './modules/clients/clients.module';
 import { FiscalEngineModule } from './modules/fiscal-engine/fiscal-engine.module';
 import { ImpersonationModule } from './modules/impersonation/impersonation.module';
@@ -58,11 +60,7 @@ import { TenantsModule } from './modules/tenants/tenants.module';
                 },
               },
         redact: {
-          paths: [
-            'req.headers.authorization',
-            'req.headers.cookie',
-            'res.headers["set-cookie"]',
-          ],
+          paths: [...HTTP_LOG_REDACT_PATHS],
           remove: true,
         },
       },
@@ -81,6 +79,7 @@ import { TenantsModule } from './modules/tenants/tenants.module';
     IngestionModule,
     AuditModule,
     AuthModule,
+    BillingModule,
     TenantsModule,
     ClientsModule,
     ImpersonationModule,

@@ -1,7 +1,8 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { ErrorCodes } from '@saas-fiscal/shared';
+import { currentMonthWindowUtc, ErrorCodes } from '@saas-fiscal/shared';
 import { ApiException } from '../../common/errors/api.exception';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { PlanLimitsService } from '../billing/plan-limits.service';
 import type { AiFeatureName, AiProviderName } from './ai.types';
 
 const PROVIDER_ENUM: Record<AiProviderName, 'OPENAI' | 'ANTHROPIC' | 'XAI'> = {
@@ -39,10 +40,13 @@ export type UsageLogInput = {
 
 @Injectable()
 export class AiCreditsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly planLimits: PlanLimitsService,
+  ) {}
 
   /**
-   * Débito atômico: lock do tenant + soma de créditos + insert do log
+   * Débito atômico: lock do tenant + soma de créditos do mês + insert do log
    * na mesma transação RLS. Cache hit e 0 chamadas LLM usam credits=0.
    */
   async debitAndLog(input: UsageLogInput): Promise<void> {
@@ -61,7 +65,7 @@ export class AiCreditsService {
 
       const tenant = await tx.tenant.findUnique({
         where: { id: input.tenantId },
-        include: { plan: true },
+        select: { id: true },
       });
       if (!tenant) {
         throw new ApiException(
@@ -71,13 +75,22 @@ export class AiCreditsService {
         );
       }
 
+      const limits = await this.planLimits.resolveEffectiveLimits(
+        tx,
+        input.tenantId,
+      );
+      const { startUtc, endUtc } = currentMonthWindowUtc();
+
       if (input.credits > 0) {
         const usage = await tx.aiUsageLog.aggregate({
-          where: { tenantId: input.tenantId },
+          where: {
+            tenantId: input.tenantId,
+            createdAt: { gte: startUtc, lt: endUtc },
+          },
           _sum: { credits: true },
         });
         const used = usage._sum.credits ?? 0;
-        if (used + input.credits > tenant.plan.maxAiCredits) {
+        if (used + input.credits > limits.maxAiCredits) {
           throw new ApiException(
             ErrorCodes.AI_CREDITS_INSUFFICIENT,
             'Créditos de IA insuficientes para esta operação',
@@ -85,7 +98,7 @@ export class AiCreditsService {
             {
               used,
               requested: input.credits,
-              maxAiCredits: tenant.plan.maxAiCredits,
+              maxAiCredits: limits.maxAiCredits,
             },
           );
         }
@@ -151,7 +164,7 @@ export class AiCreditsService {
     await this.prisma.withTenant(tenantId, async (tx) => {
       const tenant = await tx.tenant.findUnique({
         where: { id: tenantId },
-        include: { plan: true },
+        select: { id: true },
       });
       if (!tenant) {
         throw new ApiException(
@@ -160,12 +173,17 @@ export class AiCreditsService {
           HttpStatus.NOT_FOUND,
         );
       }
+      const limits = await this.planLimits.resolveEffectiveLimits(tx, tenantId);
+      const { startUtc, endUtc } = currentMonthWindowUtc();
       const usage = await tx.aiUsageLog.aggregate({
-        where: { tenantId },
+        where: {
+          tenantId,
+          createdAt: { gte: startUtc, lt: endUtc },
+        },
         _sum: { credits: true },
       });
       const used = usage._sum.credits ?? 0;
-      if (used + credits > tenant.plan.maxAiCredits) {
+      if (used + credits > limits.maxAiCredits) {
         throw new ApiException(
           ErrorCodes.AI_CREDITS_INSUFFICIENT,
           'Créditos de IA insuficientes para esta operação',

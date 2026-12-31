@@ -24,10 +24,39 @@ export type XmlIngestJobData = {
   /** Formato novo: origem do lote (diagnóstico/log). */
   origin?: BatchSource;
   /**
+   * true quando a cota XML já foi reservada na criação do lote (captura).
+   * O worker não deve chamar `reserveXmlQuota` de novo (R3-B1 / Arq. 8.4).
+   */
+  quotaReserved?: boolean;
+  /**
+   * Job de captura que originou este lote. Quando presente, o status terminal
+   * do lote (COMPLETED / FAILED) é espelhado em `capture_jobs` (R3-B1).
+   */
+  captureJobId?: string;
+  /**
    * Formato legado (pré-#53). Só decide extração quando `container` está ausente.
    */
   source?: string;
 };
+
+const CAPTURE_ORIGINS = new Set<BatchSource>([
+  'SIEG',
+  'QIVE',
+  'FOCUS_NFE',
+  'NUVEM_FISCAL',
+]);
+
+/** Origens de captura já reservam cota no capture-sync. */
+export function xmlIngestQuotaAlreadyReserved(
+  data: Pick<XmlIngestJobData, 'quotaReserved' | 'origin' | 'source'>,
+): boolean {
+  if (data.quotaReserved === true) return true;
+  const origin = data.origin ?? data.source;
+  return (
+    typeof origin === 'string' &&
+    CAPTURE_ORIGINS.has(origin as BatchSource)
+  );
+}
 
 export type XmlIngestPayloadErrorCode =
   | 'INVALID_CONTAINER'

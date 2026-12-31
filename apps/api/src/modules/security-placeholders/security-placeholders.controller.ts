@@ -3,8 +3,10 @@ import { Controller, Delete, Get, Post, UseGuards } from '@nestjs/common';
 import type { TenantAuthContext } from '../../common/auth/auth.types';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { TenantAccess } from '../../common/decorators/tenant-access.decorator';
 import { ApiException } from '../../common/errors/api.exception';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { TenantAccessGuard } from '../../common/guards/tenant-access.guard';
 import { TenantAuthGuard } from '../../common/guards/tenant-auth.guard';
 
 /**
@@ -12,7 +14,7 @@ import { TenantAuthGuard } from '../../common/guards/tenant-auth.guard';
  * (API Keys / Webhooks). Garante 403 para FISCAL_ANALYST e VIEWER.
  */
 @Controller()
-@UseGuards(TenantAuthGuard, RolesGuard)
+@UseGuards(TenantAuthGuard, TenantAccessGuard, RolesGuard)
 export class SecurityPlaceholdersController {
   private asTenant(user: TenantAuthContext): void {
     if (user.realm !== 'tenant') {
@@ -34,9 +36,10 @@ export class SecurityPlaceholdersController {
     throw ApiException.validation('Criação de API Keys ainda não disponível');
   }
 
-  @Delete('api-keys')
+  @Delete('api-keys/:id')
   @Roles('TENANT_OWNER')
-  revokeApiKeys(@CurrentUser() user: TenantAuthContext) {
+  @TenantAccess({ ownerRevoke: true })
+  revokeApiKey(@CurrentUser() user: TenantAuthContext) {
     this.asTenant(user);
     throw ApiException.validation('Revogação de API Keys ainda não disponível');
   }

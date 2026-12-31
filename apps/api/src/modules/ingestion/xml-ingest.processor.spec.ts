@@ -10,9 +10,46 @@ function buildZipWithXml(fileName = 'doc.xml', xml = '<nfe/>'): Buffer {
   return zip.toBuffer();
 }
 
+const VALID_NFE_XML = `<nfeSimulado>
+  <accessKey44>12345678901234567890123456789012345678901234</accessKey44>
+  <crt>3</crt>
+  <issuerCnpj>11222333000181</issuerCnpj>
+  <totalAmountBrl>10.00</totalAmountBrl>
+  <declaredCbsBrl>0.09</declaredCbsBrl>
+  <declaredIbsBrl>0.01</declaredIbsBrl>
+  <item>
+    <itemNumber>1</itemNumber>
+    <xProd>Produto</xProd>
+    <ncm>22030000</ncm>
+    <cfop>5102</cfop>
+    <quantity>1</quantity>
+    <unitValueBrl>10.00</unitValueBrl>
+    <totalValueBrl>10.00</totalValueBrl>
+    <cst>000</cst>
+    <cClassTrib>000001</cClassTrib>
+    <declaredCbsBrl>0.09</declaredCbsBrl>
+    <declaredIbsBrl>0.01</declaredIbsBrl>
+    <hasIbscbsGroup>true</hasIbscbsGroup>
+  </item>
+</nfeSimulado>`;
+
+function buildZipWithValidXmls(count: number): Buffer {
+  const zip = new AdmZip();
+  for (let i = 0; i < count; i += 1) {
+    const key = String(i).padStart(44, '0');
+    const xml = VALID_NFE_XML.replace(
+      '12345678901234567890123456789012345678901234',
+      key,
+    );
+    zip.addFile(`doc-${i}.xml`, Buffer.from(xml, 'utf8'));
+  }
+  return zip.toBuffer();
+}
+
 describe('XmlIngestProcessor (#53)', () => {
   const xmlBatchUpdate = vi.fn();
   const xmlBatchFindFirst = vi.fn();
+  const captureJobUpdate = vi.fn();
   const clientFindFirst = vi.fn();
   const withTenant = vi.fn(
     async (_tenantId: string, fn: (tx: unknown) => unknown) =>
@@ -21,6 +58,7 @@ describe('XmlIngestProcessor (#53)', () => {
           update: xmlBatchUpdate,
           findFirst: xmlBatchFindFirst,
         },
+        captureJob: { update: captureJobUpdate },
         client: { findFirst: clientFindFirst },
       }),
   );
@@ -29,6 +67,9 @@ describe('XmlIngestProcessor (#53)', () => {
   const storage = { getObject: vi.fn(), putObject: vi.fn() };
   const engine = { validateXml: vi.fn() };
   const progress = { publish: vi.fn() };
+  const quotas = {
+    reserveXmlQuota: vi.fn().mockResolvedValue({ used: 0, max: 1000 }),
+  };
   const auditQueue = { add: vi.fn() };
 
   let processor: XmlIngestProcessor;
@@ -37,10 +78,12 @@ describe('XmlIngestProcessor (#53)', () => {
     vi.clearAllMocks();
     xmlBatchFindFirst.mockResolvedValue({ id: 'batch-1' });
     xmlBatchUpdate.mockResolvedValue({});
+    captureJobUpdate.mockResolvedValue({});
     clientFindFirst.mockResolvedValue({ taxRegime: 'LUCRO_PRESUMIDO' });
     engine.validateXml.mockResolvedValue({ valid: true });
     progress.publish.mockResolvedValue(undefined);
     storage.putObject.mockResolvedValue(undefined);
+    quotas.reserveXmlQuota.mockResolvedValue({ used: 0, max: 1000 });
     withTenant.mockImplementation(
       async (_tenantId: string, fn: (tx: unknown) => unknown) =>
         fn({
@@ -48,6 +91,7 @@ describe('XmlIngestProcessor (#53)', () => {
             update: xmlBatchUpdate,
             findFirst: xmlBatchFindFirst,
           },
+          captureJob: { update: captureJobUpdate },
           client: { findFirst: clientFindFirst },
         }),
     );
@@ -57,6 +101,7 @@ describe('XmlIngestProcessor (#53)', () => {
       storage as never,
       engine as never,
       progress as never,
+      quotas as never,
       auditQueue as never,
     );
   });
@@ -78,6 +123,7 @@ describe('XmlIngestProcessor (#53)', () => {
         archiveKey: 't1/c1/2026-12/batch-1/archive.zip',
         container: 'ZIP',
         origin: 'SIEG',
+        quotaReserved: true,
       }),
     ).resolves.toBeUndefined();
 
@@ -86,6 +132,169 @@ describe('XmlIngestProcessor (#53)', () => {
       expect(data).not.toHaveProperty('source');
     }
     expect(storage.getObject).toHaveBeenCalledOnce();
+    // Captura já reservou na criação do lote.
+    expect(quotas.reserveXmlQuota).not.toHaveBeenCalled();
+  });
+
+  it('R3-B1 — captura SIEG/quotaReserved não chama reserveXmlQuota de novo', async () => {
+    storage.getObject.mockResolvedValue(buildZipWithXml());
+    await runJob({
+      tenantId: 't1',
+      batchId: 'batch-cap',
+      clientId: 'c1',
+      competence: '2026-12',
+      archiveKey: 't1/c1/2026-12/batch-cap/archive.zip',
+      container: 'ZIP',
+      origin: 'SIEG',
+      quotaReserved: true,
+    });
+    expect(quotas.reserveXmlQuota).not.toHaveBeenCalled();
+  });
+
+  it('R3-B1 — UPLOAD_ZIP continua reservando cota após extração', async () => {
+    storage.getObject.mockResolvedValue(buildZipWithXml());
+    await runJob({
+      tenantId: 't1',
+      batchId: 'batch-up',
+      clientId: 'c1',
+      competence: '2026-12',
+      archiveKey: 't1/c1/2026-12/batch-up/archive.zip',
+      container: 'ZIP',
+      origin: 'UPLOAD_ZIP',
+    });
+    expect(quotas.reserveXmlQuota).toHaveBeenCalledWith(
+      expect.anything(),
+      't1',
+      1,
+    );
+  });
+
+  it('R3-B1 — captura 2 docs (cota ok) termina lote e capture_job COMPLETED', async () => {
+    storage.getObject.mockResolvedValue(buildZipWithValidXmls(2));
+    const invoiceCreate = vi.fn().mockResolvedValue({ id: 'inv-1' });
+    withTenant.mockImplementation(
+      async (_tenantId: string, fn: (tx: unknown) => unknown) =>
+        fn({
+          xmlBatch: {
+            update: xmlBatchUpdate.mockImplementation(
+              async (args: { data: Record<string, unknown> }) => ({
+                id: 'batch-cap-ok',
+                status: args.data.status ?? 'PROCESSING',
+                processedFiles: 2,
+                totalFiles: 2,
+                failedFiles: 0,
+                errorSummary: null,
+              }),
+            ),
+            findFirst: xmlBatchFindFirst.mockResolvedValue({
+              id: 'batch-cap-ok',
+              processedFiles: 2,
+              totalFiles: 2,
+              failedFiles: 0,
+            }),
+          },
+          captureJob: { update: captureJobUpdate },
+          client: { findFirst: clientFindFirst },
+          invoice: {
+            findUnique: vi.fn().mockResolvedValue(null),
+            create: invoiceCreate,
+            findMany: vi.fn().mockResolvedValue([
+              { rtcLatencyMs: 10 },
+              { rtcLatencyMs: 12 },
+            ]),
+          },
+          clientProductCatalog: {
+            upsert: vi.fn().mockResolvedValue({}),
+          },
+        }),
+    );
+
+    await runJob({
+      tenantId: 't1',
+      batchId: 'batch-cap-ok',
+      clientId: 'c1',
+      competence: '2026-12',
+      archiveKey: 't1/c1/2026-12/batch-cap-ok/archive.zip',
+      container: 'ZIP',
+      origin: 'SIEG',
+      quotaReserved: true,
+      captureJobId: 'cap-ok',
+    });
+
+    expect(quotas.reserveXmlQuota).not.toHaveBeenCalled();
+    expect(xmlBatchUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'COMPLETED' }),
+      }),
+    );
+    expect(captureJobUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'cap-ok' },
+        data: expect.objectContaining({
+          status: 'COMPLETED',
+          errorMessage: null,
+        }),
+      }),
+    );
+  });
+
+  it('R3-B1 — lote FAILED espelha capture_job FAILED com o erro', async () => {
+    await expect(
+      runJob({
+        tenantId: 't1',
+        batchId: 'batch-cap-fail',
+        clientId: 'c1',
+        competence: '2026-12',
+        archiveKey: 't1/c1/2026-12/batch-cap-fail/archive.zip',
+        container: 'RAR',
+        origin: 'SIEG',
+        quotaReserved: true,
+        captureJobId: 'cap-fail',
+      }),
+    ).rejects.toBeInstanceOf(XmlIngestPayloadError);
+
+    expect(xmlBatchUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'FAILED' }),
+      }),
+    );
+    expect(captureJobUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'cap-fail' },
+        data: expect.objectContaining({
+          status: 'FAILED',
+          errorMessage: expect.stringContaining('container inválido'),
+        }),
+      }),
+    );
+  });
+
+  it('R3-B1 — ZIP inválido falha lote e capture_job (sem COMPLETED residual)', async () => {
+    storage.getObject.mockResolvedValue(Buffer.from('not-a-zip'));
+    await expect(
+      runJob({
+        tenantId: 't1',
+        batchId: 'batch-bad-zip',
+        clientId: 'c1',
+        competence: '2026-12',
+        archiveKey: 't1/c1/2026-12/batch-bad-zip/archive.zip',
+        container: 'ZIP',
+        origin: 'QIVE',
+        quotaReserved: true,
+        captureJobId: 'cap-bad-zip',
+      }),
+    ).rejects.toThrow();
+
+    expect(captureJobUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'cap-bad-zip' },
+        data: expect.objectContaining({ status: 'FAILED' }),
+      }),
+    );
+    const statuses = captureJobUpdate.mock.calls.map(
+      (c) => (c[0] as { data: { status: string } }).data.status,
+    );
+    expect(statuses).not.toContain('COMPLETED');
   });
 
   it('container=XML lê XML único sem passar pelo extrator ZIP', async () => {

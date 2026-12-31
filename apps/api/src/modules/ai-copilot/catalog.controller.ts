@@ -7,12 +7,13 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { ApiException } from '../../common/errors/api.exception';
 import { ClientScopeGuard } from '../../common/guards/client-scope.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { TenantAccessGuard } from '../../common/guards/tenant-access.guard';
 import { TenantAuthGuard } from '../../common/guards/tenant-auth.guard';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { CatalogService } from './catalog.service';
 
 @Controller('catalog')
-@UseGuards(TenantAuthGuard, RolesGuard, ClientScopeGuard)
+@UseGuards(TenantAuthGuard, TenantAccessGuard, RolesGuard, ClientScopeGuard)
 export class CatalogController {
   constructor(private readonly catalog: CatalogService) {}
 

@@ -9,6 +9,7 @@ import type { TenantAuthContext } from '../../common/auth/auth.types';
 import { ApiException } from '../../common/errors/api.exception';
 import { ClientScopeGuard } from '../../common/guards/client-scope.guard';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { QuotaService } from '../billing/quota.service';
 import { StorageService } from './storage.service';
 import type { XmlIngestJobData } from './xml-ingest.payload';
 import {
@@ -33,6 +34,7 @@ export class IngestionService {
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly clientScope: ClientScopeGuard,
+    private readonly quotas: QuotaService,
     @InjectQueue('xml-ingest') private readonly ingestQueue: Queue,
   ) {}
 
@@ -113,6 +115,13 @@ export class IngestionService {
     );
 
     const batch = await this.prisma.withTenant(user.tenantId, async (tx) => {
+      if (isXml) {
+        // Reserva atômica na mesma transação que cria o lote (CA-69.38).
+        await this.quotas.reserveXmlQuota(tx, user.tenantId, 1);
+      } else {
+        // ZIP: pré-checagem sem reserva; worker reserva após extração.
+        await this.quotas.assertXmlQuotaAvailable(tx, user.tenantId);
+      }
       return tx.xmlBatch.create({
         data: {
           id: batchId,

@@ -17,6 +17,10 @@ describe('IngestionService.upload (#53)', () => {
   };
   const storage = { putObject: vi.fn().mockResolvedValue(undefined) };
   const clientScope = { isAssigned: vi.fn().mockResolvedValue(true) };
+  const quotas = {
+    reserveXmlQuota: vi.fn().mockResolvedValue({ used: 0, max: 1000 }),
+    assertXmlQuotaAvailable: vi.fn().mockResolvedValue(undefined),
+  };
   const ingestQueue = { add: vi.fn().mockResolvedValue({ id: 'q1' }) };
 
   let service: IngestionService;
@@ -39,6 +43,7 @@ describe('IngestionService.upload (#53)', () => {
       prisma as never,
       storage as never,
       clientScope as never,
+      quotas as never,
       ingestQueue as never,
     );
   });
@@ -140,6 +145,7 @@ describe('IngestionService.upload (#53)', () => {
       prisma as never,
       storage as never,
       clientScope as never,
+      quotas as never,
       ingestQueue as never,
     );
 

@@ -20,6 +20,7 @@ import {
 import { Roles } from '../../common/decorators/roles.decorator';
 import { ApiException } from '../../common/errors/api.exception';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { TenantAccessGuard } from '../../common/guards/tenant-access.guard';
 import { TenantAuthGuard } from '../../common/guards/tenant-auth.guard';
 import {
   getRequestIp,
@@ -29,7 +30,7 @@ import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { TenantsService } from './tenants.service';
 
 @Controller('tenants')
-@UseGuards(TenantAuthGuard, RolesGuard)
+@UseGuards(TenantAuthGuard, TenantAccessGuard, RolesGuard)
 export class TenantsController {
   constructor(private readonly tenants: TenantsService) {}
 
@@ -77,17 +78,5 @@ export class TenantsController {
       this.asTenant(user),
       body as Parameters<TenantsService['updateSettings']>[1],
     );
-  }
-
-  @Get('billing')
-  @Roles('TENANT_OWNER')
-  billing(@CurrentUser() user: TenantAuthContext) {
-    return this.tenants.billing(this.asTenant(user));
-  }
-
-  @Post('billing/checkout')
-  @Roles('TENANT_OWNER')
-  checkout(@CurrentUser() user: TenantAuthContext) {
-    return this.tenants.billingCheckout(this.asTenant(user));
   }
 }
