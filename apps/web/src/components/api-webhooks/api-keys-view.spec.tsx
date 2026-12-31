@@ -275,4 +275,16 @@ describe('ApiKeysView', () => {
     ).toBeTruthy();
     expect(listKeys).not.toHaveBeenCalled();
   });
+
+  it('accessLevel ausente é fail-closed (BLOCKED)', () => {
+    const { accessLevel: _omit, ...tenantWithoutAccess } = me.tenant;
+    renderKeys({
+      ...me,
+      tenant: tenantWithoutAccess,
+    });
+
+    expect(screen.getByTestId('api-keys-blocked')).toBeTruthy();
+    expect(listKeys).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Criar chave' })).toBeNull();
+  });
 });

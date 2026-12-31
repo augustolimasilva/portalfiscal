@@ -1,5 +1,6 @@
 'use client';
 
+import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
@@ -19,6 +20,7 @@ type AdminShellProps = {
 export function AdminShell({ me, children }: AdminShellProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const queryClient = useQueryClient();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -47,6 +49,7 @@ export function AdminShell({ me, children }: AdminShellProps) {
     } catch {
       // segue para login
     } finally {
+      queryClient.clear();
       router.replace('/admin-login');
       router.refresh();
     }

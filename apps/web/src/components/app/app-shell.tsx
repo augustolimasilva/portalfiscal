@@ -1,6 +1,7 @@
 'use client';
 
 import { CRC_DISCLAIMER } from '@saas-fiscal/shared';
+import { useQueryClient } from '@tanstack/react-query';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
@@ -22,6 +23,7 @@ type AppShellProps = {
 export function AppShell({ me, children }: AppShellProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const queryClient = useQueryClient();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -62,6 +64,7 @@ export function AppShell({ me, children }: AppShellProps) {
     } catch {
       // Mesmo com falha, limpa a área autenticada no cliente.
     } finally {
+      queryClient.clear();
       router.replace('/login');
       router.refresh();
     }

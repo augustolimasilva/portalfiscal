@@ -31,7 +31,8 @@ export function ApiKeysView({ me }: ApiKeysViewProps) {
   const queryClient = useQueryClient();
   const nameId = useId();
   const impersonating = Boolean(me.impersonation);
-  const access = me.tenant.accessLevel ?? 'FULL';
+  /** Fail-closed: ausência de accessLevel trata como BLOCKED (não libera criação). */
+  const access = me.tenant.accessLevel ?? 'BLOCKED';
   /** PAST_DUE e trial expirado vêm como READ_ONLY; SUSPENDED/CANCELED expirado como BLOCKED. */
   const createBlocked = access === 'READ_ONLY' || access === 'BLOCKED';
   const integrationsBlocked = access === 'BLOCKED';

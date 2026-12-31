@@ -15,12 +15,23 @@ import { captureJobStatusLabel } from '@/lib/labels-ui';
 const CAPTURE_PROVIDERS: Array<{
   value: Exclude<IntegrationProviderName, 'WHATSAPP_META'>;
   label: string;
-  fields: Array<{ key: string; label: string; type?: 'password' | 'text' }>;
+  fields: Array<{
+    key: string;
+    label: string;
+    type?: 'password' | 'text';
+    hint?: string;
+  }>;
 }> = [
   {
     value: 'SIEG',
     label: 'SIEG',
     fields: [
+      {
+        key: 'jwt',
+        label: 'Token de acesso SIEG',
+        type: 'password',
+        hint: 'No painel da SIEG: Integrações → copie o token de acesso à API.',
+      },
       { key: 'apiKey', label: 'Chave de integração', type: 'password' },
     ],
   },
@@ -221,6 +232,9 @@ export function CaptureIntegrations({
                 data-testid={`capture-cred-${field.key}`}
                 className="mt-1 min-h-touch w-full rounded-md border border-border2 bg-surface3 px-3 font-mono text-sm text-text"
               />
+              {field.hint ? (
+                <span className="mt-1 block text-xs text-text3">{field.hint}</span>
+              ) : null}
             </label>
           ))}
 
