@@ -1,7 +1,8 @@
 /**
  * Seed idempotente do catálogo de planos.
- * `starter`: INSERT ON CONFLICT (code) DO NOTHING — nunca sobrescreve
- * alterações feitas pelo backoffice (CA-69.43).
+ * O `starter` já nasce na migration de dados; o seed só o cria se ainda
+ * não existir (`ON CONFLICT DO NOTHING`) e é o ponto para os demais planos.
+ * Nunca sobrescreve alterações feitas pelo backoffice (CA-69.43).
  */
 import { PrismaClient } from '@prisma/client';
 

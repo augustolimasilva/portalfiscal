@@ -61,7 +61,7 @@ export interface FiscalDisclaimerMeta {
 
 | Método | Rota | Guard / Roles | Descrição |
 | --- | --- | --- | --- |
-| `POST` | `/api/auth/register` | Público | Cria `Tenant` (em `TRIAL` 14 dias) + primeiro `TenantUser` (`TENANT_OWNER`). Usa o plano `starter` já existente no banco (seed); se o `starter` não existir, 503 `INTERNAL_ERROR`. |
+| `POST` | `/api/auth/register` | Público | Cria `Tenant` (em `TRIAL` 14 dias) + primeiro `TenantUser` (`TENANT_OWNER`). Usa o plano `starter` criado pela migration de dados; se o `starter` não existir, 503 `INTERNAL_ERROR` com mensagem clara em português, sem criar plano. |
 | `POST` | `/api/auth/login` | Público | Resolve o usuário por e-mail via `auth_lookup_tenant_user_by_email` (antes de existir `app.tenant_id`), valida Argon2id e, se 2FA ativo, retorna `{ requires2fa: true, challengeToken }`; senão seta cookies HttpOnly. Se o mesmo e-mail existir em mais de um escritório e `tenantSlug` não vier no body, responde `409 AUTH_TENANT_SELECTION_REQUIRED`. |
 | `POST` | `/api/auth/2fa/verify` | Público (com `challengeToken`) | Valida código TOTP de 6 dígitos e emite sessão. |
 | `POST` | `/api/auth/refresh` | Cookie `fp_refresh` | Resolve o hash do refresh via função `SECURITY DEFINER`, rotaciona o token e, em reuso, revoga todas as sessões. |

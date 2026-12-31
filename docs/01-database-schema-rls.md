@@ -230,7 +230,7 @@ model PlatformUser {
   @@map("platform_users")
 }
 
-O plano `starter` é criado pelo seed idempotente (`packages/database/prisma/seed.ts`, `INSERT … ON CONFLICT (code) DO NOTHING`) depois das migrations. O seed nunca sobrescreve um `starter` alterado pelo backoffice. O cadastro de escritório usa o registro `starter` já existente e responde 503 `INTERNAL_ERROR` se ele não existir — o cadastro não cria plano.
+O plano `starter` é criado pela migration de dados idempotente `20261231000001_seed_starter_plan` (`INSERT … ON CONFLICT (code) DO NOTHING`), de modo que um ambiente novo fique apto ao cadastro só com `migrate deploy`. O seed (`packages/database/prisma/seed.ts`) permanece para os demais planos e também é idempotente: nunca sobrescreve um `starter` alterado pelo backoffice. O cadastro de escritório usa o registro `starter` já existente e, se ele não existir, responde 503 `INTERNAL_ERROR` com mensagem clara em português — o cadastro não cria plano.
 
 model Plan {
   id            String   @id @default(uuid()) @db.Uuid

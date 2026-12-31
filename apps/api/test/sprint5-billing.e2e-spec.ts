@@ -60,18 +60,14 @@ describe('Sprint 5 billing Asaas E2E (#69)', () => {
     admin = new PrismaClient({ datasources: { db: { url: migrationUrl } } });
     await admin.$connect();
 
-    const starter =
-      (await admin.plan.findFirst({ where: { code: 'starter' } })) ??
-      (await admin.plan.create({
-        data: {
-          code: 'starter',
-          name: 'Starter',
-          priceCents: 9900,
-          maxClients: 10,
-          maxXmlsMonth: 1000,
-          maxAiCredits: 100,
-        },
-      }));
+    const starter = await admin.plan.findFirst({
+      where: { code: 'starter', active: true },
+    });
+    if (!starter) {
+      throw new Error(
+        'Plano starter ausente após migrate deploy; a migration de dados deve criá-lo',
+      );
+    }
     planStarterId = starter.id;
 
     const pro = await admin.plan.create({

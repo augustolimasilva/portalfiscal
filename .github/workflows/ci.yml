@@ -100,9 +100,6 @@ jobs:
       - name: Apply Prisma migrations
         run: pnpm --filter @saas-fiscal/database prisma:migrate:deploy
 
-      - name: Seed starter plan (ON CONFLICT DO NOTHING)
-        run: pnpm --filter @saas-fiscal/database prisma:seed
-
       - name: Verify RLS roles (app_user NOBYPASSRLS / platform_user BYPASSRLS)
         run: node packages/database/scripts/verify-rls-roles.mjs
 

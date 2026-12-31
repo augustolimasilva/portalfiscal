@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import {
   currentMonthWindowUtc,
   ErrorCodes,
@@ -30,6 +30,9 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { PlanLimitsService } from '../billing/plan-limits.service';
 
+const STARTER_PLAN_UNAVAILABLE_MESSAGE =
+  'Não foi possível concluir o cadastro do escritório agora. Tente novamente em alguns minutos ou fale com o suporte.';
+
 type AuthLookupRow = {
   id: string;
   tenant_id: string;
@@ -57,6 +60,8 @@ type InviteLookupRow = {
 
 @Injectable()
 export class TenantAuthService {
+  private readonly logger = new Logger(TenantAuthService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly platformPrisma: PlatformPrismaService,
@@ -89,9 +94,12 @@ export class TenantAuthService {
       where: { code: 'starter', active: true },
     });
     if (!plan) {
+      this.logger.error(
+        'Plano starter ativo ausente no catálogo; cadastro de escritório recusado',
+      );
       throw new ApiException(
         ErrorCodes.INTERNAL_ERROR,
-        'Plano starter não encontrado — execute o seed de planos',
+        STARTER_PLAN_UNAVAILABLE_MESSAGE,
         HttpStatus.SERVICE_UNAVAILABLE,
       );
     }
