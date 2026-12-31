@@ -5,45 +5,41 @@ import { computeMrrCents } from './admin-mrr';
 describe('computeMrrCents', () => {
   const base = new Date('2026-12-01T00:00:00.000Z');
 
-  it('soma só assinaturas ACTIVE de tenants não SUSPENDED', () => {
+  it('soma assinaturas ACTIVE (tenant SUSPENDED com ACTIVE entra no MRR)', () => {
     const mrr = computeMrrCents([
       {
         tenantId: 't1',
-        tenantStatus: 'ACTIVE',
         subscriptionStatus: 'ACTIVE',
         priceCents: 9900,
         createdAt: base,
       },
       {
         tenantId: 't2',
-        tenantStatus: 'TRIAL',
         subscriptionStatus: 'TRIAL',
         priceCents: 19900,
         createdAt: base,
       },
       {
         tenantId: 't3',
-        tenantStatus: 'PAST_DUE',
         subscriptionStatus: 'OVERDUE',
         priceCents: 29900,
         createdAt: base,
       },
       {
         tenantId: 't4',
-        tenantStatus: 'ACTIVE',
         subscriptionStatus: 'CANCELED',
         priceCents: 39900,
         createdAt: base,
       },
       {
         tenantId: 't5',
-        tenantStatus: 'SUSPENDED',
         subscriptionStatus: 'ACTIVE',
         priceCents: 49900,
         createdAt: base,
       },
     ]);
-    expect(mrr).toBe(9900);
+    // t1 + t5 (SUSPENDED+ACTIVE conta; status do tenant não entra na fórmula)
+    expect(mrr).toBe(9900 + 49900);
   });
 
   it('retorna 0 sem assinaturas ACTIVE', () => {
@@ -54,14 +50,12 @@ describe('computeMrrCents', () => {
     const mrr = computeMrrCents([
       {
         tenantId: 't1',
-        tenantStatus: 'ACTIVE',
         subscriptionStatus: 'ACTIVE',
         priceCents: 1000,
         createdAt: new Date('2026-01-01T00:00:00.000Z'),
       },
       {
         tenantId: 't1',
-        tenantStatus: 'ACTIVE',
         subscriptionStatus: 'ACTIVE',
         priceCents: 5000,
         createdAt: new Date('2026-06-01T00:00:00.000Z'),

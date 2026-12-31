@@ -394,12 +394,18 @@ export class BillingWebhookService {
       return;
     }
 
+    const isLatestSubscription = await this.isLatestSubscriptionForTenant(
+      tx,
+      sub.tenantId,
+      sub.id,
+    );
     const desired = this.computeDesiredState(
       sub,
       remoteSub,
       events,
       paymentById,
       openOverdue,
+      isLatestSubscription,
     );
 
     // SUSPENDED nunca muda por webhook (CA-70.26).
@@ -495,6 +501,19 @@ export class BillingWebhookService {
     }
   }
 
+  private async isLatestSubscriptionForTenant(
+    tx: Tx,
+    tenantId: string,
+    subscriptionId: string,
+  ): Promise<boolean> {
+    const latest = await tx.subscription.findFirst({
+      where: { tenantId },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true },
+    });
+    return latest?.id === subscriptionId;
+  }
+
   private computeDesiredState(
     sub: {
       id: string;
@@ -520,6 +539,7 @@ export class BillingWebhookService {
       Awaited<ReturnType<AsaasBillingAdapter['getPayment']>>
     >,
     openOverdue: Awaited<ReturnType<AsaasBillingAdapter['listOpenPayments']>>,
+    isLatestSubscription: boolean,
   ) {
     const supersededEventIds = new Set<string>();
     let subscriptionStatus = sub.status;
@@ -536,12 +556,23 @@ export class BillingWebhookService {
     if (remoteDeleted) {
       // CA-69.19/20: assinatura e tenant ficam CANCELED; o acesso FULL
       // continua só enquanto current_period_end estiver no futuro.
+      // Evento atrasado de assinatura já CANCELED ou que não é a vigente
+      // (ex.: após reativação no backoffice) NÃO cancela o tenant de novo.
       subscriptionStatus = 'CANCELED';
+      const alreadyCanceled = sub.status === 'CANCELED';
+      const staleDelete = alreadyCanceled || !isLatestSubscription;
       if (
+        !staleDelete &&
         sub.tenant.status !== 'SUSPENDED' &&
         sub.tenant.status !== 'CANCELED'
       ) {
         tenantStatus = 'CANCELED';
+      } else if (staleDelete) {
+        for (const ev of events) {
+          if (ev.eventType === 'SUBSCRIPTION_DELETED') {
+            supersededEventIds.add(ev.id);
+          }
+        }
       }
     } else {
       let hasConfirmed = false;
@@ -673,8 +704,15 @@ export class BillingWebhookService {
     });
     if (!ev || !sub) return;
 
+    const isLatestSubscription = await this.isLatestSubscriptionForTenant(
+      tx,
+      sub.tenantId,
+      sub.id,
+    );
+
     let nextSubStatus = sub.status;
     let nextTenantStatus = sub.tenant.status;
+    let supersededDelete = false;
 
     if (ev.eventType === 'PAYMENT_OVERDUE') {
       nextSubStatus = 'OVERDUE';
@@ -697,7 +735,15 @@ export class BillingWebhookService {
       }
     } else if (ev.eventType === 'SUBSCRIPTION_DELETED') {
       nextSubStatus = 'CANCELED';
-      if (sub.tenant.status !== 'SUSPENDED') {
+      const alreadyCanceled = sub.status === 'CANCELED';
+      const staleDelete = alreadyCanceled || !isLatestSubscription;
+      if (staleDelete) {
+        // Mantém o tenant (ex.: reativado para TRIAL) e marca SUPERSEDED.
+        supersededDelete = true;
+      } else if (
+        sub.tenant.status !== 'SUSPENDED' &&
+        sub.tenant.status !== 'CANCELED'
+      ) {
         nextTenantStatus = 'CANCELED';
       }
     }
@@ -752,8 +798,10 @@ export class BillingWebhookService {
     await tx.billingWebhookEvent.update({
       where: { id: ev.id },
       data: {
-        status: 'PROCESSED',
-        ignoredReason: 'FALLBACK_EVENT_DATE',
+        status: supersededDelete ? 'IGNORED' : 'PROCESSED',
+        ignoredReason: supersededDelete
+          ? 'SUPERSEDED'
+          : 'FALLBACK_EVENT_DATE',
         processedAt: new Date(),
       },
     });

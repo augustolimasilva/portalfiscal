@@ -1,11 +1,11 @@
 /**
- * Cálculo de MRR (CA-70.11–14 + decisão Augusto/Arquiteto item 3).
- * Soma `plans.price_cents` de assinaturas ACTIVE cujo tenant não está SUSPENDED.
+ * Cálculo de MRR (CA-70.11–14 + decisão Augusto/Arquiteto §3, 30/12/2026).
+ * Soma `plans.price_cents` das assinaturas ACTIVE (plano atual da assinatura).
+ * Status do tenant NÃO entra no cálculo (SUSPENDED com ACTIVE conta).
  * No máximo uma assinatura ACTIVE por tenant (a mais recente).
  */
 export type MrrSubscriptionRow = {
   tenantId: string;
-  tenantStatus: string;
   subscriptionStatus: string;
   priceCents: number;
   createdAt: Date;
@@ -16,7 +16,6 @@ export function computeMrrCents(rows: MrrSubscriptionRow[]): number {
 
   for (const row of rows) {
     if (row.subscriptionStatus !== 'ACTIVE') continue;
-    if (row.tenantStatus === 'SUSPENDED') continue;
     const prev = bestByTenant.get(row.tenantId);
     if (!prev || row.createdAt > prev.createdAt) {
       bestByTenant.set(row.tenantId, row);

@@ -14,6 +14,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { ApiExceptionFilter } from '../src/common/errors/api-exception.filter';
 import { CryptoService } from '../src/common/crypto/crypto.service';
+import {
+  ASAAS_BILLING_ADAPTER,
+  MockAsaasBillingAdapter,
+} from '../src/modules/billing/asaas-billing.adapter';
+import { BillingWebhookService } from '../src/modules/billing/billing-webhook.service';
 import { cookieHeader, mergeCookies, parseCookies } from './helpers';
 
 const migrationUrl = process.env.DATABASE_MIGRATION_URL;
@@ -29,9 +34,12 @@ describe('Sprint 5 Backoffice E2E (#70)', () => {
   let app: INestApplication;
   let admin: PrismaClient;
   let crypto: CryptoService;
+  let webhookService: BillingWebhookService;
+  let asaas: MockAsaasBillingAdapter;
 
   const suffix = randomUUID().slice(0, 8);
   const password = 'SenhaForte10!';
+  const webhookToken = `admin70-webhook-${suffix}`;
   const ownerEmail = `admin70-owner-${suffix}@example.com`;
   const superEmail = `admin70-super-${suffix}@example.com`;
   const supportEmail = `admin70-support-${suffix}@example.com`;
@@ -80,6 +88,7 @@ describe('Sprint 5 Backoffice E2E (#70)', () => {
     process.env.LOCAL_STORAGE_ROOT =
       process.env.LOCAL_STORAGE_ROOT ?? `/tmp/saas-fiscal-admin70-${suffix}`;
     process.env.ASAAS_MODE = 'mock';
+    process.env.ASAAS_WEBHOOK_TOKEN = webhookToken;
     process.env.RTC_ENGINE_MODE = 'mock';
     process.env.AI_GATEWAY_MODE = 'mock';
 
@@ -97,6 +106,8 @@ describe('Sprint 5 Backoffice E2E (#70)', () => {
     await app.init();
 
     crypto = app.get(CryptoService);
+    webhookService = app.get(BillingWebhookService);
+    asaas = app.get(ASAAS_BILLING_ADAPTER) as MockAsaasBillingAdapter;
 
     const starter = await admin.plan.findFirst({
       where: { code: 'starter', active: true },
@@ -189,8 +200,28 @@ describe('Sprint 5 Backoffice E2E (#70)', () => {
     salesCookies = await loginPlatform(salesEmail, totpSales);
   });
 
+  async function waitWebhookEvent(asaasEventId: string) {
+    for (let i = 0; i < 40; i += 1) {
+      const row = await admin.billingWebhookEvent.findUnique({
+        where: { asaasEventId },
+      });
+      if (
+        row &&
+        (row.status === 'PROCESSED' ||
+          row.status === 'IGNORED' ||
+          row.status === 'FAILED')
+      ) {
+        return row;
+      }
+      await webhookService.processEvent(asaasEventId);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return admin.billingWebhookEvent.findUnique({ where: { asaasEventId } });
+  }
+
   afterAll(async () => {
     if (tenantId) {
+      await admin.billingWebhookEvent.deleteMany({ where: { tenantId } });
       await admin.auditLog.deleteMany({ where: { tenantId } });
       await admin.xmlBatch.deleteMany({ where: { tenantId } });
       await admin.captureJob.deleteMany({ where: { tenantId } });
@@ -345,13 +376,15 @@ describe('Sprint 5 Backoffice E2E (#70)', () => {
     expect(suspended?.status).toBe('SUSPENDED');
     expect(suspended?.suspendedReason).toBe('MANUAL');
 
-    await request(app.getHttpServer())
+    // Sem assinatura → reativação de SUSPENDED vai para TRIAL
+    const fromSuspended = await request(app.getHttpServer())
       .patch(`/api/admin/tenants/${tenantId}/plan`)
       .set('Cookie', cookieHeader(superCookies))
       .send({ status: 'ACTIVE', reason: 'Reativa após diagnóstico' })
       .expect(200);
+    expect(fromSuspended.body.status).toBe('TRIAL');
 
-    // Força CANCELED e reativa (decisão Augusto)
+    // Suspender CANCELED → 409
     await admin.tenant.update({
       where: { id: tenantId },
       data: {
@@ -361,19 +394,63 @@ describe('Sprint 5 Backoffice E2E (#70)', () => {
         suspendedBy: null,
       },
     });
+    const suspendCanceled = await request(app.getHttpServer())
+      .patch(`/api/admin/tenants/${tenantId}/plan`)
+      .set('Cookie', cookieHeader(superCookies))
+      .send({ status: 'SUSPENDED', reason: 'Tentativa inválida de suspender cancelado' })
+      .expect(409);
+    expect(suspendCanceled.body.code).toBe(
+      ErrorCodes.TENANT_STATUS_TRANSITION_INVALID,
+    );
 
+    // Reativação de CANCELED sem assinatura vigente → TRIAL + requiresNewCheckout
     const reactivated = await request(app.getHttpServer())
       .patch(`/api/admin/tenants/${tenantId}/plan`)
       .set('Cookie', cookieHeader(superCookies))
       .send({ status: 'ACTIVE', reason: 'Reativação de cancelado no backoffice' })
       .expect(200);
-    expect(reactivated.body.status).toBe('ACTIVE');
+    expect(reactivated.body.status).toBe('TRIAL');
+    expect(reactivated.body.requiresNewCheckout).toBe(true);
+    expect(reactivated.body.trialEndsAt).toBeTruthy();
 
     const log = await admin.auditLog.findFirst({
       where: { tenantId, action: 'TENANT_REACTIVATED' },
       orderBy: { createdAt: 'desc' },
     });
     expect(log?.actorType).toBe('PLATFORM_USER');
+    const payload = log?.payloadJson as {
+      before?: { status?: string };
+      after?: { status?: string };
+      requiresNewCheckout?: boolean;
+      reason?: string;
+    };
+    expect(payload.before?.status).toBe('CANCELED');
+    expect(payload.after?.status).toBe('TRIAL');
+    expect(payload.requiresNewCheckout).toBe(true);
+    expect(payload.reason).toContain('Reativação');
+
+    // Com assinatura ACTIVE vigente, destino = ACTIVE
+    const activeSub = await admin.subscription.create({
+      data: {
+        tenantId,
+        planId: planStarterId,
+        status: 'ACTIVE',
+        currentPeriodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      },
+    });
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: { status: 'CANCELED' },
+    });
+    const reactivatedActive = await request(app.getHttpServer())
+      .patch(`/api/admin/tenants/${tenantId}/plan`)
+      .set('Cookie', cookieHeader(superCookies))
+      .send({ status: 'ACTIVE', reason: 'Reativa cancelado com assinatura ACTIVE' })
+      .expect(200);
+    expect(reactivatedActive.body.status).toBe('ACTIVE');
+    expect(reactivatedActive.body.requiresNewCheckout).toBe(false);
+
+    await admin.subscription.delete({ where: { id: activeSub.id } });
   });
 
   it('CA-70.32/33 catálogo de planos', async () => {
@@ -590,7 +667,116 @@ describe('Sprint 5 Backoffice E2E (#70)', () => {
     expect(row?.payloadJson.reason).toBe('ok');
   });
 
-  it('CA-70.11 MRR só ACTIVE e exclui SUSPENDED', async () => {
+  it('webhook: SUBSCRIPTION_DELETED atrasado não cancela tenant reativado (caminho principal)', async () => {
+    const asaasSubId = `sub_stale_main_${suffix}`;
+    asaas.putSubscription({
+      asaasSubId,
+      customerId: `cus_stale_main_${suffix}`,
+      status: 'INACTIVE',
+    });
+
+    const sub = await admin.subscription.create({
+      data: {
+        tenantId,
+        planId: planStarterId,
+        status: 'CANCELED',
+        asaasSubId,
+        asaasCustomerId: `cus_stale_main_${suffix}`,
+        currentPeriodEnd: new Date(Date.now() - 60_000),
+        lastEventAt: new Date('2026-11-01T00:00:00.000Z'),
+      },
+    });
+
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: {
+        status: 'TRIAL',
+        trialEndsAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
+      },
+    });
+
+    const eventId = `evt_stale_deleted_main_${suffix}`;
+    const res = await request(app.getHttpServer())
+      .post('/api/billing/asaas/webhook')
+      .set('asaas-access-token', webhookToken)
+      .send({
+        id: eventId,
+        event: 'SUBSCRIPTION_DELETED',
+        dateCreated: '2026-10-01 10:00:00',
+        subscription: { id: asaasSubId, status: 'INACTIVE' },
+      });
+    expect(res.status).toBe(200);
+
+    const row = await waitWebhookEvent(eventId);
+    expect(row?.status).toBe('IGNORED');
+    expect(row?.ignoredReason).toBe('SUPERSEDED');
+
+    const tenant = await admin.tenant.findUnique({ where: { id: tenantId } });
+    expect(tenant?.status).toBe('TRIAL');
+
+    await admin.billingWebhookEvent.deleteMany({ where: { asaasEventId: eventId } });
+    await admin.subscription.delete({ where: { id: sub.id } });
+  });
+
+  it('webhook: SUBSCRIPTION_DELETED atrasado no fallback não cancela tenant reativado', async () => {
+    const asaasSubId = `sub_stale_fallback_${suffix}`;
+    // Sem registro no mock → getSubscription retorna null → fallback.
+    const sub = await admin.subscription.create({
+      data: {
+        tenantId,
+        planId: planStarterId,
+        status: 'CANCELED',
+        asaasSubId,
+        asaasCustomerId: `cus_stale_fallback_${suffix}`,
+        currentPeriodEnd: new Date(Date.now() - 60_000),
+        // Sem lastEventAt posterior ao evento — evita OUT_OF_ORDER e força fallback.
+        lastEventAt: null,
+      },
+    });
+
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: {
+        status: 'TRIAL',
+        trialEndsAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
+      },
+    });
+
+    const eventId = `evt_stale_deleted_fallback_${suffix}`;
+    const event = await admin.billingWebhookEvent.create({
+      data: {
+        asaasEventId: eventId,
+        eventType: 'SUBSCRIPTION_DELETED',
+        asaasSubId,
+        payloadJson: {
+          id: eventId,
+          event: 'SUBSCRIPTION_DELETED',
+          subscription: { id: asaasSubId },
+        },
+        eventCreatedAt: new Date('2026-12-01T10:00:00.000Z'),
+        status: 'RECEIVED',
+        attempts: 5,
+        subscriptionId: sub.id,
+        tenantId,
+      },
+    });
+
+    await webhookService.processEvent(eventId);
+
+    const row = await admin.billingWebhookEvent.findUnique({
+      where: { id: event.id },
+    });
+    expect(row?.status).toBe('IGNORED');
+    expect(row?.ignoredReason).toBe('SUPERSEDED');
+
+    const tenant = await admin.tenant.findUnique({ where: { id: tenantId } });
+    expect(tenant?.status).toBe('TRIAL');
+
+    await admin.billingWebhookEvent.delete({ where: { id: event.id } });
+    await admin.subscription.delete({ where: { id: sub.id } });
+  });
+
+  it('CA-70.11 MRR inclui SUSPENDED com assinatura ACTIVE', async () => {
     const plan = await admin.plan.create({
       data: {
         code: `admin70-${suffix}-mrr`,
@@ -640,12 +826,13 @@ describe('Sprint 5 Backoffice E2E (#70)', () => {
       },
     });
 
-    const dash = await request(app.getHttpServer())
+    const dashBeforeCleanup = await request(app.getHttpServer())
       .get('/api/admin/dashboard')
       .set('Cookie', cookieHeader(superCookies))
       .expect(200);
 
-    expect(dash.body.mrrCents).toBeGreaterThanOrEqual(12345);
+    // Ambas ACTIVE (tenant ACTIVE + tenant SUSPENDED) entram no MRR
+    expect(dashBeforeCleanup.body.mrrCents).toBeGreaterThanOrEqual(12345 * 2);
 
     await admin.subscription.deleteMany({
       where: { tenantId: { in: [other.id, suspendedTenant.id] } },

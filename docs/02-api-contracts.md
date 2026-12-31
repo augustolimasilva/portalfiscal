@@ -274,7 +274,7 @@ Todas as rotas exigem `PlatformAuthGuard` (JWT de `platform_users` + 2FA TOTP ve
 | --- | --- | --- | --- |
 | `POST` | `/api/admin/auth/login` | Público (admin) | Autentica `platform_users` e exige etapa 2FA. |
 | `POST` | `/api/admin/auth/2fa` | `challengeToken` | Valida TOTP obrigatório e emite sessão `/admin`. |
-| `GET` | `/api/admin/dashboard` | Todos `PLATFORM_*` | MRR (`ACTIVE`, exclui tenant `SUSPENDED`), escritórios ativos/trials/inadimplentes, XMLs do mês, consumo de IA e saúde das filas BullMQ (sem `webhook-deliver` nesta sprint). |
+| `GET` | `/api/admin/dashboard` | Todos `PLATFORM_*` | MRR (`mrrCents` = soma de `plans.price_cents` das assinaturas `ACTIVE`; status do tenant não entra — `SUSPENDED` com `ACTIVE` conta), escritórios ativos/trials/inadimplentes, XMLs do mês, consumo de IA e saúde das filas BullMQ (sem `webhook-deliver` nesta sprint). |
 | `GET` | `/api/admin/tenants` | Todos `PLATFORM_*` | Lista escritórios com plano, status Asaas, uso vs. limites efetivos. |
 | `PATCH` | `/api/admin/tenants/:id/plan` | `PLATFORM_SUPER_ADMIN` | Override de limites, plano, trial, suspensão/reativação (incl. `CANCELED`); sem Asaas; auditado. |
 | `GET` | `/api/admin/plans` | Todos `PLATFORM_*` | Catálogo de planos (`?includeInactive=`, padrão `true`). |
@@ -313,10 +313,13 @@ export interface AdminEstablishmentProcessingItem {
 export interface AdminPatchTenantPlanRequest {
   planCode?: string;
   limits?: { maxClients?: number; maxXmlsMonth?: number; maxAiCredits?: number } | null;
-  trialEndsAt?: string; // ISO-8601; só TRIAL
-  status?: 'SUSPENDED' | 'ACTIVE' | 'PAST_DUE' | 'TRIAL';
+  trialEndsAt?: string; // ISO-8601; TRIAL, ou reativação CANCELED→TRIAL (futuro)
+  status?: 'SUSPENDED' | 'ACTIVE' | 'PAST_DUE' | 'TRIAL'; // em SUSPENDED/CANCELED, destino é calculado pela assinatura
   reason: string; // mín. 10
 }
+// Resposta do item inclui requiresNewCheckout (sem assinatura vigente).
+// Reativação CANCELED: ACTIVE→ACTIVE, OVERDUE→PAST_DUE, demais→TRIAL; audit TENANT_REACTIVATED; sem Asaas.
+// Webhook: SUBSCRIPTION_DELETED atrasado de assinatura já CANCELED / não vigente → IGNORED/SUPERSEDED.
 
 // POST /api/admin/impersonate/:tenantId — Request
 export interface StartImpersonationRequest {

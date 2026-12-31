@@ -16,7 +16,42 @@ import {
   PlanLimitsService,
 } from '../billing/plan-limits.service';
 import { QuotaService } from '../billing/quota.service';
-import { resolveReactivationStatus } from './admin-tenant-status';
+import {
+  requiresNewCheckout,
+  resolveCanceledReactivationStatus,
+  resolveSuspendedReactivationStatus,
+  resolveTrialEndsAtForCanceledReactivation,
+} from './admin-tenant-status';
+
+type TenantWithRelations = {
+  id: string;
+  name: string;
+  cnpj: string;
+  slug: string;
+  status: string;
+  trialEndsAt: Date | null;
+  limitOverridesJson: unknown;
+  suspendedReason: string | null;
+  suspendedAt: Date | null;
+  suspendedBy: string | null;
+  planId: string;
+  plan: {
+    code: string;
+    name: string;
+    priceCents: number;
+    maxClients: number;
+    maxXmlsMonth: number;
+    maxAiCredits: number;
+    active: boolean;
+  };
+  subscriptions: Array<{
+    id: string;
+    status: string;
+    currentPeriodEnd: Date | null;
+    asaasSubId: string | null;
+    pendingPlanId: string | null;
+  }>;
+};
 
 @Injectable()
 export class AdminTenantsService {
@@ -124,6 +159,11 @@ export class AdminTenantsService {
       let limitsChanged = false;
       let planChanged = false;
       let trialChanged = false;
+      let reactivationMeta: {
+        subscriptionId: string | null;
+        subscriptionStatus: string | null;
+        requiresNewCheckout: boolean;
+      } | null = null;
 
       if (input.planCode !== undefined) {
         const plan = await tx.plan.findUnique({
@@ -155,16 +195,24 @@ export class AdminTenantsService {
         limitsChanged = true;
       }
 
+      const reactivatingCanceled =
+        tenant.status === 'CANCELED' &&
+        input.status !== undefined &&
+        input.status !== 'SUSPENDED';
+
       if (input.trialEndsAt !== undefined) {
-        if (tenant.status !== 'TRIAL') {
+        if (tenant.status === 'TRIAL') {
+          data.trialEndsAt = new Date(input.trialEndsAt);
+          trialChanged = true;
+        } else if (reactivatingCanceled) {
+          // Aplicado no cálculo de destino TRIAL abaixo.
+        } else {
           throw new ApiException(
             ErrorCodes.VALIDATION_FAILED,
-            'trialEndsAt só é aceito para escritórios em TRIAL',
+            'trialEndsAt só é aceito para escritórios em TRIAL ou na reativação de CANCELED para TRIAL',
             HttpStatus.BAD_REQUEST,
           );
         }
-        data.trialEndsAt = new Date(input.trialEndsAt);
-        trialChanged = true;
       }
 
       if (input.status !== undefined) {
@@ -172,6 +220,9 @@ export class AdminTenantsService {
           tenant,
           input.status,
           user.userId,
+          input.trialEndsAt !== undefined
+            ? new Date(input.trialEndsAt)
+            : undefined,
         );
         if (transition.kind === 'noop') {
           // idempotente
@@ -184,6 +235,13 @@ export class AdminTenantsService {
         } else {
           Object.assign(data, transition.data);
           statusChanged = true;
+          reactivationMeta = transition.reactivationMeta ?? null;
+          if (
+            transition.data.trialEndsAt !== undefined &&
+            reactivatingCanceled
+          ) {
+            trialChanged = false; // trial faz parte da reativação, não TENANT_TRIAL_EXTENDED
+          }
         }
       }
 
@@ -261,24 +319,52 @@ export class AdminTenantsService {
         const wasSuspendedOrCanceled =
           before.status === 'SUSPENDED' || before.status === 'CANCELED';
         const becameSuspended = after.status === 'SUSPENDED';
-        actions.push({
-          action: becameSuspended
-            ? 'TENANT_SUSPENDED'
-            : wasSuspendedOrCanceled
-              ? 'TENANT_REACTIVATED'
-              : 'TENANT_STATUS_CHANGED',
-          payload: {
-            before: before.status,
-            after: after.status,
-            reason: input.reason,
-            suspendedReason: after.suspendedReason,
-          },
-        });
-      }
-
-      // Um único audit se nada mudou mas há reason+status idempotente? Não.
-      if (actions.length === 0 && Object.keys(data).length === 0) {
-        // PATCH sem efeito líquido (ex.: já SUSPENDED) — sem novo audit
+        if (becameSuspended) {
+          actions.push({
+            action: 'TENANT_SUSPENDED',
+            payload: {
+              before: before.status,
+              after: after.status,
+              reason: input.reason,
+              suspendedReason: after.suspendedReason,
+            },
+          });
+        } else if (wasSuspendedOrCanceled) {
+          actions.push({
+            action: 'TENANT_REACTIVATED',
+            payload:
+              before.status === 'CANCELED' && reactivationMeta
+                ? {
+                    before: {
+                      status: before.status,
+                      trialEndsAt: before.trialEndsAt,
+                    },
+                    after: {
+                      status: after.status,
+                      trialEndsAt: after.trialEndsAt,
+                    },
+                    subscriptionId: reactivationMeta.subscriptionId,
+                    subscriptionStatus: reactivationMeta.subscriptionStatus,
+                    requiresNewCheckout: reactivationMeta.requiresNewCheckout,
+                    reason: input.reason,
+                  }
+                : {
+                    before: before.status,
+                    after: after.status,
+                    reason: input.reason,
+                    suspendedReason: after.suspendedReason,
+                  },
+          });
+        } else {
+          actions.push({
+            action: 'TENANT_STATUS_CHANGED',
+            payload: {
+              before: before.status,
+              after: after.status,
+              reason: input.reason,
+            },
+          });
+        }
       }
 
       for (const entry of actions) {
@@ -300,24 +386,29 @@ export class AdminTenantsService {
   }
 
   private resolveStatusTransition(
-    tenant: {
-      status: string;
-      suspendedReason: string | null;
-      subscriptions: Array<{ status: string }>;
-    },
+    tenant: TenantWithRelations,
     requested: 'SUSPENDED' | 'ACTIVE' | 'PAST_DUE' | 'TRIAL',
     platformUserId: string,
+    requestedTrialEndsAt?: Date,
   ):
     | { kind: 'noop' }
     | { kind: 'invalid'; message: string }
-    | { kind: 'apply'; data: Prisma.TenantUpdateInput } {
+    | {
+        kind: 'apply';
+        data: Prisma.TenantUpdateInput;
+        reactivationMeta?: {
+          subscriptionId: string | null;
+          subscriptionStatus: string | null;
+          requiresNewCheckout: boolean;
+        };
+      } {
+    const latest = tenant.subscriptions[0] ?? null;
+
     if (tenant.status === 'SUSPENDED') {
       if (requested === 'SUSPENDED') {
         return { kind: 'noop' };
       }
-      const destination = resolveReactivationStatus(
-        tenant.subscriptions[0] ?? null,
-      );
+      const destination = resolveSuspendedReactivationStatus(latest);
       return {
         kind: 'apply',
         data: {
@@ -330,25 +421,55 @@ export class AdminTenantsService {
     }
 
     if (tenant.status === 'CANCELED') {
-      // Decisão Augusto: reativação só pelo backoffice (SUPER_ADMIN).
+      // Suspender CANCELED → 409 (Arquiteto §4).
       if (requested === 'SUSPENDED') {
         return {
-          kind: 'apply',
-          data: {
-            status: 'SUSPENDED',
-            suspendedReason: 'MANUAL',
-            suspendedAt: new Date(),
-            suspendedBy: platformUserId,
-          },
+          kind: 'invalid',
+          message:
+            'Não é possível suspender escritório já cancelado; use a reativação',
         };
       }
+
+      const destination = resolveCanceledReactivationStatus(latest);
+      if (requestedTrialEndsAt != null && destination !== 'TRIAL') {
+        throw new ApiException(
+          ErrorCodes.VALIDATION_FAILED,
+          'trialEndsAt só é aceito quando a reativação de CANCELED resulta em TRIAL',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      if (
+        requestedTrialEndsAt != null &&
+        requestedTrialEndsAt.getTime() <= Date.now()
+      ) {
+        throw new ApiException(
+          ErrorCodes.VALIDATION_FAILED,
+          'trialEndsAt na reativação de CANCELED deve ser uma data futura',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+
+      const data: Prisma.TenantUpdateInput = {
+        status: destination,
+        suspendedReason: null,
+        suspendedAt: null,
+        suspendedBy: null,
+      };
+      if (destination === 'TRIAL') {
+        data.trialEndsAt = resolveTrialEndsAtForCanceledReactivation({
+          requestedTrialEndsAt: requestedTrialEndsAt ?? null,
+          currentTrialEndsAt: tenant.trialEndsAt,
+          subscriptionPeriodEnd: latest?.currentPeriodEnd ?? null,
+        });
+      }
+
       return {
         kind: 'apply',
-        data: {
-          status: requested,
-          suspendedReason: null,
-          suspendedAt: null,
-          suspendedBy: null,
+        data,
+        reactivationMeta: {
+          subscriptionId: latest?.id ?? null,
+          subscriptionStatus: latest?.status ?? null,
+          requiresNewCheckout: requiresNewCheckout(latest),
         },
       };
     }
@@ -384,31 +505,7 @@ export class AdminTenantsService {
 
   private async toTenantItem(
     db: Prisma.TransactionClient,
-    tenant: {
-      id: string;
-      name: string;
-      cnpj: string;
-      slug: string;
-      status: string;
-      trialEndsAt: Date | null;
-      limitOverridesJson: unknown;
-      suspendedReason: string | null;
-      suspendedAt: Date | null;
-      plan: {
-        code: string;
-        name: string;
-        priceCents: number;
-        maxClients: number;
-        maxXmlsMonth: number;
-        maxAiCredits: number;
-        active: boolean;
-      };
-      subscriptions: Array<{
-        status: string;
-        currentPeriodEnd: Date | null;
-        asaasSubId: string | null;
-      }>;
-    },
+    tenant: TenantWithRelations,
     now: Date,
   ) {
     const effectiveLimits = await this.planLimits.resolveEffectiveLimits(
@@ -447,6 +544,8 @@ export class AdminTenantsService {
             asaasLinked: Boolean(latest.asaasSubId),
           }
         : null,
+      requiresNewCheckout:
+        tenant.status !== 'SUSPENDED' && requiresNewCheckout(latest),
       effectiveLimits,
       usage: {
         clients: clientsUsed,

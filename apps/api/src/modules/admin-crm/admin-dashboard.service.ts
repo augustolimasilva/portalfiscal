@@ -73,7 +73,6 @@ export class AdminDashboardService {
     const mrrCents = computeMrrCents(
       activeSubscriptions.map((row) => ({
         tenantId: row.tenantId,
-        tenantStatus: row.tenant.status,
         subscriptionStatus: row.status,
         priceCents: row.plan.priceCents,
         createdAt: row.createdAt,
