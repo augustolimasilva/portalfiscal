@@ -13,6 +13,7 @@ import { BillingWebhookProcessor } from './billing-webhook.processor';
 import { BillingWebhookService } from './billing-webhook.service';
 import { PlanLimitsService } from './plan-limits.service';
 import { QuotaService } from './quota.service';
+import { TenantLimitOverridesService } from './tenant-limit-overrides.service';
 
 export function createAsaasAdapter() {
   const mode = (process.env.ASAAS_MODE ?? process.env.NODE_ENV ?? 'development')
@@ -48,11 +49,18 @@ export function createAsaasAdapter() {
     BillingService,
     BillingWebhookService,
     BillingWebhookProcessor,
+    TenantLimitOverridesService,
     {
       provide: ASAAS_BILLING_ADAPTER,
       useFactory: createAsaasAdapter,
     },
   ],
-  exports: [PlanLimitsService, QuotaService, BillingService, ASAAS_BILLING_ADAPTER],
+  exports: [
+    PlanLimitsService,
+    QuotaService,
+    BillingService,
+    TenantLimitOverridesService,
+    ASAAS_BILLING_ADAPTER,
+  ],
 })
 export class BillingModule {}

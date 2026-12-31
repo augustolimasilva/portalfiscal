@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@saas-fiscal/database';
+import { tenantLimitOverridesSchema } from '@saas-fiscal/shared';
 
 export type EffectiveLimits = {
   maxClients: number;
@@ -14,28 +15,19 @@ type OverrideLimits = {
   maxAiCredits?: number;
 };
 
-function parseOverride(value: unknown): OverrideLimits | null {
-  if (value == null || typeof value !== 'object' || Array.isArray(value)) {
+export function parseTenantLimitOverrides(value: unknown): OverrideLimits | null {
+  const parsed = tenantLimitOverridesSchema.safeParse(value);
+  if (!parsed.success) {
     return null;
   }
-  const raw = value as Record<string, unknown>;
-  const out: OverrideLimits = {};
-  let hasAny = false;
-  for (const key of ['maxClients', 'maxXmlsMonth', 'maxAiCredits'] as const) {
-    const n = raw[key];
-    if (typeof n === 'number' && Number.isInteger(n) && n >= 0) {
-      out[key] = n;
-      hasAny = true;
-    }
-  }
-  return hasAny ? out : null;
+  return parsed.data;
 }
 
 @Injectable()
 export class PlanLimitsService {
   /**
-   * Limite efetivo = override da assinatura mais recente, senão plano do tenant.
-   * Sem assinatura (trial), vale o plano. Override não chama Asaas.
+   * Limite efetivo = `tenants.limit_overrides_json` (quando válido), senão plano.
+   * Vale com ou sem assinatura (trial). Override não chama Asaas (CA-69.35/36).
    */
   async resolveEffectiveLimits(
     tx: Prisma.TransactionClient,
@@ -54,13 +46,7 @@ export class PlanLimitsService {
       };
     }
 
-    const latestSub = await tx.subscription.findFirst({
-      where: { tenantId },
-      orderBy: { createdAt: 'desc' },
-      select: { overrideLimitsJson: true },
-    });
-
-    const override = parseOverride(latestSub?.overrideLimitsJson);
+    const override = parseTenantLimitOverrides(tenant.limitOverridesJson);
     const maxClients = override?.maxClients ?? tenant.plan.maxClients;
     const maxXmlsMonth = override?.maxXmlsMonth ?? tenant.plan.maxXmlsMonth;
     const maxAiCredits = override?.maxAiCredits ?? tenant.plan.maxAiCredits;

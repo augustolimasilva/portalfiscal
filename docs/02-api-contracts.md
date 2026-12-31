@@ -125,6 +125,9 @@ export interface BillingResponse {
   availablePlans: Array<{ code: string; name: string; priceCents: number; maxClients: number; maxXmlsMonth: number; maxAiCredits: number }>;
 }
 // POST /api/tenants/billing/checkout { planCode, billingType } → 200 { invoiceUrl, asaasSubId }
+//
+// Limites efetivos: PlanLimitsService lê tenants.limit_overrides_json + plano do tenant
+// (com ou sem assinatura). Override só plataforma (PlatformPrisma + audit TENANT_LIMITS_*).
 ```
 
 **Status do tenant (política `TenantAccessPolicy`):**

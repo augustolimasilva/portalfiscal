@@ -14,8 +14,12 @@ export {
 export {
   billingTypeSchema,
   checkoutBillingRequestSchema,
+  setTenantLimitOverridesRequestSchema,
+  tenantLimitOverridesSchema,
   type BillingType,
   type CheckoutBillingRequest,
+  type SetTenantLimitOverridesRequest,
+  type TenantLimitOverrides,
 } from './schemas/billing';
 export {
   acceptInviteRequestSchema,

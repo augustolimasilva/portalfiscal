@@ -718,6 +718,92 @@ describe('PostgreSQL RLS isolation', () => {
     });
   });
 
+  it('app_user não altera tenants.limit_overrides_json (fora do GRANT UPDATE)', async () => {
+    await expect(
+      withTenantTransaction(app, tenantAId, async (tx) => {
+        await tx.$executeRaw`
+          UPDATE tenants
+          SET limit_overrides_json = '{"maxClients": 1}'::jsonb
+          WHERE id = CAST(${tenantAId} AS uuid)
+        `;
+      }),
+    ).rejects.toSatisfy(isPermissionDenied);
+
+    // platform_user pode gravar
+    await platform.tenant.update({
+      where: { id: tenantAId },
+      data: { limitOverridesJson: { maxClients: 33 } },
+    });
+    const row = await admin.tenant.findUnique({ where: { id: tenantAId } });
+    expect(row?.limitOverridesJson).toEqual({ maxClients: 33 });
+
+    // Isolamento: tenant B não vê dados de A via SELECT RLS
+    const seenB = await withTenantTransaction(app, tenantBId, async (tx) => {
+      return tx.tenant.findMany();
+    });
+    expect(seenB.map((t) => t.id)).toEqual([tenantBId]);
+    expect(seenB[0]?.limitOverridesJson ?? null).toBeNull();
+
+    await admin.tenant.update({
+      where: { id: tenantAId },
+      data: { limitOverridesJson: Prisma.DbNull },
+    });
+  });
+
+  it('migração de dados: copia override da assinatura mais recente para o tenant', async () => {
+    const older = { maxClients: 1 };
+    const newer = { maxClients: 77, maxXmlsMonth: 500 };
+    await admin.subscription.create({
+      data: {
+        tenantId: tenantAId,
+        planId,
+        status: 'CANCELED',
+        overrideLimitsJson: older,
+        createdAt: new Date('2025-01-01T00:00:00.000Z'),
+      },
+    });
+    await admin.subscription.create({
+      data: {
+        tenantId: tenantAId,
+        planId,
+        status: 'ACTIVE',
+        overrideLimitsJson: newer,
+        createdAt: new Date('2026-06-01T00:00:00.000Z'),
+      },
+    });
+    await admin.tenant.update({
+      where: { id: tenantAId },
+      data: { limitOverridesJson: Prisma.DbNull },
+    });
+
+    // Mesmo SQL da migration 20261231000002_tenant_limit_overrides
+    await admin.$executeRawUnsafe(`
+      UPDATE tenants t
+      SET limit_overrides_json = s.override_limits_json
+      FROM (
+        SELECT DISTINCT ON (tenant_id)
+          tenant_id,
+          override_limits_json
+        FROM subscriptions
+        ORDER BY tenant_id, created_at DESC
+      ) s
+      WHERE s.tenant_id = t.id
+        AND s.override_limits_json IS NOT NULL
+        AND t.id = '${tenantAId}'::uuid
+    `);
+
+    const migrated = await admin.tenant.findUnique({
+      where: { id: tenantAId },
+    });
+    expect(migrated?.limitOverridesJson).toEqual(newer);
+
+    await admin.subscription.deleteMany({ where: { tenantId: tenantAId } });
+    await admin.tenant.update({
+      where: { id: tenantAId },
+      data: { limitOverridesJson: Prisma.DbNull },
+    });
+  });
+
   it('CA-69.52 — assinaturas isoladas entre tenants sob RLS', async () => {
     const subA = await admin.subscription.create({
       data: {

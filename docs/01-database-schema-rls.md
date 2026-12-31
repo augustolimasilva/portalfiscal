@@ -386,6 +386,8 @@ model Tenant {
   primaryColorHex    String?      @default("#10B981") @map("primary_color_hex")
   openQueueEnabled   Boolean      @default(false) @map("open_queue_enabled")
   settingsJson       Json         @default("{}") @map("settings_json")
+  /// Override de cotas (fonte única, com ou sem assinatura). app_user não altera (fora do GRANT UPDATE).
+  limitOverridesJson Json?        @map("limit_overrides_json")
   trialEndsAt        DateTime?    @map("trial_ends_at")
   createdAt          DateTime     @default(now()) @map("created_at")
   updatedAt          DateTime     @updatedAt @map("updated_at")
@@ -456,6 +458,7 @@ model Subscription {
   asaasSubId             String?   @unique @map("asaas_sub_id")
   status                 String // ACTIVE | OVERDUE | TRIAL | CANCELED
   currentPeriodEnd       DateTime? @map("current_period_end")
+  /// Legado: migrado para tenants.limit_overrides_json. Não ler/escrever; remoção futura.
   overrideLimitsJson     Json?     @map("override_limits_json")
   pendingPlanId          String?   @map("pending_plan_id") @db.Uuid
   pendingPlanRequestedAt DateTime? @map("pending_plan_requested_at")

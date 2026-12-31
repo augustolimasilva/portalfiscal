@@ -1,6 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { PrismaClient } from '@saas-fiscal/database';
+import { Prisma, PrismaClient } from '@saas-fiscal/database';
 import { ErrorCodes } from '@saas-fiscal/shared';
 import * as argon2 from 'argon2';
 import cookieParser from 'cookie-parser';
@@ -190,6 +190,47 @@ describe('Sprint 5 billing Asaas E2E (#69)', () => {
     expect(res.body.quotas).toBeDefined();
     expect(res.body.availablePlans.some((p: { code: string }) => p.code === 'starter')).toBe(true);
     expect(res.body.asaas).toBeUndefined();
+  });
+
+  it('CA-69.35 — override no tenant sem assinatura reflete em billing/me', async () => {
+    const beforeSubs = await admin.subscription.count({ where: { tenantId } });
+    expect(beforeSubs).toBe(0);
+
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: {
+        limitOverridesJson: {
+          maxClients: 77,
+          maxXmlsMonth: 333,
+          maxAiCredits: 11,
+        },
+      },
+    });
+
+    const billing = await request(app.getHttpServer())
+      .get('/api/tenants/billing')
+      .set('Cookie', cookieHeader(ownerCookies));
+    expect(billing.status).toBe(200);
+    expect(billing.body.effectiveLimits).toEqual({
+      maxClients: 77,
+      maxXmlsMonth: 333,
+      maxAiCredits: 11,
+      overridden: true,
+    });
+    expect(billing.body.subscription).toBeNull();
+
+    const me = await request(app.getHttpServer())
+      .get('/api/auth/me')
+      .set('Cookie', cookieHeader(ownerCookies));
+    expect(me.status).toBe(200);
+    expect(me.body.quotas.clientsMax).toBe(77);
+    expect(me.body.quotas.xmlsMonthMax).toBe(333);
+    expect(me.body.quotas.aiCreditsMax).toBe(11);
+
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: { limitOverridesJson: Prisma.DbNull },
+    });
   });
 
   it('CA-69.2 — FISCAL_ADMIN recebe 403 no billing', async () => {
