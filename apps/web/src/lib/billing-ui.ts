@@ -252,3 +252,11 @@ export const OWNER_ONLY_AREA_MESSAGE =
 /** Mensagem amigável para 409 CHECKOUT_IN_PROGRESS (#94). */
 export const CHECKOUT_IN_PROGRESS_MESSAGE =
   'Já existe um checkout em andamento. Aguarde alguns segundos e tente novamente.';
+
+/** Estado BLOCKED em /app/api-webhooks (QA PR #98 O1). */
+export const API_KEYS_BLOCKED_MESSAGE =
+  'Integrações indisponíveis enquanto a conta estiver suspensa. Regularize o plano para voltar a usar.';
+
+/** Criação bloqueada em READ_ONLY (PAST_DUE / trial expirado). */
+export const API_KEYS_CREATE_BLOCKED_MESSAGE =
+  'A criação de novas chaves fica indisponível enquanto o escritório estiver com pagamento em atraso ou teste encerrado. A revogação de chaves existentes continua liberada.';

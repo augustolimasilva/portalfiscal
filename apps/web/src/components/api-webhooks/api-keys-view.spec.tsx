@@ -171,4 +171,89 @@ describe('ApiKeysView', () => {
     expect(screen.getByTestId('api-keys-impersonation-blocked')).toBeTruthy();
     expect(listKeys).not.toHaveBeenCalled();
   });
+
+  it('CANCELED com accessLevel FULL ainda permite criar chave (B1)', async () => {
+    listKeys.mockResolvedValue({
+      data: [],
+      meta: { page: 1, pageSize: 50, total: 0, totalPages: 1 },
+    });
+
+    renderKeys({
+      ...me,
+      tenant: {
+        ...me.tenant,
+        status: 'CANCELED',
+        accessLevel: 'FULL',
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Criar chave' })).toBeTruthy();
+    });
+    expect(screen.queryByTestId('api-keys-create-blocked')).toBeNull();
+    expect(screen.queryByTestId('api-keys-blocked')).toBeNull();
+    expect(listKeys).toHaveBeenCalled();
+  });
+
+  it('READ_ONLY (PAST_DUE) esconde criação e mantém lista/revogação', async () => {
+    listKeys.mockResolvedValue({
+      data: [
+        {
+          id: 'k1',
+          name: 'ERP',
+          keyPrefix: 'fp_live_ab12',
+          scopes: ['audits:read'],
+          rateLimitRpm: 60,
+          lastUsedAt: null,
+          revokedAt: null,
+          createdAt: '2026-12-01T00:00:00.000Z',
+        },
+      ],
+      meta: { page: 1, pageSize: 50, total: 1, totalPages: 1 },
+    });
+
+    renderKeys({
+      ...me,
+      tenant: {
+        ...me.tenant,
+        status: 'PAST_DUE',
+        accessLevel: 'READ_ONLY',
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('api-keys-create-blocked')).toBeTruthy();
+    });
+    expect(screen.queryByRole('button', { name: 'Criar chave' })).toBeNull();
+    await waitFor(() => {
+      expect(screen.getAllByText('ERP').length).toBeGreaterThan(0);
+    });
+    expect(screen.getAllByRole('button', { name: 'Revogar' }).length).toBeGreaterThan(
+      0,
+    );
+  });
+
+  it('BLOCKED mostra estado vazio com link ao plano sem chamar a API (O1)', () => {
+    renderKeys({
+      ...me,
+      tenant: {
+        ...me.tenant,
+        status: 'SUSPENDED',
+        accessLevel: 'BLOCKED',
+      },
+    });
+
+    expect(screen.getByTestId('api-keys-blocked')).toBeTruthy();
+    expect(
+      screen.getByText(
+        /Integrações indisponíveis enquanto a conta estiver suspensa/,
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Ir para o plano' })).toHaveAttribute(
+      'href',
+      '/app/plano',
+    );
+    expect(listKeys).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 });

@@ -5,6 +5,7 @@ import {
   type ApiKeyScope,
 } from '@saas-fiscal/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useId, useState } from 'react';
 
 import { AuthErrorBanner } from '@/components/auth/auth-error';
@@ -15,7 +16,11 @@ import { API_KEY_SCOPES, formatApiKeyScopes } from '@/lib/api-keys-ui';
 import { apiKeysApi, type ApiKeyRow } from '@/lib/api/api-keys';
 import { queryKeys } from '@/lib/api/query-keys';
 import { isApiError, type AuthMeResponse } from '@/lib/api/types';
-import { IMPERSONATION_BILLING_MESSAGE } from '@/lib/billing-ui';
+import {
+  API_KEYS_BLOCKED_MESSAGE,
+  API_KEYS_CREATE_BLOCKED_MESSAGE,
+  IMPERSONATION_BILLING_MESSAGE,
+} from '@/lib/billing-ui';
 import { formatIsoDateTime } from '@/lib/format';
 
 type ApiKeysViewProps = {
@@ -27,12 +32,9 @@ export function ApiKeysView({ me }: ApiKeysViewProps) {
   const nameId = useId();
   const impersonating = Boolean(me.impersonation);
   const access = me.tenant.accessLevel ?? 'FULL';
-  const createBlocked =
-    access === 'READ_ONLY' ||
-    access === 'BLOCKED' ||
-    me.tenant.status === 'PAST_DUE' ||
-    me.tenant.status === 'SUSPENDED' ||
-    me.tenant.status === 'CANCELED';
+  /** PAST_DUE e trial expirado vêm como READ_ONLY; SUSPENDED/CANCELED expirado como BLOCKED. */
+  const createBlocked = access === 'READ_ONLY' || access === 'BLOCKED';
+  const integrationsBlocked = access === 'BLOCKED';
 
   const [name, setName] = useState('');
   const [scopes, setScopes] = useState<ApiKeyScope[]>(['audits:read']);
@@ -46,7 +48,7 @@ export function ApiKeysView({ me }: ApiKeysViewProps) {
   const listQuery = useQuery({
     queryKey: queryKeys.apiKeys(me.tenant.id),
     queryFn: ({ signal }) => apiKeysApi.list({ pageSize: 50, signal }),
-    enabled: !impersonating,
+    enabled: !impersonating && !integrationsBlocked,
   });
 
   const createMutation = useMutation({
@@ -94,6 +96,36 @@ export function ApiKeysView({ me }: ApiKeysViewProps) {
           className="rounded-md border border-amber bg-[color:var(--amber-soft)] px-3 py-3 text-sm text-text"
         >
           {IMPERSONATION_BILLING_MESSAGE}
+        </div>
+      </div>
+    );
+  }
+
+  if (integrationsBlocked) {
+    return (
+      <div
+        className="mx-auto max-w-5xl space-y-6"
+        data-testid="api-keys-blocked"
+      >
+        <div className="space-y-1">
+          <h1 className="text-2xl font-semibold text-text">API Keys</h1>
+          <p className="text-sm text-text2">
+            Crie e revogue chaves de acesso à API pública do PortalFiscal.
+          </p>
+        </div>
+        <div
+          role="status"
+          className="space-y-4 rounded-xl border border-amber bg-[color:var(--amber-soft)] p-4"
+        >
+          <p className="text-sm leading-relaxed text-text">
+            {API_KEYS_BLOCKED_MESSAGE}
+          </p>
+          <Link
+            href="/app/plano"
+            className="inline-flex min-h-touch items-center justify-center rounded-md bg-amber px-4 text-sm font-semibold text-bg"
+          >
+            Ir para o plano
+          </Link>
         </div>
       </div>
     );
@@ -160,10 +192,9 @@ export function ApiKeysView({ me }: ApiKeysViewProps) {
           <p
             role="status"
             className="rounded-md border border-amber bg-[color:var(--amber-soft)] px-3 py-2 text-sm text-text"
+            data-testid="api-keys-create-blocked"
           >
-            A criação de novas chaves fica indisponível enquanto o escritório
-            estiver com pagamento em atraso, teste encerrado, suspenso ou
-            cancelado. A revogação de chaves existentes continua liberada.
+            {API_KEYS_CREATE_BLOCKED_MESSAGE}
           </p>
         ) : (
           <div className="space-y-4">
