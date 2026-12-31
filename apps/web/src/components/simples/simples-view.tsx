@@ -355,7 +355,6 @@ export function SimplesView({ me, initialClientId }: SimplesViewProps) {
                 className="text-text"
                 data-testid="simples-fiscal-rule-version"
               >
-                Regime{' '}
                 {displayEngineVersion(result.versions.regularEngineVersion, {
                   engineMode: result.meta.engineMode,
                 })}

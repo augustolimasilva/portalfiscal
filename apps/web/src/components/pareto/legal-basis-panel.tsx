@@ -28,7 +28,7 @@ import {
   parseFindingDetails,
 } from '@/lib/finding-details';
 import { formatBrl, formatIsoDate } from '@/lib/format';
-import { findingCodeLabel } from '@/lib/labels-ui';
+import { displayEngineVersion, findingCodeLabel } from '@/lib/labels-ui';
 import {
   findingSeverityLabel,
   findingStatusLabel,
@@ -207,8 +207,13 @@ export function LegalBasisPanel({
               <>
                 <div>
                   <dt className="text-xs text-text3">Regime regular</dt>
-                  <dd className="font-mono text-xs text-text2">
-                    {meta.rtcRegularVersion}
+                  <dd
+                    className="font-mono text-xs text-text2"
+                    data-testid="legal-basis-regime-version"
+                  >
+                    {displayEngineVersion(meta.rtcRegularVersion, {
+                      engineMode: meta.engineMode,
+                    })}
                   </dd>
                 </div>
                 <div>
@@ -237,9 +242,13 @@ export function LegalBasisPanel({
             </details>
             <div>
               <dt className="text-xs text-text3">Vigência</dt>
-              <dd className="font-mono text-xs text-text2">
-                {formatIsoDate(finding.effectiveFrom)} —{' '}
-                {formatIsoDate(finding.effectiveTo)}
+              <dd
+                className="font-mono text-xs text-text2"
+                data-testid="legal-basis-vigencia"
+              >
+                {finding.effectiveTo
+                  ? `${formatIsoDate(finding.effectiveFrom)} — ${formatIsoDate(finding.effectiveTo)}`
+                  : `a partir de ${formatIsoDate(finding.effectiveFrom)}`}
               </dd>
             </div>
           </dl>

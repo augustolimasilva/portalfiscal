@@ -79,7 +79,22 @@ export function reportKpiLabel(label: string): string {
   if (label === 'P_final' || label === 'pFinal' || label === 'pFinal2027') {
     return 'Preço final';
   }
+  if (label === 'Risco total (R$)') {
+    return 'Risco total';
+  }
   return label;
+}
+
+/** KPI monetário legado (`26.00`) → `R$ 26,00` na prévia. */
+export function reportKpiValue(label: string, value: string): string {
+  const raw = value.trim();
+  if (!raw) return value;
+  if (/^R\$\s*\d/.test(raw) && raw.includes(',')) return value;
+  const moneyLabel = /risco|preço|valor|brl|r\$/i.test(label);
+  if (!moneyLabel || !/^-?\d+(\.\d+)?$/.test(raw)) return value;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return value;
+  return n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
 export type EngineDisplayContext = {

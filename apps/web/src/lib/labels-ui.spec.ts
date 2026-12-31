@@ -9,6 +9,7 @@ import {
   platformRoleLabel,
   reportAuthorLabel,
   reportKpiLabel,
+  reportKpiValue,
   sanitizeReportPreviewLine,
   tenantRoleLabel,
 } from './labels-ui';
@@ -88,6 +89,13 @@ describe('labels-ui', () => {
     expect(reportKpiLabel('P_base')).toBe('Preço base');
     expect(reportKpiLabel('P_final')).toBe('Preço final');
     expect(reportKpiLabel('CBS')).toBe('CBS');
+  });
+
+  it('formata risco legado 26.00 em BRL pt-BR na prévia', () => {
+    expect(reportKpiValue('Risco total (R$)', '26.00')).toMatch(/R\$\s*26,00/);
+    expect(reportKpiValue('Risco total', '26.00')).toMatch(/R\$\s*26,00/);
+    expect(reportKpiValue('Conciliadas', '3')).toBe('3');
+    expect(reportKpiValue('Risco total', 'R$ 26,00')).toBe('R$ 26,00');
   });
 
   it('oculta versões mock/teste fora de desenvolvimento sem rotular como oficial', () => {

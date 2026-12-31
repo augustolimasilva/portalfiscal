@@ -31,6 +31,7 @@ import {
 import {
   reportAuthorLabel,
   reportKpiLabel,
+  reportKpiValue,
   sanitizeReportPreviewLine,
 } from '@/lib/labels-ui';
 
@@ -309,7 +310,7 @@ export function RelatoriosView({
                   {reportKpiLabel(item.label)}
                 </p>
                 <p className="font-mono text-sm tabular-nums text-text">
-                  {item.value}
+                  {reportKpiValue(item.label, item.value)}
                 </p>
               </div>
             );

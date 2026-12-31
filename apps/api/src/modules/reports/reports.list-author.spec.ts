@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { TenantAuthContext } from '../../common/auth/auth.types';
 import {
+  formatBrlPt,
   formatFiscalRuleLabel,
   ReportsService,
   toGeneratedByDto,
@@ -50,6 +51,12 @@ describe('toGeneratedByDto / formatFiscalRuleLabel', () => {
       name: 'Usuário removido',
       email: null,
     });
+  });
+
+  it('formata risco em BRL pt-BR', () => {
+    expect(formatBrlPt(26)).toMatch(/R\$\s*26,00/);
+    expect(formatBrlPt('26.00')).toMatch(/R\$\s*26,00/);
+    expect(formatBrlPt(26)).not.toContain('26.00');
   });
 
   it('monta rótulo amigável da versão fiscal', () => {

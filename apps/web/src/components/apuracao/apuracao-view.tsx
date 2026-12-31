@@ -350,11 +350,11 @@ export function ApuracaoView({
             <table className="min-w-[48rem] w-full text-left text-sm">
               <thead className="bg-surface3 text-text3">
                 <tr>
-                  <th className="px-3 py-2">Chave (access_key_44)</th>
+                  <th className="px-3 py-2">Chave de acesso</th>
                   <th className="px-3 py-2">Status</th>
                   <th className="px-3 py-2">Apurado</th>
                   <th className="px-3 py-2">Declarado</th>
-                  <th className="px-3 py-2">Diff</th>
+                  <th className="px-3 py-2">Diferença</th>
                   <th className="px-3 py-2">Risco</th>
                 </tr>
               </thead>
@@ -432,6 +432,7 @@ export function ApuracaoView({
               <li
                 key={row.id}
                 className="rounded-md border border-border bg-surface2 px-3 py-2"
+                data-testid={`apuracao-history-item-${row.id}`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="font-mono text-xs tabular-nums text-text3">
@@ -448,21 +449,45 @@ export function ApuracaoView({
                     {formatBrl(row.totalRiskBrl)}
                   </span>
                 </p>
-                {!writeLocked ? (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <code
+                    className="min-w-0 flex-1 break-all rounded-md border border-border2 bg-surface3 px-2 py-2 font-mono text-xs text-text"
+                    data-testid={`apuracao-history-source-code-${row.id}`}
+                  >
+                    {row.id}
+                  </code>
                   <Button
                     type="button"
                     variant="secondary"
-                    className="mt-2"
-                    disabled={pdfMutation.isPending}
-                    data-testid={`apuracao-history-pdf-${row.id}`}
-                    onClick={() => {
-                      setClientId(row.clientId);
-                      pdfMutation.mutate(row.id);
+                    data-testid={`apuracao-history-copy-${row.id}`}
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(row.id);
+                        setCopyMessage('Código copiado.');
+                      } catch {
+                        setCopyMessage(
+                          'Não foi possível copiar. Selecione o código manualmente.',
+                        );
+                      }
                     }}
                   >
-                    Gerar PDF Executivo
+                    Copiar
                   </Button>
-                ) : null}
+                  {!writeLocked ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={pdfMutation.isPending}
+                      data-testid={`apuracao-history-pdf-${row.id}`}
+                      onClick={() => {
+                        setClientId(row.clientId);
+                        pdfMutation.mutate(row.id);
+                      }}
+                    >
+                      Gerar PDF Executivo
+                    </Button>
+                  ) : null}
+                </div>
               </li>
             ))}
           </ul>

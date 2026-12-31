@@ -484,11 +484,6 @@ export class ReportsService {
       );
     }
 
-    const summary =
-      run.summaryJson && typeof run.summaryJson === 'object'
-        ? (run.summaryJson as Record<string, unknown>)
-        : {};
-
     return {
       title: 'PDF Executivo — Apuração Assistida CBS',
       kpis: [
@@ -498,14 +493,13 @@ export class ReportsService {
           label: 'Ausentes no Sistema',
           value: String(run.missingInSystemCount),
         },
-        { label: 'Risco total (R$)', value: run.totalRiskBrl.toFixed(2) },
+        {
+          label: 'Risco total',
+          value: formatBrlPt(run.totalRiskBrl),
+        },
       ],
-      bodyLines: [
-        `Conciliadas: ${run.matchedCount}`,
-        `Divergentes: ${run.divergentCount}`,
-        `Ausentes no sistema: ${run.missingInSystemCount}`,
-        `Risco total (R$): ${run.totalRiskBrl.toFixed(2)}`,
-      ],
+      // KPIs já cobrem os indicadores — evita repetição no corpo/prévia.
+      bodyLines: [] as string[],
       notices: [
         'Aviso: o retorno oficial da Apuração Assistida CBS é incremental. Notas presentes no sistema e ausentes no arquivo são apenas informativas e não entram no risco.',
       ],
@@ -515,7 +509,7 @@ export class ReportsService {
         matchedCount: run.matchedCount,
         divergentCount: run.divergentCount,
         missingInSystemCount: run.missingInSystemCount,
-        totalRiskBrl: run.totalRiskBrl.toFixed(2),
+        totalRiskBrl: formatBrlPt(run.totalRiskBrl),
       },
       source: { reconciliationId: run.id },
       exportRows: [] as PricingExportRow[],
@@ -922,6 +916,24 @@ function formatResultLines(value: unknown, prefix = ''): string[] {
     );
   }
   return [`${prefix}: —`];
+}
+
+/** Valor monetário em pt-BR (`R$ 26,00`). Aceita Decimal-like / number / string. */
+export function formatBrlPt(
+  value: { toString(): string } | string | number | null | undefined,
+): string {
+  if (value === null || value === undefined || value === '') {
+    return 'R$ 0,00';
+  }
+  const numeric =
+    typeof value === 'number' ? value : Number(String(value).replace(',', '.'));
+  if (!Number.isFinite(numeric)) {
+    return 'R$ 0,00';
+  }
+  return numeric.toLocaleString('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+  });
 }
 
 /**

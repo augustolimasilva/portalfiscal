@@ -85,6 +85,9 @@ const FORBIDDEN_UI = [
   'mock-',
   'sourceKind',
   'fiscal_rule_version_id',
+  'access_key_44',
+  'Chave (access_key_44)',
+  'Versão oficial',
 ];
 
 function parseAlpha(bg) {
