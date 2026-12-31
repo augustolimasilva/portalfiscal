@@ -214,7 +214,7 @@ export interface ApproveCatalogSuggestionRequest {
 | `GET` | `/api/reports` | Todos (escopo de carteira) | Histórico versionado filtrado por `clientId`, `competence`, `type`. |
 | `POST` | `/api/reports/generate` | `TENANT_OWNER`, `FISCAL_ADMIN`, `FISCAL_ANALYST` + `ClientScopeGuard` | Enfileira geração de PDF white-label ou planilha ERP (`report-pdf`). |
 | `GET` | `/api/reports/:id/preview` | Todos + `ClientScopeGuard` | Retorna dados estruturados + texto executivo para prévia interativa na tela. |
-| `GET` | `/api/reports/:id/download` | Todos + `ClientScopeGuard` | Retorna URL pré-assinada (5 min) do R2 e registra download em `audit_logs`. |
+| `GET` | `/api/reports/:id/download` | Todos + `ClientScopeGuard` | Retorna URL pré-assinada (5 min) do R2 e registra `REPORT_DOWNLOADED` em `audit_logs`. Relatório `QUEUED` ou sem arquivo no storage → **409** `REPORT_NOT_READY` (sem URL, sem auditoria, sem mudança de status). Usuário do escritório (exceto `VIEWER`): `GENERATED` → `DOWNLOADED` (update condicional); `SENT_WHATSAPP` / `SENT_EMAIL` / `DOWNLOADED` permanecem. `VIEWER` e impersonação (`READ_ONLY` / `DIAGNOSTIC_RETRY`) entregam o arquivo **sem** alterar `delivery_status`. Em impersonação a auditoria usa `actor_type = PLATFORM_USER` + `payload_json.impersonationId`. Restrição da #39: a promoção para `DOWNLOADED` só ocorre nessas condições. Falha ao conferir/assinar no storage → **502** `STORAGE_ERROR`. |
 
 ### 2.10 Integrações de Captura e Alertas (`/api/integrations/*` e `/api/notifications/*`)
 

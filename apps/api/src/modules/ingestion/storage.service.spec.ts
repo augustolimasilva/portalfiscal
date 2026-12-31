@@ -37,6 +37,13 @@ describe('StorageService confinamento', () => {
     expect(stored.toString()).toBe('<ok/>');
   });
 
+  it('objectExists retorna true/false sem inventar arquivo', async () => {
+    const key = `${TENANT}/client/2026-01/reports/demo.pdf`;
+    expect(await storage.objectExists(key)).toBe(false);
+    await storage.putObject(key, Buffer.from('%PDF'), 'application/pdf');
+    expect(await storage.objectExists(key)).toBe(true);
+  });
+
   it('rejeita path traversal e chave sem prefixo de tenant', async () => {
     await expect(
       storage.putObject(

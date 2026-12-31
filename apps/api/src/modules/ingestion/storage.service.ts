@@ -2,13 +2,15 @@ import {
   CreateBucketCommand,
   GetObjectCommand,
   HeadBucketCommand,
+  HeadObjectCommand,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { HttpStatus, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ErrorCodes } from '@saas-fiscal/shared';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
 import path from 'node:path';
 
 import { ApiException } from '../../common/errors/api.exception';
@@ -144,6 +146,48 @@ export class StorageService implements OnModuleInit {
   }
 
   /**
+   * Confere se o objeto existe no storage.
+   * Ausência → `false`. Falha de infraestrutura → `STORAGE_ERROR` (502).
+   */
+  async objectExists(key: string): Promise<boolean> {
+    this.assertSafeObjectKey(key);
+    if (this.mode === 's3' && this.client) {
+      try {
+        await this.client.send(
+          new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
+        );
+        return true;
+      } catch (error) {
+        if (isS3NotFoundError(error)) {
+          return false;
+        }
+        throw new ApiException(
+          ErrorCodes.STORAGE_ERROR,
+          'Falha ao conferir objeto no storage',
+          HttpStatus.BAD_GATEWAY,
+          { key, cause: error instanceof Error ? error.message : String(error) },
+        );
+      }
+    }
+
+    const full = this.resolveLocalPath(key);
+    try {
+      await access(full, fsConstants.R_OK);
+      return true;
+    } catch (error) {
+      if (isErrnoException(error) && error.code === 'ENOENT') {
+        return false;
+      }
+      throw new ApiException(
+        ErrorCodes.STORAGE_ERROR,
+        'Falha ao conferir objeto no storage',
+        HttpStatus.BAD_GATEWAY,
+        { key, cause: error instanceof Error ? error.message : String(error) },
+      );
+    }
+  }
+
+  /**
    * URL pré-assinada (S3) ou data-URL local com validade lógica de `expiresInSeconds`.
    * Em modo local retorna um identificador `local://` + path (testes/dev).
    */
@@ -215,4 +259,22 @@ export class StorageService implements OnModuleInit {
     }
     return resolved;
   }
+}
+
+function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
+  return typeof error === 'object' && error !== null && 'code' in error;
+}
+
+function isS3NotFoundError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const record = error as {
+    name?: string;
+    Code?: string;
+    $metadata?: { httpStatusCode?: number };
+  };
+  const code = record.name ?? record.Code;
+  if (code === 'NotFound' || code === 'NoSuchKey' || code === '404') {
+    return true;
+  }
+  return record.$metadata?.httpStatusCode === 404;
 }
