@@ -1,0 +1,298 @@
+import { CRC_DISCLAIMER } from '@saas-fiscal/shared';
+import { expect, type Page } from '@playwright/test';
+
+export const VIEWPORTS = [
+  { name: 'mobile', width: 360, height: 800 },
+  { name: 'tablet', width: 768, height: 1024 },
+  { name: 'desktop', width: 1440, height: 900 },
+] as const;
+
+export const THEMES = ['dark', 'light'] as const;
+
+export type HarnessScreen =
+  | 'plano'
+  | 'api-keys'
+  | 'admin'
+  | 'relatorios'
+  | 'apuracao'
+  | 'base-legal';
+
+/**
+ * Telas do portal com AppShell (CRC no rodapé via #99).
+ * AdminShell ainda não tem CRC na main — bug listado no PR; só overflow.
+ */
+export const APP_SHELL_SCREENS: HarnessScreen[] = [
+  'plano',
+  'api-keys',
+  'relatorios',
+  'apuracao',
+  'base-legal',
+];
+
+/** Intercepta APIs usadas pelas telas do harness (sem rede externa). */
+export async function mockHarnessApis(page: Page): Promise<void> {
+  await page.route('**/api/**', async (route) => {
+    const url = route.request().url();
+    const method = route.request().method();
+
+    if (url.includes('/api/tenants/billing') && method === 'GET') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          plan: {
+            code: 'starter',
+            name: 'Starter',
+            priceCents: 9900,
+            maxClients: 10,
+            maxXmlsMonth: 1000,
+            maxAiCredits: 100,
+          },
+          effectiveLimits: {
+            maxClients: 10,
+            maxXmlsMonth: 1000,
+            maxAiCredits: 100,
+            overridden: false,
+          },
+          tenantStatus: 'ACTIVE',
+          trialEndsAt: null,
+          subscription: {
+            status: 'ACTIVE',
+            currentPeriodEnd: '2027-01-31T00:00:00.000Z',
+            asaasSubId: 'sub_mock',
+          },
+          quotas: {
+            clientsUsed: 1,
+            clientsMax: 10,
+            xmlsMonthUsed: 2,
+            xmlsMonthMax: 1000,
+            aiCreditsUsed: 5,
+            aiCreditsMax: 100,
+          },
+          invoices: [
+            {
+              id: 'inv1',
+              status: 'CONFIRMED',
+              valueCents: 9900,
+              dueDate: '2026-12-01',
+              invoiceUrl: 'https://asaas.test/i/1',
+              nfseUrl: 'https://asaas.test/nfse/1',
+            },
+          ],
+          availablePlans: [
+            {
+              code: 'starter',
+              name: 'Starter',
+              priceCents: 9900,
+              maxClients: 10,
+              maxXmlsMonth: 1000,
+              maxAiCredits: 100,
+            },
+          ],
+        }),
+      });
+      return;
+    }
+
+    if (url.includes('/api/api-keys') && method === 'GET') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: [
+            {
+              id: 'key-1',
+              name: 'Produção',
+              keyPrefix: 'fp_live_abcd1234',
+              scopes: ['audits:read'],
+              rateLimitRpm: 120,
+              lastUsedAt: null,
+              revokedAt: null,
+              createdAt: '2026-12-01T00:00:00.000Z',
+            },
+          ],
+          meta: { page: 1, pageSize: 50, total: 1, totalPages: 1 },
+        }),
+      });
+      return;
+    }
+
+    if (url.includes('/api/admin/dashboard')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          mrrCents: 9900,
+          tenants: {
+            active: 2,
+            trial: 1,
+            delinquent: 0,
+            pastDue: 0,
+            suspended: 0,
+          },
+          usage: {
+            xmlsMonth: 10,
+            aiCreditsMonth: 3,
+            monthStart: '2026-12-01T03:00:00.000Z',
+            monthEnd: '2027-01-01T03:00:00.000Z',
+          },
+          queues: [],
+        }),
+      });
+      return;
+    }
+
+    if (url.includes('/api/clients')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: [
+            {
+              id: 'e2e-client',
+              cnpj: '12345678000199',
+              razaoSocial: 'Cliente E2E',
+              taxRegime: 'LUCRO_PRESUMIDO',
+              active: true,
+            },
+          ],
+          meta: { page: 1, pageSize: 50, total: 1, totalPages: 1 },
+        }),
+      });
+      return;
+    }
+
+    if (url.includes('/api/reports')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: [],
+          meta: {
+            page: 1,
+            pageSize: 20,
+            total: 0,
+            totalPages: 0,
+            fiscalRuleVersionId: '33333333-3333-3333-3333-333333333333',
+            rtcRegularVersion: '1.0.0',
+            disclaimer: 'Ferramenta auxiliar',
+          },
+        }),
+      });
+      return;
+    }
+
+    if (url.includes('/api/reconciliations')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: [],
+          meta: {
+            page: 1,
+            pageSize: 20,
+            total: 0,
+            totalPages: 0,
+            fiscalRuleVersionId: '33333333-3333-3333-3333-333333333333',
+            rtcRegularVersion: '1.0.0',
+            disclaimer: 'Ferramenta auxiliar',
+          },
+        }),
+      });
+      return;
+    }
+
+    if (url.includes('/api/ai/')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({}),
+      });
+      return;
+    }
+
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({}),
+    });
+  });
+}
+
+export async function openHarness(
+  page: Page,
+  screen: HarnessScreen,
+  theme: (typeof THEMES)[number],
+): Promise<void> {
+  await mockHarnessApis(page);
+  await page.goto(`/e2e-harness?screen=${screen}&theme=${theme}`, {
+    waitUntil: 'networkidle',
+  });
+  await expect(page.getByTestId('e2e-harness')).toBeVisible();
+}
+
+export async function assertNoHorizontalOverflow(page: Page): Promise<void> {
+  const overflow = await page.evaluate(() => {
+    const doc = document.documentElement;
+    const body = document.body;
+    return {
+      doc: doc.scrollWidth - doc.clientWidth,
+      body: body.scrollWidth - body.clientWidth,
+    };
+  });
+  expect(overflow.doc, 'html overflow-x').toBeLessThanOrEqual(1);
+  expect(overflow.body, 'body overflow-x').toBeLessThanOrEqual(1);
+}
+
+/**
+ * CRC do AppShell com painel Base legal fechado.
+ * Usa testids do #99 (`app-crc-footer` / `app-crc-disclaimer`).
+ * Não cobre painel aberto em 360px — isso está em
+ * `apps/web/scripts/ux-viewport-check.mjs` (legal-basis-crc-360).
+ */
+export async function assertCrcVisibleWithoutOverlap(page: Page): Promise<void> {
+  const snippet = CRC_DISCLAIMER.slice(0, 40);
+  // Preferência: testids do #99; fallback contentinfo/footer com o texto CRC.
+  const crc = page
+    .getByTestId('app-crc-disclaimer')
+    .or(page.getByTestId('app-crc-footer'))
+    .or(page.getByRole('contentinfo').filter({ hasText: snippet }))
+    .or(page.locator('footer').filter({ hasText: snippet }))
+    .first();
+  await expect(crc).toBeVisible({ timeout: 5_000 });
+  await expect(crc).toContainText(snippet);
+  // Painel fechado no harness: não deve haver CRC do painel (#99 cobre o aberto).
+  await expect(page.getByTestId('legal-basis-crc')).toHaveCount(0);
+
+  const hit = await page.evaluate((textSnippet) => {
+    const el =
+      document.querySelector('[data-testid="app-crc-disclaimer"]') ??
+      document.querySelector('[data-testid="app-crc-footer"]') ??
+      Array.from(document.querySelectorAll('footer, [role="contentinfo"]')).find(
+        (f) => f.textContent?.includes(textSnippet),
+      ) ??
+      null;
+    if (!el) return { ok: false, reason: 'missing' };
+    el.scrollIntoView({ block: 'center', inline: 'nearest' });
+    const rect = el.getBoundingClientRect();
+    const x = Math.floor(rect.left + rect.width / 2);
+    const y = Math.floor(rect.top + Math.min(rect.height / 2, 12));
+    const top = document.elementFromPoint(x, y);
+    if (!top) return { ok: false, reason: 'no-top', x, y };
+    const inside =
+      el.contains(top) ||
+      top === el ||
+      Boolean(
+        top.closest(
+          '[data-testid="app-crc-disclaimer"], [data-testid="app-crc-footer"], footer, [role="contentinfo"]',
+        ),
+      );
+    return {
+      ok: inside,
+      reason: inside ? 'ok' : top.className || top.tagName,
+      x,
+      y,
+    };
+  }, snippet);
+  expect(hit.ok, `CRC coberto por ${hit.reason}`).toBe(true);
+}

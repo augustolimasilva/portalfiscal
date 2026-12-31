@@ -370,6 +370,184 @@ describe('CaptureSyncProcessor (#53 origem real)', () => {
     );
   });
 
+  it('R3-B2 / #72 — CANCELED dentro do período (FULL) segue importando', async () => {
+    tenantFindUnique.mockResolvedValue({
+      status: 'CANCELED',
+      trialEndsAt: null,
+    });
+    subscriptionFindFirst.mockResolvedValue({
+      currentPeriodEnd: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    });
+    credentialFindFirst.mockResolvedValue({
+      id: 'cred-1',
+      tenantId: 't1',
+      clientId: 'client-1',
+      provider: 'SIEG',
+      active: true,
+      credentialsEnc: 'enc',
+      lastNsu: null,
+    });
+
+    processor = buildProcessor('SIEG');
+    await processor.process({
+      data: {
+        tenantId: 't1',
+        captureJobId: 'cap-canceled-in',
+        credentialId: 'cred-1',
+        clientId: 'client-1',
+      },
+    } as never);
+
+    expect(xmlBatchCreate).toHaveBeenCalledOnce();
+    expect(ingestQueue.add).toHaveBeenCalledOnce();
+  });
+
+  it('R3-B2 / #72 — CANCELED após current_period_end encerra sem importar', async () => {
+    tenantFindUnique.mockResolvedValue({
+      status: 'CANCELED',
+      trialEndsAt: null,
+    });
+    subscriptionFindFirst.mockResolvedValue({
+      currentPeriodEnd: new Date(Date.now() - 60_000),
+    });
+    credentialFindFirst.mockResolvedValue({
+      id: 'cred-1',
+      tenantId: 't1',
+      clientId: 'client-1',
+      provider: 'SIEG',
+      active: true,
+      credentialsEnc: 'enc',
+      lastNsu: null,
+    });
+
+    processor = buildProcessor('SIEG');
+    await processor.process({
+      data: {
+        tenantId: 't1',
+        captureJobId: 'cap-canceled-out',
+        credentialId: 'cred-1',
+        clientId: 'client-1',
+      },
+    } as never);
+
+    expect(xmlBatchCreate).not.toHaveBeenCalled();
+    expect(ingestQueue.add).not.toHaveBeenCalled();
+    expect(captureJobUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'FAILED',
+          errorMessage: 'TENANT_ACCESS_DENIED',
+        }),
+      }),
+    );
+  });
+
+  it('#72 — concorrência de cota na captura: 2×2 docs com max=3 → um falha QUOTA', async () => {
+    credentialFindFirst.mockResolvedValue({
+      id: 'cred-1',
+      tenantId: 't1',
+      clientId: 'client-1',
+      provider: 'SIEG',
+      active: true,
+      credentialsEnc: 'enc',
+      lastNsu: null,
+    });
+
+    let used = 0;
+    const max = 3;
+    let entered = 0;
+    const waiters: Array<() => void> = [];
+    quotas.reserveXmlQuota.mockImplementation(async (_tx, _tid, n: number) => {
+      await new Promise<void>((resolve) => {
+        entered += 1;
+        waiters.push(resolve);
+        if (entered >= 2) {
+          for (const w of waiters) w();
+        }
+      });
+      if (used + n > max) {
+        throw new ApiException(
+          ErrorCodes.TENANT_QUOTA_EXCEEDED,
+          'Cota mensal de XMLs do plano atingida',
+          402,
+          { used, requested: n, maxXmlsMonth: max },
+        );
+      }
+      used += n;
+      return { used, max };
+    });
+
+    function buildTwoDocProcessor(): CaptureSyncProcessor {
+      const adapters = {
+        get: vi.fn().mockReturnValue({
+          provider: 'SIEG',
+          fetchSinceCursor: vi.fn().mockResolvedValue({
+            documents: [
+              {
+                accessKey44: '12345678901234567890123456789012345678901234',
+                docType: 'NFE',
+                xmlUtf8: '<nfeA/>',
+                issuedAt: '2026-12-15T12:00:00.000Z',
+              },
+              {
+                accessKey44: '12345678901234567890123456789012345678901235',
+                docType: 'NFE',
+                xmlUtf8: '<nfeB/>',
+                issuedAt: '2026-12-15T12:01:00.000Z',
+              },
+            ],
+            nextNsu: '2',
+            hasMore: false,
+          }),
+          testConnection: vi.fn(),
+        }),
+      };
+      return new CaptureSyncProcessor(
+        prisma as never,
+        crypto as never,
+        storage as never,
+        adapters as never,
+        quotas as never,
+        ingestQueue as never,
+      );
+    }
+
+    const p1 = buildTwoDocProcessor();
+    const p2 = buildTwoDocProcessor();
+    await Promise.all([
+      p1.process({
+        data: {
+          tenantId: 't1',
+          captureJobId: 'cap-race-a',
+          credentialId: 'cred-1',
+          clientId: 'client-1',
+        },
+      } as never),
+      p2.process({
+        data: {
+          tenantId: 't1',
+          captureJobId: 'cap-race-b',
+          credentialId: 'cred-1',
+          clientId: 'client-1',
+        },
+      } as never),
+    ]);
+
+    expect(quotas.reserveXmlQuota).toHaveBeenCalledTimes(2);
+    expect(used).toBe(2);
+    expect(xmlBatchCreate).toHaveBeenCalledOnce();
+    expect(ingestQueue.add).toHaveBeenCalledOnce();
+
+    const failed = captureJobUpdate.mock.calls.filter(
+      (c) =>
+        (c[0] as { data: { status: string; errorMessage?: string } }).data
+          .status === 'FAILED' &&
+        (c[0] as { data: { errorMessage?: string } }).data.errorMessage ===
+          ErrorCodes.TENANT_QUOTA_EXCEEDED,
+    );
+    expect(failed.length).toBeGreaterThanOrEqual(1);
+  });
+
   it('captura sem documentos não cria lote nem enfileira xml-ingest', async () => {
     credentialFindFirst.mockResolvedValue({
       id: 'cred-1',
