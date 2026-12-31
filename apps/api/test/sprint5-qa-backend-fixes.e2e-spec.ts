@@ -437,4 +437,130 @@ describe('Sprint 5 QA backend fixes B1–B3 / O1–O4 (#69)', () => {
     await admin.subscription.delete({ where: { id: orphanSub.id } });
     await admin.tenant.delete({ where: { id: otherTenant.id } });
   });
+
+  it('review-B1 — falha transitória Asaas: FAILED → reprocesso OK; 5ª tenta fallback', async () => {
+    const sub = await admin.subscription.findFirst({
+      where: { tenantId, asaasSubId: { not: null } },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(sub?.asaasSubId).toBeTruthy();
+
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: { status: 'PAST_DUE' },
+    });
+    await admin.subscription.update({
+      where: { id: sub!.id },
+      data: {
+        status: 'OVERDUE',
+        currentPeriodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        lastEventAt: null,
+      },
+    });
+    asaas.clearPaymentsForSubscription(sub!.asaasSubId!);
+    asaas.setSubscriptionStatus(sub!.asaasSubId!, 'ACTIVE');
+
+    // Insere direto (sem fila) para controlar tentativas sem corrida com o worker.
+    const transientId = `evt_transient_${suffix}`;
+    await admin.billingWebhookEvent.create({
+      data: {
+        id: randomUUID(),
+        asaasEventId: transientId,
+        eventType: 'PAYMENT_CONFIRMED',
+        asaasSubId: sub!.asaasSubId,
+        asaasPaymentId: `pay_transient_${suffix}`,
+        status: 'RECEIVED',
+        attempts: 0,
+        eventCreatedAt: new Date('2026-12-28T18:00:00.000Z'),
+        payloadJson: {
+          id: transientId,
+          event: 'PAYMENT_CONFIRMED',
+          payment: {
+            id: `pay_transient_${suffix}`,
+            subscription: sub!.asaasSubId,
+            status: 'CONFIRMED',
+          },
+        },
+      },
+    });
+
+    // 1) Asaas indisponível → FAILED (attempts=1)
+    asaas.setUnavailable(true);
+    await webhookService.processEvent(transientId);
+
+    let row = await admin.billingWebhookEvent.findUnique({
+      where: { asaasEventId: transientId },
+    });
+    expect(row?.status).toBe('FAILED');
+    expect(row?.attempts).toBe(1);
+    expect(row?.lastError).toBe('ASAAS_UNAVAILABLE');
+
+    let tenant = await admin.tenant.findUnique({ where: { id: tenantId } });
+    expect(tenant?.status).toBe('PAST_DUE');
+
+    // 2) Asaas volta → reprocessa FAILED e promove ACTIVE
+    asaas.setUnavailable(false);
+    await webhookService.processEvent(transientId);
+    row = await admin.billingWebhookEvent.findUnique({
+      where: { asaasEventId: transientId },
+    });
+    expect(row?.status).toBe('PROCESSED');
+    expect(row?.attempts).toBe(2);
+    tenant = await admin.tenant.findUnique({ where: { id: tenantId } });
+    expect(tenant?.status).toBe('ACTIVE');
+
+    // 3) Desistência na 5ª tentativa com Asaas continuamente indisponível
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: { status: 'PAST_DUE' },
+    });
+    await admin.subscription.update({
+      where: { id: sub!.id },
+      data: { status: 'OVERDUE', lastEventAt: null },
+    });
+    asaas.setUnavailable(true);
+
+    const giveUpId = `evt_giveup_${suffix}`;
+    await admin.billingWebhookEvent.create({
+      data: {
+        id: randomUUID(),
+        asaasEventId: giveUpId,
+        eventType: 'PAYMENT_OVERDUE',
+        asaasSubId: sub!.asaasSubId,
+        asaasPaymentId: `pay_giveup_${suffix}`,
+        status: 'RECEIVED',
+        attempts: 0,
+        eventCreatedAt: new Date('2026-12-29T13:00:00.000Z'),
+        payloadJson: {
+          id: giveUpId,
+          event: 'PAYMENT_OVERDUE',
+          payment: {
+            id: `pay_giveup_${suffix}`,
+            subscription: sub!.asaasSubId,
+            status: 'OVERDUE',
+          },
+        },
+      },
+    });
+
+    for (let i = 0; i < 5; i += 1) {
+      await webhookService.processEvent(giveUpId);
+    }
+
+    const giveUp = await admin.billingWebhookEvent.findUnique({
+      where: { asaasEventId: giveUpId },
+    });
+    expect(giveUp?.attempts).toBe(5);
+    expect(giveUp?.status).toBe('PROCESSED');
+    expect(giveUp?.ignoredReason).toBe('FALLBACK_EVENT_DATE');
+
+    // Já PROCESSED: novas chamadas são no-op (sem loop)
+    asaas.setUnavailable(false);
+    await webhookService.processEvent(giveUpId);
+    const after = await admin.billingWebhookEvent.findUnique({
+      where: { asaasEventId: giveUpId },
+    });
+    expect(after?.attempts).toBe(5);
+    expect(after?.status).toBe('PROCESSED');
+  });
 });

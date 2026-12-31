@@ -1,5 +1,16 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { ErrorCodes } from '@saas-fiscal/shared';
 import { createHash, timingSafeEqual } from 'node:crypto';
+
+import { ApiException } from '../../common/errors/api.exception';
+
+/** Timeout curto no fetch Asaas para não segurar locks/conexões do banco. */
+export const ASAAS_REQUEST_TIMEOUT_MS = 10_000;
+
+export function isAsaasFetchTimeout(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return error.name === 'TimeoutError' || error.name === 'AbortError';
+}
 
 export type AsaasBillingType = 'PIX' | 'BOLETO' | 'CREDIT_CARD';
 
@@ -58,6 +69,12 @@ type HttpJson = Record<string, unknown>;
 @Injectable()
 export class HttpAsaasBillingAdapter implements AsaasBillingAdapter {
   private readonly logger = new Logger(HttpAsaasBillingAdapter.name);
+
+  constructor(
+    private readonly fetchImpl: typeof fetch = globalThis.fetch.bind(
+      globalThis,
+    ),
+  ) {}
 
   private get baseUrl(): string {
     return (
@@ -174,6 +191,8 @@ export class HttpAsaasBillingAdapter implements AsaasBillingAdapter {
         billingType: row.billingType ?? null,
       };
     } catch (error) {
+      // Timeout/indisponibilidade sobem no envelope; demais falhas → null (fallback).
+      if (error instanceof ApiException) throw error;
       this.logger.warn(
         { err: error instanceof Error ? error.message : 'unknown' },
         'Falha ao consultar assinatura Asaas',
@@ -199,6 +218,7 @@ export class HttpAsaasBillingAdapter implements AsaasBillingAdapter {
       }>('GET', `/payments/${asaasPaymentId}`);
       return this.mapPayment(row);
     } catch (error) {
+      if (error instanceof ApiException) throw error;
       this.logger.warn(
         { err: error instanceof Error ? error.message : 'unknown' },
         'Falha ao consultar pagamento Asaas',
@@ -232,7 +252,8 @@ export class HttpAsaasBillingAdapter implements AsaasBillingAdapter {
         // NFS-e é emitida pelo Asaas; o link só aparece quando disponível.
         nfseUrl: null,
       }));
-    } catch {
+    } catch (error) {
+      if (error instanceof ApiException) throw error;
       return [];
     }
   }
@@ -260,7 +281,8 @@ export class HttpAsaasBillingAdapter implements AsaasBillingAdapter {
           subscription?: string;
         }),
       );
-    } catch {
+    } catch (error) {
+      if (error instanceof ApiException) throw error;
       return [];
     }
   }
@@ -301,7 +323,8 @@ export class HttpAsaasBillingAdapter implements AsaasBillingAdapter {
       );
       const first = row.data?.[0];
       return first?.invoiceUrl ?? first?.bankSlipUrl ?? null;
-    } catch {
+    } catch (error) {
+      if (error instanceof ApiException) throw error;
       return null;
     }
   }
@@ -312,25 +335,60 @@ export class HttpAsaasBillingAdapter implements AsaasBillingAdapter {
     body?: HttpJson,
   ): Promise<T> {
     if (!this.apiKey) {
-      throw new Error('ASAAS_API_KEY não configurada');
-    }
-    const response = await fetch(`${this.baseUrl}${path}`, {
-      method,
-      headers: {
-        'Content-Type': 'application/json',
-        access_token: this.apiKey,
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    if (!response.ok) {
-      // Nunca logar a API key; só status e path.
-      this.logger.warn(
-        { method, path, status: response.status },
-        'Asaas API error',
+      throw new ApiException(
+        ErrorCodes.ASAAS_UNAVAILABLE,
+        'ASAAS_API_KEY não configurada',
+        HttpStatus.BAD_GATEWAY,
       );
-      throw new Error(`Asaas HTTP ${response.status}`);
     }
-    return (await response.json()) as T;
+    try {
+      const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          access_token: this.apiKey,
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(ASAAS_REQUEST_TIMEOUT_MS),
+      });
+      if (!response.ok) {
+        // Nunca logar a API key; só status e path.
+        this.logger.warn(
+          { method, path, status: response.status },
+          'Asaas API error',
+        );
+        throw new ApiException(
+          ErrorCodes.ASAAS_UNAVAILABLE,
+          `Asaas respondeu HTTP ${response.status}`,
+          HttpStatus.BAD_GATEWAY,
+          { method, path, status: response.status },
+        );
+      }
+      return (await response.json()) as T;
+    } catch (error) {
+      if (error instanceof ApiException) {
+        throw error;
+      }
+      if (isAsaasFetchTimeout(error)) {
+        this.logger.warn({ method, path }, 'Asaas API timeout');
+        throw new ApiException(
+          ErrorCodes.ASAAS_TIMEOUT,
+          'Timeout ao consultar o Asaas; tente novamente em instantes',
+          HttpStatus.GATEWAY_TIMEOUT,
+          { method, path, timeoutMs: ASAAS_REQUEST_TIMEOUT_MS },
+        );
+      }
+      throw new ApiException(
+        ErrorCodes.ASAAS_UNAVAILABLE,
+        'Asaas indisponível',
+        HttpStatus.BAD_GATEWAY,
+        {
+          method,
+          path,
+          cause: error instanceof Error ? error.message : String(error),
+        },
+      );
+    }
   }
 }
 
@@ -353,6 +411,8 @@ export class MockAsaasBillingAdapter implements AsaasBillingAdapter {
   >();
   private payments = new Map<string, AsaasPaymentSnapshot>();
   private seq = 0;
+  /** Simula indisponibilidade transitória do Asaas (getSubscription → null). */
+  private unavailable = false;
 
   verifyWebhookToken(headerToken: string | undefined): boolean {
     const expected = process.env.ASAAS_WEBHOOK_TOKEN ?? 'test-webhook-token';
@@ -417,6 +477,7 @@ export class MockAsaasBillingAdapter implements AsaasBillingAdapter {
   async getSubscription(
     asaasSubId: string,
   ): Promise<AsaasSubscriptionSnapshot | null> {
+    if (this.unavailable) return null;
     const row = this.subscriptions.get(asaasSubId);
     if (!row) return null;
     return {
@@ -457,6 +518,10 @@ export class MockAsaasBillingAdapter implements AsaasBillingAdapter {
   }
 
   /** Helpers de teste */
+  setUnavailable(value: boolean): void {
+    this.unavailable = value;
+  }
+
   setSubscriptionStatus(asaasSubId: string, status: string): void {
     const row = this.subscriptions.get(asaasSubId);
     if (row) this.subscriptions.set(asaasSubId, { ...row, status });

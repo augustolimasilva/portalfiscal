@@ -4,9 +4,13 @@ import {
   HttpAsaasBillingAdapter,
   MockAsaasBillingAdapter,
 } from './asaas-billing.adapter';
-import { createAsaasAdapter } from './billing.module';
+import {
+  assertAsaasMockAllowedInEnv,
+  createAsaasAdapter,
+  resolveAsaasMode,
+} from './billing.module';
 
-describe('createAsaasAdapter (O4)', () => {
+describe('createAsaasAdapter (B2 / O4)', () => {
   const prev = {
     ASAAS_MODE: process.env.ASAAS_MODE,
     ASAAS_API_KEY: process.env.ASAAS_API_KEY,
@@ -23,15 +27,48 @@ describe('createAsaasAdapter (O4)', () => {
     }
   });
 
-  it('usa mock em ASAAS_MODE=mock mesmo sem API key', () => {
+  it('development sem chave sobe com mock (boot local)', () => {
+    process.env.NODE_ENV = 'development';
+    delete process.env.ASAAS_MODE;
+    delete process.env.ASAAS_API_KEY;
+    expect(createAsaasAdapter()).toBeInstanceOf(MockAsaasBillingAdapter);
+    expect(resolveAsaasMode(process.env)).toBe('mock');
+  });
+
+  it('test sem chave sobe com mock', () => {
+    process.env.NODE_ENV = 'test';
+    delete process.env.ASAAS_MODE;
+    delete process.env.ASAAS_API_KEY;
+    expect(createAsaasAdapter()).toBeInstanceOf(MockAsaasBillingAdapter);
+  });
+
+  it('ASAAS_MODE=mock em non-prod usa mock mesmo sem API key', () => {
+    process.env.NODE_ENV = 'development';
     process.env.ASAAS_MODE = 'mock';
     delete process.env.ASAAS_API_KEY;
     expect(createAsaasAdapter()).toBeInstanceOf(MockAsaasBillingAdapter);
   });
 
-  it('falha sem ASAAS_API_KEY fora de mock/test (sem fallback silencioso)', () => {
-    process.env.ASAAS_MODE = 'live';
+  it('production sem ASAAS_API_KEY falha o boot', () => {
     process.env.NODE_ENV = 'production';
+    delete process.env.ASAAS_MODE;
+    delete process.env.ASAAS_API_KEY;
+    expect(() => createAsaasAdapter()).toThrow(/ASAAS_API_KEY/);
+  });
+
+  it('production + ASAAS_MODE=mock é bloqueado', () => {
+    process.env.NODE_ENV = 'production';
+    process.env.ASAAS_MODE = 'mock';
+    process.env.ASAAS_API_KEY = 'should-not-matter';
+    expect(() => createAsaasAdapter()).toThrow(/ASAAS_MODE=mock/);
+    expect(() =>
+      assertAsaasMockAllowedInEnv('mock', 'production'),
+    ).toThrow(/ASAAS_MODE=mock/);
+  });
+
+  it('live sem chave falha mesmo em development', () => {
+    process.env.NODE_ENV = 'development';
+    process.env.ASAAS_MODE = 'live';
     delete process.env.ASAAS_API_KEY;
     expect(() => createAsaasAdapter()).toThrow(/ASAAS_API_KEY/);
   });

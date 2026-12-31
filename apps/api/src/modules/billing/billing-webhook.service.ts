@@ -163,16 +163,21 @@ export class BillingWebhookService {
         orFilters.push({ asaasSubId: subscription.asaasSubId });
       }
 
+      // RECEIVED (novo) + FAILED (retry após ASAAS_UNAVAILABLE). Sem FAILED o
+      // fallback attempts>=5 e o reprocesso pós-instabilidade nunca rodavam.
       const events = await tx.billingWebhookEvent.findMany({
         where: {
-          status: 'RECEIVED',
+          status: { in: ['RECEIVED', 'FAILED'] },
           OR: orFilters,
         },
         orderBy: [{ receivedAt: 'asc' }, { id: 'asc' }],
       });
 
+      // Incrementa attempts e passa o valor já atualizado ao applyAsaasState
+      // (senão o fallback >= 5 lia o valor antigo em memória e nunca disparava).
+      const withAttempts: typeof events = [];
       for (const ev of events) {
-        await tx.billingWebhookEvent.update({
+        const updated = await tx.billingWebhookEvent.update({
           where: { id: ev.id },
           data: {
             subscriptionId: subscription.id,
@@ -180,9 +185,10 @@ export class BillingWebhookService {
             attempts: { increment: 1 },
           },
         });
+        withAttempts.push(updated);
       }
 
-      await this.applyAsaasState(tx, subscription.id, events);
+      await this.applyAsaasState(tx, subscription.id, withAttempts);
     });
   }
 

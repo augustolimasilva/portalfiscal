@@ -26,7 +26,8 @@ export class BillingService {
   ) {}
 
   async getBilling(user: TenantAuthContext) {
-    return this.prisma.withTenant(user.tenantId, async (tx) => {
+    // Leituras no banco na transação; HTTP ao Asaas fora (sem segurar a conexão).
+    const snapshot = await this.prisma.withTenant(user.tenantId, async (tx) => {
       const tenant = await tx.tenant.findUnique({
         where: { id: user.tenantId },
         include: {
@@ -68,18 +69,6 @@ export class BillingService {
         ]);
 
       const latest = tenant.subscriptions[0] ?? null;
-      let invoices: Array<{
-        id: string;
-        status: string;
-        valueCents: number;
-        dueDate: string;
-        invoiceUrl: string | null;
-        nfseUrl: string | null;
-      }> = [];
-      if (latest?.asaasCustomerId) {
-        invoices = await this.asaas.listInvoices(latest.asaasCustomerId);
-      }
-
       return {
         plan: {
           code: tenant.plan.code,
@@ -114,14 +103,23 @@ export class BillingService {
             endUtc: endUtc.toISOString(),
           },
         },
-        invoices,
         availablePlans,
+        asaasCustomerId: latest?.asaasCustomerId ?? null,
       };
     });
+
+    const invoices =
+      snapshot.asaasCustomerId != null
+        ? await this.asaas.listInvoices(snapshot.asaasCustomerId)
+        : [];
+
+    const { asaasCustomerId: _asaasCustomerId, ...body } = snapshot;
+    return { ...body, invoices };
   }
 
   async checkout(user: TenantAuthContext, input: CheckoutBillingRequest) {
-    return this.prisma.withTenant(user.tenantId, async (tx) => {
+    // 1) Validação + snapshot sob lock curto — sem HTTP.
+    const prep = await this.prisma.withTenant(user.tenantId, async (tx) => {
       await this.quotas.lockTenant(tx, user.tenantId);
 
       const plan = await tx.plan.findFirst({
@@ -138,7 +136,6 @@ export class BillingService {
       const tenant = await tx.tenant.findUnique({
         where: { id: user.tenantId },
         include: {
-          plan: true,
           users: {
             where: { id: user.userId },
             select: { email: true },
@@ -184,25 +181,68 @@ export class BillingService {
           latest.status === 'OVERDUE' ||
           latest.status === 'TRIAL');
 
-      const asaasCustomerId =
-        latest?.asaasCustomerId ??
-        (await this.asaas.ensureCustomer({
-          id: tenant.id,
-          name: tenant.name,
-          cnpj: tenant.cnpj,
-          email,
-        }));
-
-      const result = await this.asaas.createOrUpdateSubscription({
-        asaasCustomerId,
-        asaasSubId: reuseExisting ? latest?.asaasSubId : null,
+      return {
+        planId: plan.id,
         planCode: plan.code,
         priceCents: plan.priceCents,
-        billingType: input.billingType,
+        tenantId: tenant.id,
+        tenantName: tenant.name,
+        tenantCnpj: tenant.cnpj,
+        email,
+        latestId: latest?.id ?? null,
+        latestPlanId: latest?.planId ?? null,
+        asaasCustomerId: latest?.asaasCustomerId ?? null,
+        asaasSubId: reuseExisting ? (latest?.asaasSubId ?? null) : null,
+        reuseExisting,
+      };
+    });
+
+    // 2) HTTP ao Asaas fora da transação — não segura FOR UPDATE / conexão RLS.
+    const asaasCustomerId =
+      prep.asaasCustomerId ??
+      (await this.asaas.ensureCustomer({
+        id: prep.tenantId,
+        name: prep.tenantName,
+        cnpj: prep.tenantCnpj,
+        email: prep.email,
+      }));
+
+    const result = await this.asaas.createOrUpdateSubscription({
+      asaasCustomerId,
+      asaasSubId: prep.asaasSubId,
+      planCode: prep.planCode,
+      priceCents: prep.priceCents,
+      billingType: input.billingType,
+    });
+
+    // 3) Persistência sob lock; revalida ACTIVE mesmo plano (corrida).
+    await this.prisma.withTenant(user.tenantId, async (tx) => {
+      await this.quotas.lockTenant(tx, user.tenantId);
+
+      const latest = await tx.subscription.findFirst({
+        where: { tenantId: user.tenantId },
+        orderBy: { createdAt: 'desc' },
       });
 
+      if (
+        latest &&
+        latest.status === 'ACTIVE' &&
+        latest.planId === prep.planId
+      ) {
+        throw new ApiException(
+          ErrorCodes.SUBSCRIPTION_ALREADY_ACTIVE,
+          'Assinatura já está ativa para este plano',
+          HttpStatus.CONFLICT,
+        );
+      }
+
+      const reuseExisting =
+        prep.reuseExisting &&
+        prep.latestId != null &&
+        latest?.id === prep.latestId;
+
       if (reuseExisting && latest) {
-        const isSamePlan = latest.planId === plan.id;
+        const isSamePlan = latest.planId === prep.planId;
         await tx.subscription.update({
           where: { id: latest.id },
           data: {
@@ -211,7 +251,7 @@ export class BillingService {
             ...(isSamePlan
               ? {}
               : {
-                  pendingPlanId: plan.id,
+                  pendingPlanId: prep.planId,
                   pendingPlanRequestedAt: new Date(),
                 }),
           },
@@ -219,20 +259,20 @@ export class BillingService {
       } else {
         await tx.subscription.create({
           data: {
-            tenantId: tenant.id,
-            planId: plan.id,
+            tenantId: prep.tenantId,
+            planId: prep.planId,
             asaasCustomerId,
             asaasSubId: result.asaasSubId,
             status: 'TRIAL',
           },
         });
       }
-
-      // Tenant só vira ACTIVE pelo webhook de pagamento.
-      return {
-        invoiceUrl: result.invoiceUrl,
-        asaasSubId: result.asaasSubId,
-      };
     });
+
+    // Tenant só vira ACTIVE pelo webhook de pagamento.
+    return {
+      invoiceUrl: result.invoiceUrl,
+      asaasSubId: result.asaasSubId,
+    };
   }
 }

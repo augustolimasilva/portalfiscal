@@ -37,7 +37,11 @@ export class BillingWebhookProcessor extends WorkerHost {
     }
   }
 
-  /** Reenfileira RECEIVED antigos e FAILED com attempts < 10 (sweep 60s). */
+  /**
+   * Reenfileira RECEIVED antigos e FAILED com attempts < 5 (sweep 60s).
+   * Na 5ª tentativa o processEvent aplica FALLBACK_EVENT_DATE / OUT_OF_ORDER
+   * e encerra o ciclo — não reenfileirar além disso.
+   */
   @Cron(CronExpression.EVERY_MINUTE)
   async sweep(): Promise<void> {
     const cutoff = new Date(Date.now() - 60_000);
@@ -45,7 +49,7 @@ export class BillingWebhookProcessor extends WorkerHost {
       where: {
         OR: [
           { status: 'RECEIVED', receivedAt: { lt: cutoff } },
-          { status: 'FAILED', attempts: { lt: 10 } },
+          { status: 'FAILED', attempts: { lt: 5 } },
         ],
       },
       take: 50,
