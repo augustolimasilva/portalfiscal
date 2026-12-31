@@ -513,7 +513,8 @@ export function RelatoriosView({
                         {queued ? '…' : ''}
                       </span>
                       <span className="font-mono text-xs tabular-nums text-text3">
-                        {formatIsoDateTime(row.createdAt)}
+                        {formatIsoDateTime(row.createdAt)} · gerado por{' '}
+                        {row.generatedBy.slice(0, 8)}…
                       </span>
                     </button>
                     <div className="mt-2 flex flex-wrap gap-2 px-1">

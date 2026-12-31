@@ -19,10 +19,10 @@ describe('pareto-ui (#21)', () => {
     ).toEqual({ RED: 2, AMBER: 1, GREEN: 1 });
   });
 
-  it('rotula semáforo em Alto / Médio / Baixo', () => {
-    expect(semaphoreLabel('RED')).toBe('Alto');
-    expect(semaphoreLabel('AMBER')).toBe('Médio');
-    expect(semaphoreLabel('GREEN')).toBe('Baixo');
+  it('rotula semáforo em português (status, não risco)', () => {
+    expect(semaphoreLabel('RED')).toBe('Crítico');
+    expect(semaphoreLabel('AMBER')).toBe('Atenção');
+    expect(semaphoreLabel('GREEN')).toBe('Conforme');
   });
 
   it('identifica faixa 80%', () => {

@@ -142,17 +142,17 @@ export function GestaoDashboard({ me }: GestaoDashboardProps) {
             className="grid grid-cols-1 gap-3 tablet:grid-cols-3"
           >
             <KpiCard
-              label="Clientes em alto risco"
+              label="Clientes críticos"
               value={String(semaphoreCounts.RED)}
               tone="red"
             />
             <KpiCard
-              label="Clientes em médio risco"
+              label="Clientes em atenção"
               value={String(semaphoreCounts.AMBER)}
               tone="amber"
             />
             <KpiCard
-              label="Clientes em baixo risco"
+              label="Clientes conformes"
               value={String(semaphoreCounts.GREEN)}
               tone="emerald"
             />
