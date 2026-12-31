@@ -48,4 +48,21 @@ export const queryKeys = {
     tenantId: string,
     filters: Record<string, string | number | undefined>,
   ) => ['notifications', tenantId, filters] as const,
+  billing: (tenantId: string) => ['billing', tenantId] as const,
+  apiKeys: (tenantId: string, page?: number) =>
+    ['api-keys', tenantId, page ?? 1] as const,
+  adminDashboard: () => ['admin-dashboard'] as const,
+  adminTenants: (filters: Record<string, string | number | undefined>) =>
+    ['admin-tenants', filters] as const,
+  adminPlans: (includeInactive: boolean) =>
+    ['admin-plans', includeInactive] as const,
+  adminEstablishments: (
+    filters: Record<string, string | number | undefined>,
+  ) => ['admin-establishments', filters] as const,
+  adminEstablishmentErrors: (
+    clientId: string,
+    filters: Record<string, string | number | undefined>,
+  ) => ['admin-establishment-errors', clientId, filters] as const,
+  adminAuditLogs: (filters: Record<string, string | number | undefined>) =>
+    ['admin-audit-logs', filters] as const,
 };

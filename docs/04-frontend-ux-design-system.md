@@ -149,9 +149,15 @@ html[data-theme="light"] {
    - Filtros por estabelecimento (CNPJ), competência e tipo de relatório.
    - Painel de **Pré-visualização Interativa** renderizando o cabeçalho white-label (logo + cor primária do escritório), KPIs, resumo executivo editável e o **disclaimer legal CRC obrigatório** no rodapé.
    - Histórico de versões com trilha de quem gerou e status de envio (`Download`, `WhatsApp`, `E-mail`).
-10. **API & Webhooks (`/app/api-webhooks`):**
-    - Exclusivo `TENANT_OWNER`. Criação/revogação de `X-API-Key` (exibida uma única vez com botão copiar), cadastro de URLs de webhook + eventos e tabela de entregas recentes com status HTTP e payload.
+10. **API Keys (`/app/api-webhooks`) e Plano (`/app/plano`):**
+    - Exclusivo `TENANT_OWNER`. `/app/plano` exibe plano atual, status do escritório/assinatura, 3 barras de cota (destaque ≥80% e 100%), faturas com link de pagamento e NFS-e (`nfseUrl`), checkout Asaas (Pix/Boleto/Cartão) e avisos `PAST_DUE` / trial expirado / `SUSPENDED` / `CANCELED`. Dono com tenant `BLOCKED` é redirecionado para `/app/plano`.
+    - `/app/api-webhooks` gerencia API Keys (criar com modal de exibição única + copiar, listar prefixo/escopos/`lastUsedAt`, revogar). Webhooks, rotação de segredo e entregas ficam na Sprint 6.
+    - Em impersonação, as duas telas mostram estado bloqueado sem carregar billing/chaves. Banner global de acesso (`TenantAccessBanner`) antecipa a ação bloqueada em `PAST_DUE`/trial expirado/`SUSPENDED`.
+    - "Lotes recentes" em `/app/clientes` mostra origem legível (`UPLOAD_ZIP`, `UPLOAD_XML`, SIEG, Qive, Focus NFe, Nuvem Fiscal, API pública).
 11. **Backoffice Interno (`/admin/*`):**
-    - **Dashboard (`/admin`):** MRR, escritórios ativos/trials/inadimplentes, volume mensal de XMLs, consumo global de IA e status das filas BullMQ.
-    - **Processamento por Estabelecimento (`/admin/estabelecimentos` — RF-24):** Filtros por escritório, CNPJ/razão social, origem da captura e status; tabela/cards com Escritório, CNPJ (matriz/filial), origem, XMLs/mês, último lote, latência média RTC, créditos IA por CNPJ e erros de fila; ações rápidas **Inspecionar erros**, **Reprocessar lote** e **Impersonar escritório**.
+    - Shell com badge **PLATAFORMA INTERNA**, drawer abaixo de 1024px e menu por papel (`PLATFORM_SUPER_ADMIN` / `PLATFORM_SUPPORT` / `PLATFORM_SALES_CS`). Mini-CRM fora da Sprint 5.
+    - **Dashboard (`/admin`):** MRR (só assinaturas `ACTIVE` de tenants não `SUSPENDED`), escritórios ativos/trials/inadimplentes, volume mensal de XMLs, consumo global de IA e status das filas BullMQ. `PLATFORM_SALES_CS` vê o dashboard com MRR.
+    - **Escritórios (`/admin/escritorios`):** lista com plano, status e uso vs. limites; override/suspensão/reativação (incl. `CANCELED`) e catálogo de planos só `PLATFORM_SUPER_ADMIN`; impersonar com motivo ≥ 10 caracteres.
+    - **Processamento por Estabelecimento (`/admin/estabelecimentos` — RF-24):** Filtros por escritório, CNPJ/razão social, origem e status (incl. `PARTIAL_ERROR`, `UPLOAD_XML`, `PUBLIC_API`); tabela/cards com Escritório, CNPJ (matriz/filial), origem, XMLs/mês, último lote, latência média RTC, créditos IA por CNPJ e erros de fila; ações **Inspecionar erros**, **Reprocessar lote** e **Impersonar escritório**.
+    - **Auditoria (`/admin/auditoria`):** consulta `audit_logs` com filtros, sem segredos e sem editar/excluir.
     - **Banner de Impersonação (Global no `/app`):** Faixa âmbar fixa no topo informando nome do escritório, modo (`SOMENTE LEITURA`), cronômetro regressivo de 30 min e botão **Encerrar Sessão**.

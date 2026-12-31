@@ -17,7 +17,7 @@ export const APP_NAV_ITEMS: AppNavItem[] = [
   { href: '/app/relatorios', label: 'Relatórios' },
   { href: '/app/equipe', label: 'Equipe', ownerOnly: true },
   { href: '/app/plano', label: 'Plano / Billing', ownerOnly: true },
-  { href: '/app/api-webhooks', label: 'API & Webhooks', ownerOnly: true },
+  { href: '/app/api-webhooks', label: 'API Keys', ownerOnly: true },
 ];
 
 export function navItemsForRole(role: TenantRole): AppNavItem[] {

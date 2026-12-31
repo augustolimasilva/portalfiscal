@@ -1,11 +1,12 @@
 'use client';
 
 import { CRC_DISCLAIMER } from '@saas-fiscal/shared';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { ImpersonationBanner } from '@/components/app/impersonation-banner';
 import { AppSidebar } from '@/components/app/app-sidebar';
+import { TenantAccessBanner } from '@/components/app/tenant-access-banner';
 import { ThemeToggle } from '@/components/app/theme-toggle';
 import { Button } from '@/components/ui/button';
 import { tenantAuthApi } from '@/lib/api/auth';
@@ -19,11 +20,14 @@ type AppShellProps = {
 
 export function AppShell({ me, children }: AppShellProps) {
   const router = useRouter();
+  const pathname = usePathname();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const navItems = navItemsForRole(me.user.role);
+  const hideShellAccessBanner =
+    pathname === '/app/plano' || pathname.startsWith('/app/plano/');
 
   useEffect(() => {
     if (!drawerOpen) {
@@ -135,7 +139,8 @@ export function AppShell({ me, children }: AppShellProps) {
             </div>
           </header>
 
-          <main className="min-w-0 flex-1 px-3 py-5 laptop:px-6 laptop:py-6">
+          <main className="min-w-0 flex-1 space-y-4 px-3 py-5 laptop:px-6 laptop:py-6">
+            {hideShellAccessBanner ? null : <TenantAccessBanner me={me} />}
             {children}
           </main>
 

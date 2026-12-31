@@ -23,6 +23,7 @@ import {
   canMutateBatches,
   isReadOnlySession,
 } from '@/lib/impersonation';
+import { batchSourceDisplay } from '@/lib/batch-source-ui';
 import { batchStatusLabel } from '@/lib/pareto-ui';
 
 type ClientesViewProps = {
@@ -220,6 +221,9 @@ export function ClientesView({
                         {batchStatusLabel(batch.status)}
                       </p>
                     </div>
+                    <p className="mt-1 text-xs text-text2">
+                      {batchSourceDisplay(batch.source)}
+                    </p>
                     <p className="mt-1 font-mono text-sm tabular-nums text-text">
                       {batch.processedFiles}/{batch.totalFiles} ·{' '}
                       {batch.failedFiles} falhas · {batch.percent}%

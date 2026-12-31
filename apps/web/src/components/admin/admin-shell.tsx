@@ -1,22 +1,14 @@
 'use client';
 
-import {
-  CRC_DISCLAIMER,
-  startImpersonationRequestSchema,
-} from '@saas-fiscal/shared';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { ThemeToggle } from '@/components/app/theme-toggle';
-import { AuthErrorBanner } from '@/components/auth/auth-error';
-import { FormField, TextInput } from '@/components/auth/form-field';
 import { Button } from '@/components/ui/button';
-import { impersonationApi, platformAuthApi } from '@/lib/api/auth';
-import type {
-  PlatformMeResponse,
-  StartImpersonationResponse,
-} from '@/lib/api/types';
+import { platformAuthApi } from '@/lib/api/auth';
+import type { PlatformMeResponse } from '@/lib/api/types';
+import { adminNavForRole } from '@/lib/admin-nav';
 
 type AdminShellProps = {
   me: PlatformMeResponse;
@@ -25,13 +17,27 @@ type AdminShellProps = {
 
 export function AdminShell({ me, children }: AdminShellProps) {
   const router = useRouter();
-  const [tenantId, setTenantId] = useState('');
-  const [reason, setReason] = useState('');
-  const [loading, setLoading] = useState(false);
+  const pathname = usePathname();
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const [started, setStarted] = useState<StartImpersonationResponse | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const titleId = useId();
+  const navItems = adminNavForRole(me.user.role);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    closeButtonRef.current?.focus();
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') setDrawerOpen(false);
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [drawerOpen]);
 
   async function logout() {
     setLoggingOut(true);
@@ -45,158 +51,125 @@ export function AdminShell({ me, children }: AdminShellProps) {
     }
   }
 
-  async function onStartImpersonation(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError(null);
-    setStarted(null);
-    setFieldErrors({});
-
-    const uuidOk =
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-        tenantId.trim(),
-      );
-    if (!uuidOk) {
-      setFieldErrors({ tenantId: 'Informe um UUID válido do escritório' });
-      return;
-    }
-
-    const parsed = startImpersonationRequestSchema.safeParse({
-      reason: reason.trim(),
-      mode: 'READ_ONLY',
-    });
-    if (!parsed.success) {
-      const next: Record<string, string> = {};
-      for (const issue of parsed.error.issues) {
-        const key = issue.path[0];
-        if (typeof key === 'string' && !next[key]) {
-          next[key] = issue.message;
-        }
-      }
-      setFieldErrors(next);
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const result = await impersonationApi.start(tenantId.trim(), parsed.data);
-      setStarted(result);
-    } catch (err) {
-      setError(err);
-    } finally {
-      setLoading(false);
-    }
+  function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
+    return (
+      <nav className="flex flex-col gap-1 p-3" aria-label="Backoffice">
+        {navItems.map((item) => {
+          const active =
+            item.href === '/admin'
+              ? pathname === '/admin'
+              : pathname === item.href || pathname.startsWith(`${item.href}/`);
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              onClick={onNavigate}
+              className={[
+                'inline-flex min-h-touch items-center rounded-md px-3 text-sm font-medium transition',
+                active
+                  ? 'bg-surface3 text-text'
+                  : 'text-text2 hover:bg-surface2 hover:text-text',
+              ].join(' ')}
+            >
+              {item.label}
+            </Link>
+          );
+        })}
+      </nav>
+    );
   }
-
-  const canImpersonate =
-    me.user.role === 'PLATFORM_SUPER_ADMIN' ||
-    me.user.role === 'PLATFORM_SUPPORT';
 
   return (
     <div className="min-h-screen bg-bg text-text">
-      <header className="border-b border-border bg-bg2">
-        <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-4">
-          <div className="min-w-0 space-y-1">
+      <div className="desktop:grid desktop:grid-cols-[240px_minmax(0,1fr)]">
+        <aside className="sticky top-0 hidden h-screen border-r border-border bg-bg2 desktop:block">
+          <div className="space-y-3 border-b border-border px-4 py-4">
             <span className="inline-flex items-center rounded-md border border-indigo bg-[color:var(--indigo-soft)] px-2 py-0.5 text-[11px] font-bold tracking-wide text-indigo uppercase">
-              Plataforma Interna
+              PLATAFORMA INTERNA
             </span>
-            <p className="truncate text-sm font-semibold text-text">
-              {me.user.name} · {me.user.role}
-            </p>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-text">
+                {me.user.name}
+              </p>
+              <p className="truncate text-xs text-text3">{me.user.role}</p>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <ThemeToggle />
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={loggingOut}
-              onClick={() => void logout()}
-            >
-              {loggingOut ? 'Saindo…' : 'Sair'}
-            </Button>
+          <NavLinks />
+        </aside>
+
+        <div className="flex min-w-0 flex-col">
+          <header className="sticky top-0 z-30 flex min-h-14 items-center justify-between gap-3 border-b border-border bg-bg/95 px-3 backdrop-blur laptop:px-4">
+            <div className="flex min-w-0 items-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                className="desktop:hidden px-3"
+                aria-expanded={drawerOpen}
+                aria-controls="admin-mobile-drawer"
+                onClick={() => setDrawerOpen(true)}
+              >
+                Menu
+              </Button>
+              <div className="min-w-0 desktop:hidden">
+                <span className="inline-flex items-center rounded-md border border-indigo bg-[color:var(--indigo-soft)] px-2 py-0.5 text-[10px] font-bold tracking-wide text-indigo uppercase">
+                  PLATAFORMA INTERNA
+                </span>
+                <p className="truncate text-sm font-semibold text-text">
+                  {me.user.name}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <ThemeToggle />
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={loggingOut}
+                onClick={() => void logout()}
+              >
+                {loggingOut ? 'Saindo…' : 'Sair'}
+              </Button>
+            </div>
+          </header>
+
+          <main className="min-w-0 flex-1 px-3 py-5 laptop:px-6 laptop:py-6">
+            {children}
+          </main>
+        </div>
+      </div>
+
+      {drawerOpen ? (
+        <div className="fixed inset-0 z-50 desktop:hidden" id="admin-mobile-drawer">
+          <button
+            type="button"
+            aria-label="Fechar menu"
+            className="absolute inset-0 bg-black/60"
+            onClick={() => setDrawerOpen(false)}
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={titleId}
+            className="absolute inset-y-0 left-0 flex w-[min(100%,280px)] flex-col border-r border-border bg-bg2 shadow-brand"
+          >
+            <div className="flex items-center justify-between border-b border-border px-3 py-3">
+              <p id={titleId} className="text-sm font-semibold text-text">
+                Navegação
+              </p>
+              <Button
+                ref={closeButtonRef}
+                type="button"
+                variant="ghost"
+                className="px-3"
+                onClick={() => setDrawerOpen(false)}
+              >
+                Fechar
+              </Button>
+            </div>
+            <NavLinks onNavigate={() => setDrawerOpen(false)} />
           </div>
         </div>
-      </header>
-
-      <main className="mx-auto w-full max-w-5xl space-y-6 px-4 py-6">
-        {children}
-
-        {canImpersonate ? (
-          <section className="space-y-4 rounded-xl border border-border bg-surface p-4">
-            <div className="space-y-1">
-              <h2 className="text-lg font-semibold text-text">
-                Impersonação auditada
-              </h2>
-              <p className="text-sm text-text2">
-                Inicia sessão READ_ONLY de 30 minutos no escritório informado.
-                A listagem completa de tenants chega em sprint futura — use o UUID.
-              </p>
-            </div>
-            <AuthErrorBanner error={error} />
-            <form onSubmit={onStartImpersonation} className="space-y-4">
-              <FormField
-                label="Tenant ID (UUID)"
-                htmlFor="tenantId"
-                error={fieldErrors.tenantId}
-              >
-                <TextInput
-                  id="tenantId"
-                  mono
-                  value={tenantId}
-                  disabled={loading}
-                  onChange={(event) => setTenantId(event.target.value)}
-                  placeholder="00000000-0000-0000-0000-000000000000"
-                  required
-                />
-              </FormField>
-              <FormField
-                label="Motivo (mín. 10 caracteres)"
-                htmlFor="reason"
-                error={fieldErrors.reason}
-              >
-                <TextInput
-                  id="reason"
-                  value={reason}
-                  disabled={loading}
-                  onChange={(event) => setReason(event.target.value)}
-                  placeholder="Ticket #1042 - Erro lote NF-e matriz"
-                  required
-                />
-              </FormField>
-              <Button type="submit" disabled={loading}>
-                {loading ? 'Iniciando…' : 'Iniciar impersonação'}
-              </Button>
-            </form>
-
-            {started ? (
-              <div className="space-y-3 rounded-md border border-amber bg-[color:var(--amber-soft)] p-3">
-                <p className="text-sm text-text">
-                  Sessão ativa em <strong>{started.tenantName}</strong> até{' '}
-                  <span className="font-mono">
-                    {new Date(started.expiresAt).toLocaleString('pt-BR')}
-                  </span>
-                  .
-                </p>
-                <Link
-                  href="/app"
-                  className="inline-flex min-h-touch items-center justify-center rounded-md bg-amber px-4 text-sm font-semibold text-bg"
-                >
-                  Abrir portal do escritório
-                </Link>
-              </div>
-            ) : null}
-          </section>
-        ) : (
-          <p className="rounded-md border border-border bg-surface px-3 py-2 text-sm text-text2">
-            Seu perfil ({me.user.role}) não pode iniciar impersonação.
-          </p>
-        )}
-      </main>
-
-      <footer className="border-t border-border px-4 py-4">
-        <p className="mx-auto max-w-5xl text-xs leading-relaxed text-text3">
-          {CRC_DISCLAIMER}
-        </p>
-      </footer>
+      ) : null}
     </div>
   );
 }

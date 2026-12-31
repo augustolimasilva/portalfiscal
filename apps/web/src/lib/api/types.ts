@@ -48,6 +48,8 @@ export type TenantRegisterResponse = {
   accessTokenExpiresIn: number;
 };
 
+export type TenantAccessLevel = 'FULL' | 'READ_ONLY' | 'BLOCKED';
+
 export type AuthMeResponse = {
   user: {
     id: string;
@@ -64,6 +66,7 @@ export type AuthMeResponse = {
     status: string;
     openQueueEnabled: boolean;
     planCode: string;
+    accessLevel?: TenantAccessLevel;
   };
   quotas: {
     clientsUsed: number;
