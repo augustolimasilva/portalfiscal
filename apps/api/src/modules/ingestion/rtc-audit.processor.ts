@@ -70,6 +70,11 @@ export class RtcAuditProcessor extends WorkerHost {
           },
           'rtc-audit encerrado sem gravar achados: tenant sem acesso FULL',
         );
+        await this.failBatchTenantAccess(
+          tenantId,
+          batchId,
+          decision.code,
+        );
         throw new UnrecoverableError(decision.code);
       }
     }
@@ -197,6 +202,63 @@ export class RtcAuditProcessor extends WorkerHost {
     });
 
     await this.refreshBatchProgress(tenantId, batchId);
+  }
+
+  /**
+   * Bloqueio TenantAccess: lote FAILED com o código, sem achados.
+   * rtc-audit não reserva cota (totalFiles já definido no ingest) — não zera.
+   */
+  private async failBatchTenantAccess(
+    tenantId: string,
+    batchId: string,
+    code: string,
+  ): Promise<void> {
+    let snapshot: {
+      processedFiles: number;
+      totalFiles: number;
+      failedFiles: number;
+    } | null = null;
+    try {
+      snapshot = await this.prisma.withTenant(tenantId, async (tx) => {
+        const existing = await tx.xmlBatch.findFirst({
+          where: { id: batchId, tenantId },
+          select: {
+            id: true,
+            processedFiles: true,
+            totalFiles: true,
+            failedFiles: true,
+          },
+        });
+        if (!existing) return null;
+        await tx.xmlBatch.update({
+          where: { id: batchId },
+          data: {
+            status: 'FAILED',
+            errorSummary: code,
+            finishedAt: new Date(),
+          },
+        });
+        return {
+          processedFiles: existing.processedFiles,
+          totalFiles: existing.totalFiles,
+          failedFiles: existing.failedFiles,
+        };
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `rtc-audit falha ao marcar TENANT_ACCESS batchId=${batchId}: ${message}`,
+      );
+    }
+
+    await this.progress.publish({
+      batchId,
+      status: 'FAILED',
+      processedFiles: snapshot?.processedFiles ?? 0,
+      totalFiles: snapshot?.totalFiles ?? 0,
+      failedFiles: snapshot?.failedFiles ?? 0,
+      percent: 100,
+    });
   }
 
   private async refreshBatchProgress(

@@ -128,12 +128,14 @@ describe('ReportPdfProcessor job validation (O3) + TenantAccess (#72)', () => {
       ).rejects.toBeInstanceOf(UnrecoverableError);
 
       expect(storage.putObject).not.toHaveBeenCalled();
+      // Enum sem FAILED: terminal = QUEUED + generationFailed/generationError.
       expect(reportUpdate).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
             deliveryStatus: 'QUEUED',
             metadataJson: expect.objectContaining({
               generationError: code,
+              generationFailed: true,
             }),
           }),
         }),

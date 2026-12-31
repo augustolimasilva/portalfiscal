@@ -199,8 +199,10 @@ export class ReportPdfProcessor extends WorkerHost {
   }
 
   /**
-   * Sem enum FAILED em ReportDeliveryStatus: permanece QUEUED (sem arquivo)
-   * e grava o código no metadado — sem resultado parcial.
+   * ReportDeliveryStatus só tem QUEUED | GENERATED | SENT_* | DOWNLOADED —
+   * sem FAILED e sem migration neste PR. Terminal de erro = permanece QUEUED
+   * (sem arquivo) + `generationError` / `generationFailed` no metadata.
+   * A UI trata isso como “Não gerado: …” (não como “na fila”).
    */
   private async markReportGenerationDenied(
     tenantId: string,
@@ -223,10 +225,12 @@ export class ReportPdfProcessor extends WorkerHost {
         await tx.report.update({
           where: { id: reportId },
           data: {
+            // Sem FAILED no enum: QUEUED + generationFailed é o terminal de erro.
             deliveryStatus: 'QUEUED',
             metadataJson: {
               ...prev,
               generationError: code,
+              generationFailed: true,
               generationFailedAt: new Date().toISOString(),
             } as Prisma.InputJsonValue,
           },

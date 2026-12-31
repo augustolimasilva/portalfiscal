@@ -52,6 +52,50 @@ export function captureJobStatusLabel(status: string): string {
   return CAPTURE_JOB_STATUS_LABELS[status] ?? status;
 }
 
+const REPORT_GENERATION_ERROR_LABELS: Record<string, string> = {
+  TENANT_PAST_DUE: 'Não gerado: assinatura em atraso',
+  TENANT_ACCESS_DENIED: 'Não gerado: acesso do escritório bloqueado',
+};
+
+const REPORT_GENERATION_ERROR_FALLBACK =
+  'Não gerado: não foi possível concluir o relatório';
+
+/**
+ * Falha terminal de geração de relatório (Worker TenantAccess).
+ * Nunca devolve o código cru (TENANT_PAST_DUE / …).
+ */
+export function reportGenerationErrorLabel(
+  code: string | null | undefined,
+): string {
+  const key = code?.trim() ?? '';
+  if (!key) return REPORT_GENERATION_ERROR_FALLBACK;
+  return REPORT_GENERATION_ERROR_LABELS[key] ?? REPORT_GENERATION_ERROR_FALLBACK;
+}
+
+/** QUEUED sem generationError = ainda processando; com erro = terminal (enum sem FAILED). */
+export function reportDeliveryStatusLabel(
+  status: string,
+  generationError?: string | null,
+): string {
+  if (generationError) {
+    return reportGenerationErrorLabel(generationError);
+  }
+  switch (status) {
+    case 'QUEUED':
+      return 'Processando';
+    case 'GENERATED':
+      return 'Gerado';
+    case 'SENT_WHATSAPP':
+      return 'Enviado WhatsApp';
+    case 'SENT_EMAIL':
+      return 'Enviado E-mail';
+    case 'DOWNLOADED':
+      return 'Baixado';
+    default:
+      return status;
+  }
+}
+
 export function findingCodeLabel(code: string): string {
   if (Object.prototype.hasOwnProperty.call(FINDING_CODE_LABELS, code)) {
     return FINDING_CODE_LABELS[code as KnownFindingCode];

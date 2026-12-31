@@ -110,12 +110,18 @@ describe('RtcAuditProcessor TenantAccess (#72)', () => {
       code: ErrorCodes.TENANT_ACCESS_DENIED,
     },
   ])(
-    '#72 TenantAccess — $label → UnrecoverableError $code sem gravar achados',
+    '#72 TenantAccess — $label → FAILED $code, sem achados, sem tocar cota',
     async ({ status, trialEndsAt, periodEnd, code }) => {
       tenantFindUnique.mockResolvedValue({ status, trialEndsAt });
       subscriptionFindFirst.mockResolvedValue(
         periodEnd ? { currentPeriodEnd: periodEnd } : null,
       );
+      xmlBatchFindFirst.mockResolvedValue({
+        id: 'b1',
+        processedFiles: 0,
+        totalFiles: 2,
+        failedFiles: 0,
+      });
 
       await expect(
         processor.process({ data: baseJob } as never),
@@ -128,6 +134,26 @@ describe('RtcAuditProcessor TenantAccess (#72)', () => {
       expect(storage.getObject).not.toHaveBeenCalled();
       expect(fiscalFindingCreate).not.toHaveBeenCalled();
       expect(invoiceUpdate).not.toHaveBeenCalled();
+      expect(xmlBatchUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: 'FAILED',
+            errorSummary: code,
+          }),
+        }),
+      );
+      // rtc-audit não reserva cota: totalFiles do lote permanece (não zera).
+      expect(xmlBatchUpdate).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ totalFiles: 0 }),
+        }),
+      );
+      expect(progress.publish).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: 'FAILED',
+          totalFiles: 2,
+        }),
+      );
     },
   );
 

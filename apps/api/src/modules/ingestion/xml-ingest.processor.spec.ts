@@ -634,11 +634,27 @@ describe('XmlIngestProcessor (#53)', () => {
       code: ErrorCodes.TENANT_ACCESS_DENIED,
     },
   ])(
-    '#72 TenantAccess — $label → FAILED $code, cota zerada, sem archive',
+    '#72 TenantAccess — $label → FAILED $code, libera cota reservada, sem archive',
     async ({ status, trialEndsAt, periodEnd, code }) => {
       tenantFindUnique.mockResolvedValue({ status, trialEndsAt });
       subscriptionFindFirst.mockResolvedValue(
         periodEnd ? { currentPeriodEnd: periodEnd } : null,
+      );
+
+      // Uso do tenant antes deste lote: 4. Este lote reservou 3 (quotaReserved).
+      const otherBatchesUsed = 4;
+      let thisBatchTotalFiles = 3;
+      const usageBeforeEnqueue = otherBatchesUsed;
+      const usageAfterReserve = otherBatchesUsed + thisBatchTotalFiles;
+      expect(usageAfterReserve).toBe(7);
+
+      xmlBatchUpdate.mockImplementation(
+        async (args: { data?: { totalFiles?: number } }) => {
+          if (typeof args.data?.totalFiles === 'number') {
+            thisBatchTotalFiles = args.data.totalFiles;
+          }
+          return {};
+        },
       );
 
       await expect(
@@ -652,7 +668,11 @@ describe('XmlIngestProcessor (#53)', () => {
           origin: 'UPLOAD_ZIP',
           quotaReserved: true,
         }),
-      ).rejects.toBeInstanceOf(UnrecoverableError);
+      ).rejects.toSatisfy(
+        (err: unknown) =>
+          err instanceof UnrecoverableError &&
+          (err as UnrecoverableError).message === code,
+      );
 
       expect(storage.getObject).not.toHaveBeenCalled();
       expect(auditQueue.add).not.toHaveBeenCalled();
@@ -668,6 +688,10 @@ describe('XmlIngestProcessor (#53)', () => {
       expect(progress.publish).toHaveBeenCalledWith(
         expect.objectContaining({ status: 'FAILED', totalFiles: 0 }),
       );
+      // Contador de uso (Σ totalFiles) volta ao valor anterior ao enfileiramento.
+      expect(thisBatchTotalFiles).toBe(0);
+      expect(otherBatchesUsed + thisBatchTotalFiles).toBe(usageBeforeEnqueue);
+      expect(quotas.reserveXmlQuota).not.toHaveBeenCalled();
     },
   );
 
