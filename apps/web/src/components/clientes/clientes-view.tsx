@@ -23,7 +23,7 @@ import {
   canMutateBatches,
   isReadOnlySession,
 } from '@/lib/impersonation';
-import { batchSourceDisplay } from '@/lib/batch-source-ui';
+import { batchSourceDisplay, batchSourceLabel } from '@/lib/batch-source-ui';
 import { batchStatusLabel } from '@/lib/pareto-ui';
 
 type ClientesViewProps = {
@@ -214,15 +214,16 @@ export function ClientesView({
                     className="rounded-md border border-border bg-surface2 px-3 py-2"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-mono text-xs tabular-nums text-text3">
-                        {batch.id.slice(0, 8)}…
+                      <p className="text-sm font-medium text-text">
+                        {batchSourceLabel(batch.source)}
                       </p>
                       <p className="text-xs text-text2">
                         {batchStatusLabel(batch.status)}
                       </p>
                     </div>
                     <p className="mt-1 text-xs text-text2">
-                      {batchSourceDisplay(batch.source)}
+                      {batchSourceDisplay(batch.source)} · Competência{' '}
+                      {batch.competence}
                     </p>
                     <p className="mt-1 font-mono text-sm tabular-nums text-text">
                       {batch.processedFiles}/{batch.totalFiles} ·{' '}

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
 import type { AppNavItem } from '@/lib/auth/nav';
+import { tenantRoleLabel } from '@/lib/labels-ui';
 
 type AppSidebarProps = {
   items: AppNavItem[];
@@ -30,7 +31,7 @@ export function AppSidebar({
         </p>
         <p className="mt-2 truncate text-sm font-semibold text-text">{tenantName}</p>
         <p className="truncate text-xs text-text3">
-          {userName} · {role}
+          {userName} · {tenantRoleLabel(role)}
         </p>
       </div>
       <nav className="flex-1 overflow-y-auto px-2 py-3" aria-label="Navegação principal">

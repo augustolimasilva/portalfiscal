@@ -248,7 +248,10 @@ export function LoginForm() {
       </Button>
       <p className="text-center text-sm text-text2">
         Ainda não tem escritório?{' '}
-        <Link href="/cadastro" className="font-semibold text-emerald hover:underline">
+        <Link
+          href="/cadastro"
+          className="inline-flex min-h-touch items-center px-1 font-semibold text-emerald hover:underline"
+        >
           Criar conta
         </Link>
       </p>

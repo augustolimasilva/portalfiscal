@@ -136,8 +136,8 @@ export function BatchUpload({
             Upload de lote
           </h2>
           <p className="mt-1 text-xs text-text3">
-            Aceita arquivos .xml ou .zip (até 5.000 XMLs). O envio responde 202
-            e o progresso atualiza em tempo real.
+            Aceita arquivos .xml ou .zip (até 5.000 XMLs). O progresso atualiza
+            em tempo real após o envio.
           </p>
         </div>
       </div>

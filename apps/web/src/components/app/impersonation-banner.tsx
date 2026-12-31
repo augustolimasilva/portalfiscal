@@ -102,7 +102,7 @@ export function ImpersonationBanner({
       ref={rootRef}
       role="status"
       data-testid="impersonation-banner"
-      className="sticky top-0 z-40 border-b border-amber bg-[color:var(--amber-soft)] px-3 py-2 text-amber laptop:px-4"
+      className="sticky top-0 z-40 border-b border-amber bg-[color:var(--amber-banner)] px-3 py-2 text-amber laptop:px-4"
     >
       <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-2 tablet:flex-row tablet:items-center tablet:justify-between">
         <div className="min-w-0 space-y-1">

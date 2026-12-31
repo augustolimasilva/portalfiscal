@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { integrationsApi } from '@/lib/api/integrations';
 import { queryKeys } from '@/lib/api/query-keys';
 import { formatIsoDateTime } from '@/lib/format';
+import { captureJobStatusLabel } from '@/lib/labels-ui';
 
 const CAPTURE_PROVIDERS: Array<{
   value: Exclude<IntegrationProviderName, 'WHATSAPP_META'>;
@@ -289,13 +290,13 @@ export function CaptureIntegrations({
 
       <div className="space-y-2">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-text3">
-          Histórico de capture-jobs
+          Histórico de capturas
         </h3>
         {captureJobsQuery.isLoading ? (
-          <LoadingBlock label="Carregando jobs…" />
+          <LoadingBlock label="Carregando capturas…" />
         ) : (captureJobsQuery.data?.data.length ?? 0) === 0 ? (
           <EmptyBlock
-            title="Nenhum job de captura"
+            title="Nenhuma captura"
             description="Dispare uma sincronização para ver o histórico."
           />
         ) : (
@@ -306,10 +307,12 @@ export function CaptureIntegrations({
                 className="rounded-md border border-border bg-surface2 px-3 py-2"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="font-mono text-xs tabular-nums text-text3">
-                    {job.id.slice(0, 8)}…
+                  <p className="text-sm font-medium text-text">
+                    Captura · {formatIsoDateTime(job.createdAt)}
                   </p>
-                  <p className="text-xs text-text2">{job.status}</p>
+                  <p className="text-xs text-text2">
+                    {captureJobStatusLabel(job.status)}
+                  </p>
                 </div>
                 <p className="mt-1 font-mono text-sm tabular-nums text-text">
                   {job.docsImported ?? 0}/{job.docsFound ?? 0} importados

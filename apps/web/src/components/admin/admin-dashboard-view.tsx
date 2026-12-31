@@ -1,6 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
+import { useId, useState } from 'react';
 
 import { AuthErrorBanner } from '@/components/auth/auth-error';
 import { EmptyBlock, LoadingBlock } from '@/components/fiscal/loading-block';
@@ -9,20 +10,52 @@ import { adminApi } from '@/lib/api/admin';
 import { queryKeys } from '@/lib/api/query-keys';
 import { formatCentsBrl } from '@/lib/billing-ui';
 
+const MRR_TOOLTIP =
+  'Soma dos planos com assinatura ativa. Escritório suspenso com assinatura ativa entra no MRR.';
+
 function MetricCard({
   label,
   value,
   mono = false,
-  hint,
+  tooltip,
 }: {
   label: string;
   value: string;
   mono?: boolean;
-  hint?: string;
+  tooltip?: string;
 }) {
+  const tipId = useId();
+  const [open, setOpen] = useState(false);
+
   return (
     <article className="rounded-xl border border-border bg-surface p-4">
-      <p className="text-xs uppercase tracking-wide text-text3">{label}</p>
+      <div className="flex items-center gap-1">
+        <p className="text-xs uppercase tracking-wide text-text3">{label}</p>
+        {tooltip ? (
+          <button
+            type="button"
+            className="inline-flex min-h-touch min-w-touch items-center justify-center rounded-md text-text2 hover:bg-surface2 hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo"
+            aria-expanded={open}
+            aria-controls={tipId}
+            aria-label={`Explicação de ${label}`}
+            data-testid="mrr-tooltip-trigger"
+            onClick={() => setOpen((prev) => !prev)}
+            onBlur={() => setOpen(false)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                setOpen(false);
+              }
+            }}
+          >
+            <span
+              aria-hidden
+              className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-border2 text-[11px] font-semibold"
+            >
+              ?
+            </span>
+          </button>
+        ) : null}
+      </div>
       <p
         className={[
           'mt-2 text-2xl font-semibold text-text',
@@ -31,7 +64,16 @@ function MetricCard({
       >
         {value}
       </p>
-      {hint ? <p className="mt-2 text-xs leading-relaxed text-text3">{hint}</p> : null}
+      {tooltip && open ? (
+        <p
+          id={tipId}
+          role="tooltip"
+          data-testid="mrr-tooltip"
+          className="mt-2 rounded-md border border-border bg-surface2 px-2 py-2 text-xs leading-relaxed text-text2"
+        >
+          {tooltip}
+        </p>
+      ) : null}
     </article>
   );
 }
@@ -80,14 +122,18 @@ export function AdminDashboardView() {
           label="MRR"
           value={formatCentsBrl(data.mrrCents)}
           mono
-          hint="Soma dos planos com assinatura ativa. Escritório suspenso com assinatura ativa entra no MRR."
+          tooltip={MRR_TOOLTIP}
         />
         <MetricCard
           label="Escritórios ativos"
           value={String(data.tenants.active)}
           mono
         />
-        <MetricCard label="Trials" value={String(data.tenants.trial)} mono />
+        <MetricCard
+          label="Períodos de teste"
+          value={String(data.tenants.trial)}
+          mono
+        />
         <MetricCard
           label="Inadimplentes"
           value={String(data.tenants.delinquent)}
@@ -110,7 +156,7 @@ export function AdminDashboardView() {
         {data.queues.length === 0 ? (
           <EmptyBlock
             title="Nenhuma fila reportada."
-            description="A saúde das filas BullMQ aparece aqui quando o backend da #70 estiver disponível."
+            description="A saúde das filas aparece aqui quando houver dados do processamento."
           />
         ) : (
           <ul className="grid gap-2 tablet:grid-cols-2">

@@ -16,7 +16,7 @@ export const APP_NAV_ITEMS: AppNavItem[] = [
   { href: '/app/apuracao', label: 'Apuração' },
   { href: '/app/relatorios', label: 'Relatórios' },
   { href: '/app/equipe', label: 'Equipe', ownerOnly: true },
-  { href: '/app/plano', label: 'Plano / Billing', ownerOnly: true },
+  { href: '/app/plano', label: 'Plano e assinatura', ownerOnly: true },
   { href: '/app/api-webhooks', label: 'API Keys', ownerOnly: true },
 ];
 

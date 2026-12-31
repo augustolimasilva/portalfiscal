@@ -292,6 +292,7 @@ describe('PlanoView', () => {
         ),
       ).toBeTruthy();
     });
-    expect(screen.getByText(/CHECKOUT_IN_PROGRESS/)).toBeTruthy();
+    expect(screen.queryByText(/CHECKOUT_IN_PROGRESS/)).toBeNull();
+    expect(screen.getByText('Código de suporte')).toBeTruthy();
   });
 });

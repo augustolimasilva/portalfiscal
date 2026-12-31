@@ -134,7 +134,7 @@ export function PlanoView({ me }: PlanoViewProps) {
   if (impersonating) {
     return (
       <div className="space-y-4" data-testid="plano-impersonation-blocked">
-        <h1 className="text-2xl font-semibold text-text">Plano e billing</h1>
+        <h1 className="text-2xl font-semibold text-text">Plano e assinatura</h1>
         <div
           role="status"
           className="rounded-md border border-amber bg-[color:var(--amber-soft)] px-3 py-3 text-sm text-text"
@@ -148,7 +148,7 @@ export function PlanoView({ me }: PlanoViewProps) {
   if (billingQuery.isLoading) {
     return (
       <div className="space-y-4">
-        <h1 className="text-2xl font-semibold text-text">Plano e billing</h1>
+        <h1 className="text-2xl font-semibold text-text">Plano e assinatura</h1>
         <LoadingBlock label="Carregando plano…" />
       </div>
     );
@@ -163,7 +163,7 @@ export function PlanoView({ me }: PlanoViewProps) {
 
     return (
       <div className="space-y-4">
-        <h1 className="text-2xl font-semibold text-text">Plano e billing</h1>
+        <h1 className="text-2xl font-semibold text-text">Plano e assinatura</h1>
         <div
           role="alert"
           className="space-y-3 rounded-md border border-[color:var(--red)] bg-[color:var(--red-soft)] px-3 py-3 text-sm"
@@ -188,7 +188,7 @@ export function PlanoView({ me }: PlanoViewProps) {
   return (
     <div className="mx-auto max-w-5xl space-y-6" data-testid="plano-view">
       <div className="space-y-1">
-        <h1 className="text-2xl font-semibold text-text">Plano e billing</h1>
+        <h1 className="text-2xl font-semibold text-text">Plano e assinatura</h1>
         <p className="text-sm text-text2">
           Assinatura, cotas efetivas e faturas do escritório.
         </p>
@@ -435,7 +435,7 @@ function InvoiceRow({
             href={invoice.invoiceUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-indigo underline-offset-2 hover:underline"
+            className="inline-flex min-h-touch items-center text-indigo underline-offset-2 hover:underline"
           >
             Abrir fatura
           </a>
@@ -449,7 +449,7 @@ function InvoiceRow({
             href={invoice.nfseUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-indigo underline-offset-2 hover:underline"
+            className="inline-flex min-h-touch items-center text-indigo underline-offset-2 hover:underline"
           >
             Nota fiscal (NFS-e)
           </a>
