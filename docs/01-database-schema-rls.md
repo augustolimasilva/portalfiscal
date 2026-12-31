@@ -388,6 +388,10 @@ model Tenant {
   settingsJson       Json         @default("{}") @map("settings_json")
   /// Override de cotas (fonte única, com ou sem assinatura). app_user não altera (fora do GRANT UPDATE).
   limitOverridesJson Json?        @map("limit_overrides_json")
+  /// Suspensão manual pelo backoffice (#70). Hoje só MANUAL.
+  suspendedReason    String?      @map("suspended_reason")
+  suspendedAt        DateTime?    @map("suspended_at")
+  suspendedBy        String?      @map("suspended_by") @db.Uuid
   trialEndsAt        DateTime?    @map("trial_ends_at")
   createdAt          DateTime     @default(now()) @map("created_at")
   updatedAt          DateTime     @updatedAt @map("updated_at")
@@ -606,6 +610,10 @@ model XmlBatch {
   uploadedBy          String?     @map("uploaded_by") @db.Uuid
   startedAt           DateTime?   @map("started_at")
   finishedAt          DateTime?   @map("finished_at")
+  /// Heartbeat do lote (#70): travado = QUEUED/PROCESSING sem update > 30 min.
+  updatedAt           DateTime    @updatedAt @map("updated_at")
+  /// Contador atômico de reprocessamento (#70).
+  reprocessCount      Int         @default(0) @map("reprocess_count")
   createdAt           DateTime    @default(now()) @map("created_at")
 
   tenant              Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)

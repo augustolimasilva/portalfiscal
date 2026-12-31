@@ -48,7 +48,9 @@ function buildZipWithValidXmls(count: number): Buffer {
 
 describe('XmlIngestProcessor (#53)', () => {
   const xmlBatchUpdate = vi.fn();
+  const xmlBatchUpdateMany = vi.fn();
   const xmlBatchFindFirst = vi.fn();
+  const xmlBatchFindUnique = vi.fn();
   const captureJobUpdate = vi.fn();
   const clientFindFirst = vi.fn();
   const withTenant = vi.fn(
@@ -56,7 +58,9 @@ describe('XmlIngestProcessor (#53)', () => {
       fn({
         xmlBatch: {
           update: xmlBatchUpdate,
+          updateMany: xmlBatchUpdateMany,
           findFirst: xmlBatchFindFirst,
+          findUnique: xmlBatchFindUnique,
         },
         captureJob: { update: captureJobUpdate },
         client: { findFirst: clientFindFirst },
@@ -77,7 +81,9 @@ describe('XmlIngestProcessor (#53)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     xmlBatchFindFirst.mockResolvedValue({ id: 'batch-1' });
+    xmlBatchFindUnique.mockResolvedValue({ id: 'batch-1', reprocessCount: 0 });
     xmlBatchUpdate.mockResolvedValue({});
+    xmlBatchUpdateMany.mockResolvedValue({ count: 1 });
     captureJobUpdate.mockResolvedValue({});
     clientFindFirst.mockResolvedValue({ taxRegime: 'LUCRO_PRESUMIDO' });
     engine.validateXml.mockResolvedValue({ valid: true });
@@ -89,7 +95,9 @@ describe('XmlIngestProcessor (#53)', () => {
         fn({
           xmlBatch: {
             update: xmlBatchUpdate,
+            updateMany: xmlBatchUpdateMany,
             findFirst: xmlBatchFindFirst,
+            findUnique: xmlBatchFindUnique,
           },
           captureJob: { update: captureJobUpdate },
           client: { findFirst: clientFindFirst },
@@ -146,6 +154,23 @@ describe('XmlIngestProcessor (#53)', () => {
       archiveKey: 't1/c1/2026-12/batch-cap/archive.zip',
       container: 'ZIP',
       origin: 'SIEG',
+      quotaReserved: true,
+    });
+    expect(quotas.reserveXmlQuota).not.toHaveBeenCalled();
+  });
+
+  it('#70 — reprocessamento backoffice (quotaReserved + reprocessCount) não reserva de novo', async () => {
+    storage.getObject.mockResolvedValue(buildZipWithXml());
+    xmlBatchFindUnique.mockResolvedValue({ id: 'batch-rp', reprocessCount: 2 });
+    await runJob({
+      tenantId: 't1',
+      batchId: 'batch-rp',
+      clientId: 'c1',
+      competence: '2026-12',
+      archiveKey: 't1/c1/2026-12/batch-rp/archive.zip',
+      container: 'ZIP',
+      origin: 'UPLOAD_ZIP',
+      reprocessCount: 2,
       quotaReserved: true,
     });
     expect(quotas.reserveXmlQuota).not.toHaveBeenCalled();
@@ -221,6 +246,11 @@ describe('XmlIngestProcessor (#53)', () => {
                 errorSummary: null,
               }),
             ),
+            updateMany: xmlBatchUpdateMany,
+            findUnique: xmlBatchFindUnique.mockResolvedValue({
+              id: 'batch-cap-ok',
+              reprocessCount: 0,
+            }),
             findFirst: xmlBatchFindFirst.mockResolvedValue({
               id: 'batch-cap-ok',
               processedFiles: 2,
@@ -366,6 +396,8 @@ describe('XmlIngestProcessor (#53)', () => {
         fn({
           xmlBatch: {
             update: xmlBatchUpdate,
+            updateMany: xmlBatchUpdateMany,
+            findUnique: xmlBatchFindUnique,
             findFirst: xmlBatchFindFirst.mockResolvedValue({
               id: 'batch-1',
               processedFiles: 1,

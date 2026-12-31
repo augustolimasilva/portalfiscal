@@ -37,6 +37,8 @@ export type XmlIngestJobData = {
    * Formato legado (pré-#53). Só decide extração quando `container` está ausente.
    */
   source?: string;
+  /** Contador no início do job — se o lote for reprocessado, o worker descarta o resultado. */
+  reprocessCount?: number;
 };
 
 const CAPTURE_ORIGINS = new Set<BatchSource>([

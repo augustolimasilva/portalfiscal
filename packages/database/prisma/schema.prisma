@@ -372,6 +372,10 @@ model Tenant {
   /// limpo ao concluir/falhar; concorrentes veem marca fresca → 409.
   checkoutInProgressAt    DateTime? @map("checkout_in_progress_at")
   checkoutInProgressToken String?   @map("checkout_in_progress_token")
+  /// Suspensão manual pelo backoffice (Arquiteto #70 item 4). Hoje só MANUAL.
+  suspendedReason    String?      @map("suspended_reason")
+  suspendedAt        DateTime?    @map("suspended_at")
+  suspendedBy        String?      @map("suspended_by") @db.Uuid
   trialEndsAt        DateTime?    @map("trial_ends_at")
   createdAt          DateTime     @default(now()) @map("created_at")
   updatedAt          DateTime     @updatedAt @map("updated_at")
@@ -588,6 +592,10 @@ model XmlBatch {
   uploadedBy          String?     @map("uploaded_by") @db.Uuid
   startedAt           DateTime?   @map("started_at")
   finishedAt          DateTime?   @map("finished_at")
+  /// Heartbeat do lote (Arquiteto #70 item 9). Travado = QUEUED/PROCESSING sem update > 30 min.
+  updatedAt           DateTime    @updatedAt @map("updated_at")
+  /// Contador atômico de reprocessamento (Arquiteto #70 item 10).
+  reprocessCount      Int         @default(0) @map("reprocess_count")
   createdAt           DateTime    @default(now()) @map("created_at")
 
   tenant              Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)

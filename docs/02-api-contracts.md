@@ -274,19 +274,24 @@ Todas as rotas exigem `PlatformAuthGuard` (JWT de `platform_users` + 2FA TOTP ve
 | --- | --- | --- | --- |
 | `POST` | `/api/admin/auth/login` | Público (admin) | Autentica `platform_users` e exige etapa 2FA. |
 | `POST` | `/api/admin/auth/2fa` | `challengeToken` | Valida TOTP obrigatório e emite sessão `/admin`. |
-| `GET` | `/api/admin/dashboard` | Todos `PLATFORM_*` | MRR, escritórios ativos/trials/inadimplentes, XMLs do mês, consumo de IA e saúde das filas BullMQ. |
-| `GET` | `/api/admin/tenants` | Todos `PLATFORM_*` | Lista escritórios com plano, status Asaas, uso vs. limites. |
-| `PATCH` | `/api/admin/tenants/:id/plan` | `PLATFORM_SUPER_ADMIN` | Override manual de plano, limites ou extensão de trial/cortesia. |
+| `GET` | `/api/admin/dashboard` | Todos `PLATFORM_*` | MRR (`mrrCents` = soma de `plans.price_cents` das assinaturas `ACTIVE`; status do tenant não entra — `SUSPENDED` com `ACTIVE` conta), escritórios ativos/trials/inadimplentes, XMLs do mês, consumo de IA e saúde das filas BullMQ (sem `webhook-deliver` nesta sprint). |
+| `GET` | `/api/admin/tenants` | Todos `PLATFORM_*` | Lista escritórios com plano, status Asaas, uso vs. limites efetivos. |
+| `PATCH` | `/api/admin/tenants/:id/plan` | `PLATFORM_SUPER_ADMIN` | Override de limites, plano, trial, suspensão/reativação (incl. `CANCELED`); sem Asaas; auditado. |
+| `GET` | `/api/admin/plans` | Todos `PLATFORM_*` | Catálogo de planos (`?includeInactive=`, padrão `true`). |
+| `POST` / `PATCH` | `/api/admin/plans` / `/api/admin/plans/:id` | `PLATFORM_SUPER_ADMIN` | Cria/altera plano (sem DELETE físico). |
+| `POST` | `/api/admin/plans/:id/activate` / `deactivate` | `PLATFORM_SUPER_ADMIN` | Ativa/desativa plano (grandfathering de assinaturas existentes). |
 | `GET` | `/api/admin/establishments/processing` | `PLATFORM_SUPER_ADMIN`, `PLATFORM_SUPPORT` | **RF-24:** Monitoramento operacional por estabelecimento (CNPJ matriz/filial). |
-| `POST` | `/api/admin/batches/:id/reprocess` | `PLATFORM_SUPER_ADMIN`, `PLATFORM_SUPPORT` | Reenfileira lote com erro/travado e grava em `audit_logs`. |
-| `GET` / `POST` / `PATCH` | `/api/admin/leads` | `PLATFORM_SUPER_ADMIN`, `PLATFORM_SALES_CS` | Mini-CRM de leads da landing e validador + notas (`/api/admin/leads/:id/notes`). |
+| `GET` | `/api/admin/establishments/:clientId/errors` | `PLATFORM_SUPER_ADMIN`, `PLATFORM_SUPPORT` | Detalhe de erros de lote/captura do estabelecimento (sem XML). |
+| `POST` | `/api/admin/batches/:id/reprocess` | `PLATFORM_SUPER_ADMIN`, `PLATFORM_SUPPORT` | Reenfileira lote com erro/travado e grava `BATCH_REPROCESSED`. |
+| `GET` / `POST` / `PATCH` | `/api/admin/leads` | `PLATFORM_SUPER_ADMIN`, `PLATFORM_SALES_CS` | Mini-CRM — **Sprint 6**. |
 | `POST` | `/api/admin/impersonate/:tenantId` | `PLATFORM_SUPER_ADMIN`, `PLATFORM_SUPPORT` | Cria sessão de impersonação auditada (30 min, `READ_ONLY` padrão). |
 | `POST` | `/api/admin/impersonate/end` | `PLATFORM_SUPER_ADMIN`, `PLATFORM_SUPPORT` | Encerra impersonação antecipadamente e grava em `audit_logs`. |
-| `GET` | `/api/admin/audit-logs` | `PLATFORM_SUPER_ADMIN`, `PLATFORM_SUPPORT` | Consulta trilha imutável (nunca expõe segredos). |
+| `GET` | `/api/admin/audit-logs` | `PLATFORM_SUPER_ADMIN`, `PLATFORM_SUPPORT` | Consulta trilha imutável (sanitiza segredos; filtros `tenantId`, `actorType`, `action`, `from`, `to`). |
 
 ```typescript
 // GET /api/admin/establishments/processing
-// Query: ?tenantId=&search=&source=UPLOAD_ZIP|SIEG|QIVE|FOCUS_NFE|NUVEM_FISCAL&status=QUEUED|PROCESSING|COMPLETED|FAILED&page=1&pageSize=25
+// Query: ?tenantId=&search=&source=UPLOAD_ZIP|UPLOAD_XML|SIEG|QIVE|FOCUS_NFE|NUVEM_FISCAL|PUBLIC_API
+//        &status=QUEUED|PROCESSING|COMPLETED|PARTIAL_ERROR|FAILED&page=1&pageSize=25 (máx. 100)
 export interface AdminEstablishmentProcessingItem {
   clientId: string;
   tenantId: string;
@@ -294,7 +299,7 @@ export interface AdminEstablishmentProcessingItem {
   cnpj: string;
   razaoSocial: string;
   establishmentType: 'MATRIZ' | 'FILIAL';
-  captureSource: BatchSource;
+  captureSource: BatchSource | null; // source do último lote; null sem lote
   xmlsProcessedMonth: number;
   lastBatchId: string | null;
   lastBatchStatus: BatchStatus | null;
@@ -303,6 +308,18 @@ export interface AdminEstablishmentProcessingItem {
   aiCreditsMonth: number;
   queueErrorsCount: number;
 }
+
+// PATCH /api/admin/tenants/:id/plan — Request
+export interface AdminPatchTenantPlanRequest {
+  planCode?: string;
+  limits?: { maxClients?: number; maxXmlsMonth?: number; maxAiCredits?: number } | null;
+  trialEndsAt?: string; // ISO-8601; TRIAL, ou reativação CANCELED→TRIAL (futuro)
+  status?: 'SUSPENDED' | 'ACTIVE' | 'PAST_DUE' | 'TRIAL'; // em SUSPENDED/CANCELED, destino é calculado pela assinatura
+  reason: string; // mín. 10
+}
+// Resposta do item inclui requiresNewCheckout (sem assinatura vigente).
+// Reativação CANCELED: ACTIVE→ACTIVE, OVERDUE→PAST_DUE, demais→TRIAL; audit TENANT_REACTIVATED; sem Asaas.
+// Webhook: SUBSCRIPTION_DELETED atrasado de assinatura já CANCELED / não vigente → IGNORED/SUPERSEDED.
 
 // POST /api/admin/impersonate/:tenantId — Request
 export interface StartImpersonationRequest {

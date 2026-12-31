@@ -544,6 +544,28 @@ export class MockAsaasBillingAdapter implements AsaasBillingAdapter {
     this.unavailable = value;
   }
 
+  putSubscription(input: {
+    asaasSubId: string;
+    customerId: string;
+    planCode?: string;
+    priceCents?: number;
+    billingType?: AsaasBillingType;
+    status?: string;
+    nextDueDate?: string;
+  }): void {
+    const nextDue =
+      input.nextDueDate ??
+      new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    this.subscriptions.set(input.asaasSubId, {
+      customerId: input.customerId,
+      planCode: input.planCode ?? 'starter',
+      priceCents: input.priceCents ?? 9900,
+      billingType: input.billingType ?? 'PIX',
+      status: input.status ?? 'ACTIVE',
+      nextDueDate: nextDue,
+    });
+  }
+
   setSubscriptionStatus(asaasSubId: string, status: string): void {
     const row = this.subscriptions.get(asaasSubId);
     if (row) this.subscriptions.set(asaasSubId, { ...row, status });
