@@ -5,6 +5,7 @@ import { ErrorCodes } from '@saas-fiscal/shared';
 import AdmZip from 'adm-zip';
 import * as argon2 from 'argon2';
 import cookieParser from 'cookie-parser';
+import Redis from 'ioredis';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -71,7 +72,20 @@ describe('Sprint 5 — concorrência de cota e quotaReserved (#72)', () => {
       process.env.JWT_PLATFORM_ACCESS_SECRET ?? 'c'.repeat(64);
     process.env.JWT_PLATFORM_REFRESH_SECRET =
       process.env.JWT_PLATFORM_REFRESH_SECRET ?? 'd'.repeat(64);
-    process.env.REDIS_URL = process.env.REDIS_URL ?? 'redis://127.0.0.1:6379';
+    // db 15 dedicado a este spec (limpeza isolada; evita colisão com db 0 local).
+    const redisBase = process.env.REDIS_URL ?? 'redis://127.0.0.1:6379';
+    const redisDedicated = new URL(redisBase);
+    redisDedicated.pathname = '/15';
+    process.env.REDIS_URL = redisDedicated.toString();
+    const redisFlush = new Redis(process.env.REDIS_URL, {
+      maxRetriesPerRequest: 1,
+      enableReadyCheck: true,
+    });
+    try {
+      await redisFlush.flushdb();
+    } finally {
+      await redisFlush.quit();
+    }
 
     admin = new PrismaClient({ datasources: { db: { url: migrationUrl } } });
     await admin.$connect();
@@ -151,6 +165,17 @@ describe('Sprint 5 — concorrência de cota e quotaReserved (#72)', () => {
   afterAll(async () => {
     await app?.close();
     await admin?.$disconnect();
+    if (process.env.REDIS_URL) {
+      const redisFlush = new Redis(process.env.REDIS_URL, {
+        maxRetriesPerRequest: 1,
+        enableReadyCheck: true,
+      });
+      try {
+        await redisFlush.flushdb();
+      } finally {
+        await redisFlush.quit();
+      }
+    }
   });
 
   async function sumXmlQuota(): Promise<number> {
@@ -324,7 +349,8 @@ describe('Sprint 5 — concorrência de cota e quotaReserved (#72)', () => {
       ownerCookies,
       upload.body.batchId as string,
     );
-    expect(['COMPLETED', 'PARTIAL_ERROR', 'FAILED']).toContain(done.status);
+    // ZIP com 2 XMLs válidos + RTC mock → COMPLETED (não aceitar FAILED/PARTIAL).
+    expect(done.status).toBe('COMPLETED');
     // totalFiles preenchido pelo worker após reserva (não dobrado).
     expect(done.totalFiles).toBe(2);
     expect(await sumXmlQuota()).toBe(before + 2);
