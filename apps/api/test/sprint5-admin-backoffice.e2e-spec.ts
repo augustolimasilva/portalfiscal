@@ -14,6 +14,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { ApiExceptionFilter } from '../src/common/errors/api-exception.filter';
 import { CryptoService } from '../src/common/crypto/crypto.service';
+import { PlatformPrismaService } from '../src/common/prisma/platform-prisma.service';
+import { BATCH_STUCK_THRESHOLD_MS } from '../src/modules/admin-crm/admin-batch-reprocess';
 import {
   ASAAS_BILLING_ADAPTER,
   MockAsaasBillingAdapter,
@@ -774,6 +776,266 @@ describe('Sprint 5 Backoffice E2E (#70)', () => {
 
     await admin.billingWebhookEvent.delete({ where: { id: event.id } });
     await admin.subscription.delete({ where: { id: sub.id } });
+  });
+
+  it('webhook: PAYMENT_OVERDUE atrasado de sub antiga não rebaixa tenant reativado (caminho principal)', async () => {
+    const oldAsaasSubId = `sub_stale_overdue_main_${suffix}`;
+    const newAsaasSubId = `sub_current_overdue_main_${suffix}`;
+    asaas.putSubscription({
+      asaasSubId: oldAsaasSubId,
+      customerId: `cus_stale_overdue_main_${suffix}`,
+      status: 'ACTIVE',
+    });
+    asaas.putSubscription({
+      asaasSubId: newAsaasSubId,
+      customerId: `cus_current_overdue_main_${suffix}`,
+      status: 'ACTIVE',
+    });
+
+    const oldSub = await admin.subscription.create({
+      data: {
+        tenantId,
+        planId: planStarterId,
+        status: 'CANCELED',
+        asaasSubId: oldAsaasSubId,
+        asaasCustomerId: `cus_stale_overdue_main_${suffix}`,
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        lastEventAt: new Date('2026-11-01T00:00:00.000Z'),
+      },
+    });
+    const newSub = await admin.subscription.create({
+      data: {
+        tenantId,
+        planId: planStarterId,
+        status: 'ACTIVE',
+        asaasSubId: newAsaasSubId,
+        asaasCustomerId: `cus_current_overdue_main_${suffix}`,
+        createdAt: new Date('2026-06-01T00:00:00.000Z'),
+      },
+    });
+
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: { status: 'ACTIVE', trialEndsAt: null },
+    });
+
+    const eventId = `evt_stale_overdue_main_${suffix}`;
+    const res = await request(app.getHttpServer())
+      .post('/api/billing/asaas/webhook')
+      .set('asaas-access-token', webhookToken)
+      .send({
+        id: eventId,
+        event: 'PAYMENT_OVERDUE',
+        dateCreated: '2026-10-01 10:00:00',
+        payment: {
+          id: `pay_stale_overdue_main_${suffix}`,
+          subscription: oldAsaasSubId,
+          status: 'OVERDUE',
+        },
+      });
+    expect(res.status).toBe(200);
+
+    const row = await waitWebhookEvent(eventId);
+    expect(row?.status).toBe('IGNORED');
+    expect(row?.ignoredReason).toBe('SUPERSEDED');
+
+    const tenant = await admin.tenant.findUnique({ where: { id: tenantId } });
+    expect(tenant?.status).toBe('ACTIVE');
+
+    const latest = await admin.subscription.findUnique({
+      where: { id: newSub.id },
+    });
+    expect(latest?.status).toBe('ACTIVE');
+
+    await admin.billingWebhookEvent.deleteMany({ where: { asaasEventId: eventId } });
+    await admin.subscription.deleteMany({
+      where: { id: { in: [oldSub.id, newSub.id] } },
+    });
+  });
+
+  it('webhook: PAYMENT_OVERDUE atrasado de sub antiga no fallback não rebaixa tenant', async () => {
+    const oldAsaasSubId = `sub_stale_overdue_fb_${suffix}`;
+    const newAsaasSubId = `sub_current_overdue_fb_${suffix}`;
+
+    const oldSub = await admin.subscription.create({
+      data: {
+        tenantId,
+        planId: planStarterId,
+        status: 'CANCELED',
+        asaasSubId: oldAsaasSubId,
+        asaasCustomerId: `cus_stale_overdue_fb_${suffix}`,
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        lastEventAt: null,
+      },
+    });
+    const newSub = await admin.subscription.create({
+      data: {
+        tenantId,
+        planId: planStarterId,
+        status: 'ACTIVE',
+        asaasSubId: newAsaasSubId,
+        asaasCustomerId: `cus_current_overdue_fb_${suffix}`,
+        createdAt: new Date('2026-06-01T00:00:00.000Z'),
+      },
+    });
+
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: { status: 'ACTIVE', trialEndsAt: null },
+    });
+
+    const eventId = `evt_stale_overdue_fb_${suffix}`;
+    const event = await admin.billingWebhookEvent.create({
+      data: {
+        asaasEventId: eventId,
+        eventType: 'PAYMENT_OVERDUE',
+        asaasSubId: oldAsaasSubId,
+        asaasPaymentId: `pay_stale_overdue_fb_${suffix}`,
+        payloadJson: {
+          id: eventId,
+          event: 'PAYMENT_OVERDUE',
+          payment: {
+            id: `pay_stale_overdue_fb_${suffix}`,
+            subscription: oldAsaasSubId,
+            status: 'OVERDUE',
+          },
+        },
+        eventCreatedAt: new Date('2026-12-01T10:00:00.000Z'),
+        status: 'RECEIVED',
+        attempts: 5,
+        subscriptionId: oldSub.id,
+        tenantId,
+      },
+    });
+
+    await webhookService.processEvent(eventId);
+
+    const row = await admin.billingWebhookEvent.findUnique({
+      where: { id: event.id },
+    });
+    expect(row?.status).toBe('IGNORED');
+    expect(row?.ignoredReason).toBe('SUPERSEDED');
+
+    const tenant = await admin.tenant.findUnique({ where: { id: tenantId } });
+    expect(tenant?.status).toBe('ACTIVE');
+
+    await admin.billingWebhookEvent.delete({ where: { id: event.id } });
+    await admin.subscription.deleteMany({
+      where: { id: { in: [oldSub.id, newSub.id] } },
+    });
+  });
+
+  it('webhook: PAYMENT_OVERDUE da assinatura vigente leva tenant a PAST_DUE', async () => {
+    const asaasSubId = `sub_current_overdue_ok_${suffix}`;
+    asaas.putSubscription({
+      asaasSubId,
+      customerId: `cus_current_overdue_ok_${suffix}`,
+      status: 'ACTIVE',
+    });
+    asaas.putPayment({
+      id: `pay_current_overdue_ok_${suffix}`,
+      subscription: asaasSubId,
+      status: 'OVERDUE',
+      value: 99,
+      dueDate: '2026-12-01',
+      paymentDate: null,
+      invoiceUrl: null,
+      bankSlipUrl: null,
+      transactionReceiptUrl: null,
+    });
+
+    const sub = await admin.subscription.create({
+      data: {
+        tenantId,
+        planId: planStarterId,
+        status: 'ACTIVE',
+        asaasSubId,
+        asaasCustomerId: `cus_current_overdue_ok_${suffix}`,
+        createdAt: new Date('2026-12-01T00:00:00.000Z'),
+      },
+    });
+
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: { status: 'ACTIVE', trialEndsAt: null },
+    });
+
+    const eventId = `evt_current_overdue_ok_${suffix}`;
+    const res = await request(app.getHttpServer())
+      .post('/api/billing/asaas/webhook')
+      .set('asaas-access-token', webhookToken)
+      .send({
+        id: eventId,
+        event: 'PAYMENT_OVERDUE',
+        dateCreated: '2026-12-20 10:00:00',
+        payment: {
+          id: `pay_current_overdue_ok_${suffix}`,
+          subscription: asaasSubId,
+          status: 'OVERDUE',
+        },
+      });
+    expect(res.status).toBe(200);
+
+    const row = await waitWebhookEvent(eventId);
+    expect(row?.status).toBe('PROCESSED');
+
+    const tenant = await admin.tenant.findUnique({ where: { id: tenantId } });
+    expect(tenant?.status).toBe('PAST_DUE');
+
+    const updatedSub = await admin.subscription.findUnique({
+      where: { id: sub.id },
+    });
+    expect(updatedSub?.status).toBe('OVERDUE');
+
+    await admin.billingWebhookEvent.deleteMany({ where: { asaasEventId: eventId } });
+    await admin.subscription.delete({ where: { id: sub.id } });
+    await admin.tenant.update({
+      where: { id: tenantId },
+      data: {
+        status: 'TRIAL',
+        trialEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      },
+    });
+  });
+
+  it('CA-70.47 stuck 30:01 com SET TIME ZONE America/Recife', async () => {
+    const platform = app.get(PlatformPrismaService);
+    const archiveKey = `${tenantId}/${clientId}/2026-12/${randomUUID()}/stuck-tz.zip`;
+    const root = process.env.LOCAL_STORAGE_ROOT!;
+    const bucket = process.env.S3_BUCKET_XMLS ?? 'fiscal-xmls';
+    const full = path.join(root, bucket, archiveKey);
+    await mkdir(path.dirname(full), { recursive: true });
+    await writeFile(full, 'PK\x03\x04stuck');
+
+    const batch = await admin.xmlBatch.create({
+      data: {
+        tenantId,
+        clientId,
+        source: 'UPLOAD_ZIP',
+        status: 'PROCESSING',
+        competence: '2026-12',
+        totalFiles: 1,
+        processedFiles: 0,
+        r2ArchiveKey: archiveKey,
+        updatedAt: new Date(Date.now() - (BATCH_STUCK_THRESHOLD_MS + 1000)),
+      },
+    });
+
+    await platform.$executeRawUnsafe(`SET TIME ZONE 'America/Recife'`);
+    await admin.$executeRawUnsafe(`SET TIME ZONE 'America/Recife'`);
+
+    try {
+      const ok = await request(app.getHttpServer())
+        .post(`/api/admin/batches/${batch.id}/reprocess`)
+        .set('Cookie', cookieHeader(supportCookies))
+        .expect(200);
+      expect(ok.body.status).toBe('QUEUED');
+      expect(ok.body.reprocessCount).toBeGreaterThanOrEqual(1);
+    } finally {
+      await platform.$executeRawUnsafe(`SET TIME ZONE 'UTC'`);
+      await admin.$executeRawUnsafe(`SET TIME ZONE 'UTC'`);
+      await admin.xmlBatch.delete({ where: { id: batch.id } }).catch(() => undefined);
+    }
   });
 
   it('CA-70.11 MRR inclui SUSPENDED com assinatura ACTIVE', async () => {

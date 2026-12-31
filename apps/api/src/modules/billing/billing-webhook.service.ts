@@ -9,6 +9,10 @@ import {
   ASAAS_BILLING_ADAPTER,
   type AsaasBillingAdapter,
 } from './asaas-billing.adapter';
+import {
+  isSubscriptionBillingEvent,
+  shouldSupersedeSubscriptionBillingEvent,
+} from './billing-webhook-stale';
 
 const TREATED_EVENTS = new Set([
   'PAYMENT_CONFIRMED',
@@ -553,14 +557,19 @@ export class BillingWebhookService {
       remoteSub.status === 'INACTIVE' ||
       events.some((e) => e.eventType === 'SUBSCRIPTION_DELETED');
 
+    // Eventos de assinatura/pagamento que não é a vigente (após reativação
+    // no backoffice) ou DELETE já CANCELED: SUPERSEDED — não altera tenant.
+    const staleSubscription = !isLatestSubscription;
+
     if (remoteDeleted) {
       // CA-69.19/20: assinatura e tenant ficam CANCELED; o acesso FULL
       // continua só enquanto current_period_end estiver no futuro.
-      // Evento atrasado de assinatura já CANCELED ou que não é a vigente
-      // (ex.: após reativação no backoffice) NÃO cancela o tenant de novo.
       subscriptionStatus = 'CANCELED';
-      const alreadyCanceled = sub.status === 'CANCELED';
-      const staleDelete = alreadyCanceled || !isLatestSubscription;
+      const staleDelete = shouldSupersedeSubscriptionBillingEvent({
+        isLatestSubscription,
+        subscriptionStatus: sub.status,
+        eventType: 'SUBSCRIPTION_DELETED',
+      });
       if (
         !staleDelete &&
         sub.tenant.status !== 'SUSPENDED' &&
@@ -574,6 +583,18 @@ export class BillingWebhookService {
           }
         }
       }
+    } else if (staleSubscription) {
+      for (const ev of events) {
+        if (isSubscriptionBillingEvent(ev.eventType)) {
+          supersededEventIds.add(ev.id);
+        }
+        if (ev.eventCreatedAt) {
+          if (!lastEventAt || ev.eventCreatedAt > lastEventAt) {
+            lastEventAt = ev.eventCreatedAt;
+          }
+        }
+      }
+      // openOverdue/hasOverdue/confirmed de sub antiga NÃO rebaixam tenant.
     } else {
       let hasConfirmed = false;
       let hasOverdue = false;
@@ -622,6 +643,7 @@ export class BillingWebhookService {
 
       // CA-69.45 / Arq. 2.1: cobrança OVERDUE em aberto prevalece sobre
       // pagamento antigo confirmado — não reativa PAST_DUE.
+      // Só vale para a assinatura vigente (ramo !staleSubscription).
       if (openOverdue.length > 0) {
         for (const ev of events) {
           if (
@@ -712,9 +734,19 @@ export class BillingWebhookService {
 
     let nextSubStatus = sub.status;
     let nextTenantStatus = sub.tenant.status;
-    let supersededDelete = false;
+    const superseded = shouldSupersedeSubscriptionBillingEvent({
+      isLatestSubscription,
+      subscriptionStatus: sub.status,
+      eventType: ev.eventType,
+    });
 
-    if (ev.eventType === 'PAYMENT_OVERDUE') {
+    if (superseded) {
+      // Mantém o tenant (ex.: reativado ACTIVE/TRIAL). DELETE ainda marca a
+      // assinatura antiga como CANCELED; overdue/confirmed não alteram status.
+      if (ev.eventType === 'SUBSCRIPTION_DELETED') {
+        nextSubStatus = 'CANCELED';
+      }
+    } else if (ev.eventType === 'PAYMENT_OVERDUE') {
       nextSubStatus = 'OVERDUE';
       if (
         sub.tenant.status !== 'SUSPENDED' &&
@@ -735,12 +767,7 @@ export class BillingWebhookService {
       }
     } else if (ev.eventType === 'SUBSCRIPTION_DELETED') {
       nextSubStatus = 'CANCELED';
-      const alreadyCanceled = sub.status === 'CANCELED';
-      const staleDelete = alreadyCanceled || !isLatestSubscription;
-      if (staleDelete) {
-        // Mantém o tenant (ex.: reativado para TRIAL) e marca SUPERSEDED.
-        supersededDelete = true;
-      } else if (
+      if (
         sub.tenant.status !== 'SUSPENDED' &&
         sub.tenant.status !== 'CANCELED'
       ) {
@@ -798,10 +825,8 @@ export class BillingWebhookService {
     await tx.billingWebhookEvent.update({
       where: { id: ev.id },
       data: {
-        status: supersededDelete ? 'IGNORED' : 'PROCESSED',
-        ignoredReason: supersededDelete
-          ? 'SUPERSEDED'
-          : 'FALLBACK_EVENT_DATE',
+        status: superseded ? 'IGNORED' : 'PROCESSED',
+        ignoredReason: superseded ? 'SUPERSEDED' : 'FALLBACK_EVENT_DATE',
         processedAt: new Date(),
       },
     });

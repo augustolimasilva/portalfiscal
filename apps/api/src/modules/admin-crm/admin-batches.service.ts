@@ -83,43 +83,45 @@ export class AdminBatchesService {
       );
     }
 
+    // Claim atômico via Prisma (Date JS / UTC) — não usar NOW() nem comparar
+    // TIMESTAMP sem TZ com timestamptz da sessão (America/Recife deslocava 30min→3h30).
     const stuckCutoff = new Date(Date.now() - BATCH_STUCK_THRESHOLD_MS);
-    const claimed = await this.platformPrisma.$queryRaw<
-      Array<{
-        id: string;
-        tenant_id: string;
-        client_id: string;
-        reprocess_count: number;
-        r2_archive_key: string;
-        competence: string;
-      }>
-    >`
-      UPDATE xml_batches
-      SET
-        status = 'QUEUED',
-        finished_at = NULL,
-        error_summary = NULL,
-        updated_at = NOW(),
-        reprocess_count = reprocess_count + 1
-      WHERE id = CAST(${batchId} AS uuid)
-        AND (
-          status IN ('FAILED', 'PARTIAL_ERROR')
-          OR (
-            status IN ('QUEUED', 'PROCESSING')
-            AND updated_at < ${stuckCutoff}
-          )
-        )
-      RETURNING
-        id,
-        tenant_id,
-        client_id,
-        reprocess_count,
-        r2_archive_key,
-        competence
-    `;
+    const claimed = await this.platformPrisma.$transaction(async (tx) => {
+      const updateResult = await tx.xmlBatch.updateMany({
+        where: {
+          id: batchId,
+          OR: [
+            { status: { in: ['FAILED', 'PARTIAL_ERROR'] } },
+            {
+              AND: [
+                { status: { in: ['QUEUED', 'PROCESSING'] } },
+                { updatedAt: { lt: stuckCutoff } },
+              ],
+            },
+          ],
+        },
+        data: {
+          status: 'QUEUED',
+          finishedAt: null,
+          errorSummary: null,
+          reprocessCount: { increment: 1 },
+        },
+      });
+      if (updateResult.count === 0) return null;
+      return tx.xmlBatch.findUnique({
+        where: { id: batchId },
+        select: {
+          id: true,
+          tenantId: true,
+          clientId: true,
+          reprocessCount: true,
+          r2ArchiveKey: true,
+          competence: true,
+        },
+      });
+    });
 
-    const row = claimed[0];
-    if (!row) {
+    if (!claimed?.clientId || !claimed.r2ArchiveKey) {
       throw new ApiException(
         ErrorCodes.BATCH_NOT_REPROCESSABLE,
         'Lote não elegível para reprocessamento (concorrência ou status)',
@@ -127,20 +129,20 @@ export class AdminBatchesService {
       );
     }
 
-    const ingestSource = resolveIngestSourceFromArchiveKey(row.r2_archive_key);
+    const ingestSource = resolveIngestSourceFromArchiveKey(claimed.r2ArchiveKey);
     const container = ingestSource === 'UPLOAD_XML' ? 'XML' : 'ZIP';
-    const jobId = `reprocess-${row.id}-${row.reprocess_count}`;
+    const jobId = `reprocess-${claimed.id}-${claimed.reprocessCount}`;
     const jobData: XmlIngestJobData = {
-      tenantId: row.tenant_id,
-      batchId: row.id,
-      clientId: row.client_id,
-      competence: row.competence,
-      archiveKey: row.r2_archive_key,
+      tenantId: claimed.tenantId,
+      batchId: claimed.id,
+      clientId: claimed.clientId,
+      competence: claimed.competence,
+      archiveKey: claimed.r2ArchiveKey,
       // Formato #53: cotas/extração usam `container`; `source`/`origin` só legado/log.
       container,
       origin: batch.source,
       source: ingestSource,
-      reprocessCount: row.reprocess_count,
+      reprocessCount: claimed.reprocessCount,
       // Arquivos já contados na criação do lote — reusa `quotaReserved` da base (R3-B1).
       quotaReserved: true,
     };
@@ -169,22 +171,22 @@ export class AdminBatchesService {
       data: {
         actorType: 'PLATFORM_USER',
         actorId: user.userId,
-        tenantId: row.tenant_id,
+        tenantId: claimed.tenantId,
         action: 'BATCH_REPROCESSED',
         targetType: 'xml_batch',
-        targetId: row.id,
+        targetId: claimed.id,
         payloadJson: {
           previousStatus: batch.status,
-          reprocessCount: row.reprocess_count,
+          reprocessCount: claimed.reprocessCount,
           source: batch.source,
         },
       },
     });
 
     return {
-      batchId: row.id,
+      batchId: claimed.id,
       status: 'QUEUED' as const,
-      reprocessCount: row.reprocess_count,
+      reprocessCount: claimed.reprocessCount,
       source: batch.source,
     };
   }
