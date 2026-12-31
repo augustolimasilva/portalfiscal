@@ -194,3 +194,21 @@ export {
   type PublicCreateBatchFields,
   type PublicRiskSummaryQuery,
 } from './schemas/public-api';
+export {
+  adminAuditLogsQuerySchema,
+  adminCreatePlanRequestSchema,
+  adminEstablishmentErrorsQuerySchema,
+  adminEstablishmentsProcessingQuerySchema,
+  adminListPlansQuerySchema,
+  adminListTenantsQuerySchema,
+  adminPatchPlanRequestSchema,
+  adminPatchTenantPlanRequestSchema,
+  adminTenantStatusSchema,
+  type AdminAuditLogsQuery,
+  type AdminCreatePlanRequest,
+  type AdminEstablishmentErrorsQuery,
+  type AdminEstablishmentsProcessingQuery,
+  type AdminListTenantsQuery,
+  type AdminPatchPlanRequest,
+  type AdminPatchTenantPlanRequest,
+} from './schemas/admin';

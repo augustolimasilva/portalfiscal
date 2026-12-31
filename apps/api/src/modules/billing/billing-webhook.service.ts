@@ -402,9 +402,13 @@ export class BillingWebhookService {
       openOverdue,
     );
 
-    // SUSPENDED nunca muda por webhook
+    // SUSPENDED nunca muda por webhook (CA-70.26).
+    // CANCELED só reativa pelo backoffice (decisão Augusto 30/12).
     if (sub.tenant.status === 'SUSPENDED') {
       desired.tenantStatus = 'SUSPENDED';
+    }
+    if (sub.tenant.status === 'CANCELED') {
+      desired.tenantStatus = 'CANCELED';
     }
 
     const prev = {
@@ -533,7 +537,10 @@ export class BillingWebhookService {
       // CA-69.19/20: assinatura e tenant ficam CANCELED; o acesso FULL
       // continua só enquanto current_period_end estiver no futuro.
       subscriptionStatus = 'CANCELED';
-      if (sub.tenant.status !== 'SUSPENDED') {
+      if (
+        sub.tenant.status !== 'SUSPENDED' &&
+        sub.tenant.status !== 'CANCELED'
+      ) {
         tenantStatus = 'CANCELED';
       }
     } else {
@@ -594,12 +601,18 @@ export class BillingWebhookService {
           }
         }
         subscriptionStatus = 'OVERDUE';
-        if (sub.tenant.status !== 'SUSPENDED') {
+        if (
+          sub.tenant.status !== 'SUSPENDED' &&
+          sub.tenant.status !== 'CANCELED'
+        ) {
           tenantStatus = 'PAST_DUE';
         }
       } else if (hasConfirmed && remoteSub.status === 'ACTIVE') {
         subscriptionStatus = 'ACTIVE';
-        if (sub.tenant.status !== 'SUSPENDED') {
+        if (
+          sub.tenant.status !== 'SUSPENDED' &&
+          sub.tenant.status !== 'CANCELED'
+        ) {
           tenantStatus = 'ACTIVE';
         }
         if (sub.pendingPlanId) {
@@ -608,7 +621,10 @@ export class BillingWebhookService {
         }
       } else if (hasOverdue) {
         subscriptionStatus = 'OVERDUE';
-        if (sub.tenant.status !== 'SUSPENDED') {
+        if (
+          sub.tenant.status !== 'SUSPENDED' &&
+          sub.tenant.status !== 'CANCELED'
+        ) {
           tenantStatus = 'PAST_DUE';
         }
       } else if (remoteSub.status === 'ACTIVE') {
@@ -662,13 +678,23 @@ export class BillingWebhookService {
 
     if (ev.eventType === 'PAYMENT_OVERDUE') {
       nextSubStatus = 'OVERDUE';
-      if (sub.tenant.status !== 'SUSPENDED') nextTenantStatus = 'PAST_DUE';
+      if (
+        sub.tenant.status !== 'SUSPENDED' &&
+        sub.tenant.status !== 'CANCELED'
+      ) {
+        nextTenantStatus = 'PAST_DUE';
+      }
     } else if (
       ev.eventType === 'PAYMENT_CONFIRMED' ||
       ev.eventType === 'PAYMENT_RECEIVED'
     ) {
       nextSubStatus = 'ACTIVE';
-      if (sub.tenant.status !== 'SUSPENDED') nextTenantStatus = 'ACTIVE';
+      if (
+        sub.tenant.status !== 'SUSPENDED' &&
+        sub.tenant.status !== 'CANCELED'
+      ) {
+        nextTenantStatus = 'ACTIVE';
+      }
     } else if (ev.eventType === 'SUBSCRIPTION_DELETED') {
       nextSubStatus = 'CANCELED';
       if (sub.tenant.status !== 'SUSPENDED') {

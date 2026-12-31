@@ -45,8 +45,15 @@ export class XmlIngestProcessor extends WorkerHost {
   }
 
   async process(job: Job<XmlIngestJobData>): Promise<void> {
-    const { tenantId, batchId, clientId, competence, archiveKey, captureJobId } =
-      job.data;
+    const {
+      tenantId,
+      batchId,
+      clientId,
+      competence,
+      archiveKey,
+      captureJobId,
+      reprocessCount,
+    } = job.data;
 
     let extraction;
     try {
@@ -72,13 +79,31 @@ export class XmlIngestProcessor extends WorkerHost {
       `xml-ingest start batchId=${batchId} container=${extraction.container} origin=${extraction.originForLog ?? 'n/a'}`,
     );
 
-    await this.prisma.withTenant(tenantId, async (tx) => {
-      // Nunca inclui `source` — origem legível permanece em xml_batches.source.
-      await tx.xmlBatch.update({
-        where: { id: batchId },
-        data: { status: 'PROCESSING', startedAt: new Date() },
-      });
-    });
+    const expectedReprocessCount = await this.prisma.withTenant(
+      tenantId,
+      async (tx) => {
+        const current = await tx.xmlBatch.findUnique({
+          where: { id: batchId },
+          select: { reprocessCount: true },
+        });
+        // Nunca inclui `source` — origem legível permanece em xml_batches.source.
+        await tx.xmlBatch.update({
+          where: { id: batchId },
+          data: { status: 'PROCESSING', startedAt: new Date() },
+        });
+        return current?.reprocessCount ?? 0;
+      },
+    );
+
+    if (
+      reprocessCount != null &&
+      reprocessCount !== expectedReprocessCount
+    ) {
+      this.logger.warn(
+        `Ignorando job obsoleto batch=${batchId} expected=${expectedReprocessCount} job=${reprocessCount}`,
+      );
+      return;
+    }
 
     const archive = await this.storage.getObject(archiveKey);
     let files: ExtractedXml[];
@@ -98,7 +123,17 @@ export class XmlIngestProcessor extends WorkerHost {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      await this.markBatchFailed(tenantId, batchId, message, captureJobId);
+      await this.finishIfSameReprocess(tenantId, batchId, expectedReprocessCount, {
+        status: 'FAILED',
+        errorSummary: message,
+        finishedAt: new Date(),
+      });
+      await this.syncLinkedCaptureJob(
+        tenantId,
+        captureJobId,
+        'FAILED',
+        message,
+      );
       await this.progress.publish({
         batchId,
         status: 'FAILED',
@@ -111,7 +146,7 @@ export class XmlIngestProcessor extends WorkerHost {
     }
 
     // ZIP upload: reserva cota após extração. XML unitário já reservou 1 no upload.
-    // Captura (SIEG/Qive/…): cota já reservada na criação do lote — não reservar de novo (R3-B1).
+    // Captura / reprocessamento backoffice: `quotaReserved` (R3-B1 / #70) — não reservar de novo.
     if (
       extraction.container !== 'XML' &&
       !xmlIngestQuotaAlreadyReserved(job.data)
@@ -133,17 +168,17 @@ export class XmlIngestProcessor extends WorkerHost {
           : error instanceof Error
             ? error.message
             : String(error);
-        await this.prisma.withTenant(tenantId, async (tx) => {
-          await tx.xmlBatch.update({
-            where: { id: batchId },
-            data: {
-              status: 'FAILED',
-              errorSummary,
-              totalFiles: 0,
-              finishedAt: new Date(),
-            },
-          });
-        });
+        await this.finishIfSameReprocess(
+          tenantId,
+          batchId,
+          expectedReprocessCount,
+          {
+            status: 'FAILED',
+            errorSummary,
+            totalFiles: 0,
+            finishedAt: new Date(),
+          },
+        );
         await this.syncLinkedCaptureJob(
           tenantId,
           captureJobId,
@@ -235,16 +270,16 @@ export class XmlIngestProcessor extends WorkerHost {
     // Status intermediário: rtc-audit conclui o lote (ou dedupe já auditado).
     if (failed === files.length) {
       const errorSummary = errors.slice(0, 20).join('\n');
-      await this.prisma.withTenant(tenantId, async (tx) => {
-        await tx.xmlBatch.update({
-          where: { id: batchId },
-          data: {
-            status: 'FAILED',
-            finishedAt: new Date(),
-            errorSummary,
-          },
-        });
-      });
+      await this.finishIfSameReprocess(
+        tenantId,
+        batchId,
+        expectedReprocessCount,
+        {
+          status: 'FAILED',
+          errorSummary,
+          finishedAt: new Date(),
+        },
+      );
       await this.syncLinkedCaptureJob(
         tenantId,
         captureJobId,
@@ -551,6 +586,39 @@ export class XmlIngestProcessor extends WorkerHost {
       totalFiles: snapshot.totalFiles,
       failedFiles: snapshot.failedFiles,
       percent: 100,
+    });
+  }
+
+  /** Descarta escrita se o lote foi reprocessado enquanto o job rodava. */
+  private async finishIfSameReprocess(
+    tenantId: string,
+    batchId: string,
+    expectedReprocessCount: number,
+    data: {
+      status: 'FAILED' | 'PARTIAL_ERROR' | 'COMPLETED';
+      errorSummary?: string;
+      totalFiles?: number;
+      finishedAt: Date;
+    },
+  ): Promise<boolean> {
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const result = await tx.xmlBatch.updateMany({
+        where: {
+          id: batchId,
+          reprocessCount: expectedReprocessCount,
+        },
+        data: {
+          status: data.status,
+          ...(data.errorSummary !== undefined
+            ? { errorSummary: data.errorSummary }
+            : {}),
+          ...(data.totalFiles !== undefined
+            ? { totalFiles: data.totalFiles }
+            : {}),
+          finishedAt: data.finishedAt,
+        },
+      });
+      return result.count > 0;
     });
   }
 }

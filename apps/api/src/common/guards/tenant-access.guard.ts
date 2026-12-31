@@ -88,6 +88,20 @@ export class TenantAccessGuard implements CanActivate {
     }
 
     if (access === 'BLOCKED') {
+      // Arquiteto #70 item 5: sessão impersonada lê portal de tenant suspenso/cancelado.
+      if (user.impersonationId) {
+        const isRead = method === 'GET' || method === 'HEAD';
+        if (isRead) {
+          return true;
+        }
+        // DIAGNOSTIC_RETRY já liberado pelo TenantAuthGuard para retry de captura;
+        // escritas de negócio continuam bloqueadas aqui.
+        throw new ApiException(
+          ErrorCodes.TENANT_ACCESS_DENIED,
+          'Este escritório está suspenso ou cancelado',
+          403,
+        );
+      }
       if (
         user.role === 'TENANT_OWNER' &&
         isOwnerBlockedExceptionPath(method, path)

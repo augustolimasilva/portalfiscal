@@ -15,6 +15,7 @@ import { ApiExceptionFilter } from './common/errors/api-exception.filter';
 import { HealthController } from './common/health.controller';
 import { HTTP_LOG_REDACT_PATHS } from './common/logging/http-log-redact-paths';
 import { PrismaModule } from './common/prisma/prisma.module';
+import { AdminCrmModule } from './modules/admin-crm/admin-crm.module';
 import { AiCopilotModule } from './modules/ai-copilot/ai-copilot.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuditLogModule } from './modules/audit-log/audit-log.module';
@@ -85,6 +86,7 @@ import { TenantsModule } from './modules/tenants/tenants.module';
     TenantsModule,
     ClientsModule,
     ImpersonationModule,
+    AdminCrmModule,
     PricingModule,
     SimplesSimModule,
     ReconciliationsModule,
