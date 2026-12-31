@@ -17,9 +17,9 @@ import { apiKeysApi, type ApiKeyRow } from '@/lib/api/api-keys';
 import { queryKeys } from '@/lib/api/query-keys';
 import { isApiError, type AuthMeResponse } from '@/lib/api/types';
 import {
-  API_KEYS_BLOCKED_MESSAGE,
   API_KEYS_CREATE_BLOCKED_MESSAGE,
   IMPERSONATION_BILLING_MESSAGE,
+  apiKeysBlockedMessage,
 } from '@/lib/billing-ui';
 import { formatIsoDateTime } from '@/lib/format';
 
@@ -118,7 +118,7 @@ export function ApiKeysView({ me }: ApiKeysViewProps) {
           className="space-y-4 rounded-xl border border-amber bg-[color:var(--amber-soft)] p-4"
         >
           <p className="text-sm leading-relaxed text-text">
-            {API_KEYS_BLOCKED_MESSAGE}
+            {apiKeysBlockedMessage(me.tenant.status)}
           </p>
           <Link
             href="/app/plano"

@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { tenantAuthApi } from '@/lib/api/auth';
 import type { AuthMeResponse } from '@/lib/api/types';
 import { navItemsForRole } from '@/lib/auth/nav';
+import { tenantRoleLabel } from '@/lib/labels-ui';
 
 type AppShellProps = {
   me: AuthMeResponse;
@@ -117,7 +118,9 @@ export function AppShell({ me, children }: AppShellProps) {
                 <p className="truncate text-sm font-semibold text-text">
                   {me.tenant.name}
                 </p>
-                <p className="truncate text-xs text-text3">{me.user.role}</p>
+                <p className="truncate text-xs text-text3">
+                  {tenantRoleLabel(me.user.role)}
+                </p>
               </div>
               <p className="hidden text-sm text-text2 desktop:block">
                 Plano {me.tenant.planCode} · {me.quotas.clientsUsed}/

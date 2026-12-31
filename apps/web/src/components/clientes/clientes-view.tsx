@@ -227,7 +227,10 @@ export function ClientesView({
                     </p>
                     <p className="mt-1 font-mono text-sm tabular-nums text-text">
                       {batch.processedFiles}/{batch.totalFiles} ·{' '}
-                      {batch.failedFiles} falhas · {batch.percent}%
+                      {batch.failedFiles} falhas
+                      {batch.status === 'FAILED'
+                        ? ''
+                        : ` · ${batch.percent}%`}
                     </p>
                   </li>
                 ))}

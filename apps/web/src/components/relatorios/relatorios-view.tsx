@@ -1,15 +1,11 @@
 'use client';
 
-import {
-  CRC_DISCLAIMER,
-  type ReportTypeName,
-} from '@saas-fiscal/shared';
+import { type ReportTypeName } from '@saas-fiscal/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
 import { AuthErrorBanner } from '@/components/auth/auth-error';
 import { CompetenceSelector } from '@/components/fiscal/competence-selector';
-import { CrcDisclaimerBlock } from '@/components/fiscal/crc-disclaimer-block';
 import { EmptyBlock, LoadingBlock } from '@/components/fiscal/loading-block';
 import { ReadOnlyNotice } from '@/components/fiscal/read-only-notice';
 import {
@@ -69,9 +65,9 @@ function typeLabel(type: ReportTypeName): string {
 }
 
 function sourceIdLabel(type: ReportTypeName): string {
-  if (type === 'APURACAO_ASSISTIDA_PDF') return 'ID do batimento (reconciliationId)';
-  if (type === 'SIMPLES_VS_REGULAR_PDF') return 'ID da simulação Simples';
-  return 'ID da simulação de Precificação';
+  if (type === 'APURACAO_ASSISTIDA_PDF') return 'Identificador do batimento';
+  if (type === 'SIMPLES_VS_REGULAR_PDF') return 'Identificador da simulação Simples';
+  return 'Identificador da simulação de Precificação';
 }
 
 export function RelatoriosView({
@@ -321,13 +317,9 @@ export function RelatoriosView({
           </ul>
         ) : null}
 
-        <p className="font-mono text-xs text-text3">
-          fiscalRuleVersionId · {preview.fiscalRuleVersionId}
+        <p className="text-xs text-text3">
+          Versão das regras fiscais: {preview.fiscalRuleVersionId}
         </p>
-
-        <CrcDisclaimerBlock
-          disclaimer={preview.meta.disclaimer || CRC_DISCLAIMER}
-        />
       </div>
     </div>
   ) : effectiveReportId ? (
@@ -354,8 +346,7 @@ export function RelatoriosView({
             Central de Relatórios
           </h1>
           <p className="mt-1 text-sm text-text2">
-            Prévia interativa white-label, download e envio com confirmação
-            humana.
+            Prévia interativa, baixar e envio com confirmação humana.
           </p>
         </div>
         <CompetenceSelector value={competence} onChange={setCompetence} />
@@ -448,7 +439,7 @@ export function RelatoriosView({
                 type="text"
                 value={sourceId}
                 onChange={(event) => setSourceId(event.target.value)}
-                placeholder="UUID"
+                placeholder="Cole o identificador do relatório de origem"
                 data-testid="relatorios-source-id"
                 className="mt-1 min-h-touch w-full rounded-md border border-border2 bg-surface3 px-3 font-mono text-sm text-text"
               />
@@ -522,8 +513,7 @@ export function RelatoriosView({
                         {queued ? '…' : ''}
                       </span>
                       <span className="font-mono text-xs tabular-nums text-text3">
-                        {formatIsoDateTime(row.createdAt)} · gerado por{' '}
-                        {row.generatedBy.slice(0, 8)}…
+                        {formatIsoDateTime(row.createdAt)}
                       </span>
                     </button>
                     <div className="mt-2 flex flex-wrap gap-2 px-1">
@@ -534,7 +524,7 @@ export function RelatoriosView({
                         data-testid={`report-download-${row.id}`}
                         onClick={() => downloadMutation.mutate(row.id)}
                       >
-                        Download
+                        Baixar
                       </Button>
                       {!writeLocked ? (
                         <>
@@ -572,9 +562,6 @@ export function RelatoriosView({
               })}
             </ul>
           )}
-          <CrcDisclaimerBlock
-            disclaimer={reportsQuery.data?.meta.disclaimer ?? CRC_DISCLAIMER}
-          />
         </section>
 
         <aside

@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { platformAuthApi } from '@/lib/api/auth';
 import type { PlatformMeResponse } from '@/lib/api/types';
 import { adminNavForRole } from '@/lib/admin-nav';
+import { platformRoleLabel } from '@/lib/labels-ui';
 
 type AdminShellProps = {
   me: PlatformMeResponse;
@@ -91,7 +92,9 @@ export function AdminShell({ me, children }: AdminShellProps) {
               <p className="truncate text-sm font-semibold text-text">
                 {me.user.name}
               </p>
-              <p className="truncate text-xs text-text3">{me.user.role}</p>
+              <p className="truncate text-xs text-text3">
+                {platformRoleLabel(me.user.role)}
+              </p>
             </div>
           </div>
           <NavLinks />

@@ -30,11 +30,11 @@ export function isInPareto80Band(row: {
 export function semaphoreLabel(semaphore: Semaphore): string {
   switch (semaphore) {
     case 'RED':
-      return 'Crítico';
+      return 'Alto';
     case 'AMBER':
-      return 'Atenção';
+      return 'Médio';
     case 'GREEN':
-      return 'Conforme';
+      return 'Baixo';
     default: {
       const _exhaustive: never = semaphore;
       return _exhaustive;

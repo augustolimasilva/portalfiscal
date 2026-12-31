@@ -21,29 +21,28 @@ const CAPTURE_PROVIDERS: Array<{
     value: 'SIEG',
     label: 'SIEG',
     fields: [
-      { key: 'jwt', label: 'JWT / Bearer', type: 'password' },
-      { key: 'apiKey', label: 'API Key', type: 'password' },
+      { key: 'apiKey', label: 'Chave de integração', type: 'password' },
     ],
   },
   {
     value: 'QIVE',
     label: 'Qive',
     fields: [
-      { key: 'apiId', label: 'API ID', type: 'text' },
-      { key: 'apiKey', label: 'API Key', type: 'password' },
+      { key: 'apiId', label: 'Identificador', type: 'text' },
+      { key: 'apiKey', label: 'Chave de integração', type: 'password' },
     ],
   },
   {
     value: 'FOCUS_NFE',
     label: 'Focus NFe',
-    fields: [{ key: 'token', label: 'Token', type: 'password' }],
+    fields: [{ key: 'token', label: 'Chave de integração', type: 'password' }],
   },
   {
     value: 'NUVEM_FISCAL',
     label: 'Nuvem Fiscal',
     fields: [
-      { key: 'clientId', label: 'Client ID', type: 'text' },
-      { key: 'clientSecret', label: 'Client Secret', type: 'password' },
+      { key: 'clientId', label: 'Identificador do cliente', type: 'text' },
+      { key: 'clientSecret', label: 'Chave de integração', type: 'password' },
     ],
   },
 ];

@@ -224,7 +224,7 @@ export function ParetoView({
           tone="amber"
         />
         <KpiCard
-          label="RED / AMBER / GREEN"
+          label="Alto / Médio / Baixo"
           value={`${semaphoreCounts.RED} / ${semaphoreCounts.AMBER} / ${semaphoreCounts.GREEN}`}
         />
       </section>

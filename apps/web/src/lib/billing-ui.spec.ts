@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  apiKeysBlockedMessage,
   invoiceStatusLabel,
   quotaLevel,
   quotaMessage,
@@ -18,6 +19,12 @@ describe('billing-ui labels', () => {
     expect(subscriptionStatusLabel('OVERDUE')).toBe('Pagamento em atraso');
     expect(invoiceStatusLabel('RECEIVED')).toBe('Pago');
     expect(invoiceStatusLabel('WEIRD')).toBe('Situação não informada');
+  });
+
+  it('distingue mensagem BLOCKED cancelada vs suspensa', () => {
+    expect(apiKeysBlockedMessage('CANCELED')).toMatch(/cancelada/);
+    expect(apiKeysBlockedMessage('SUSPENDED')).toMatch(/suspensa/);
+    expect(apiKeysBlockedMessage('ACTIVE')).toMatch(/suspensa/);
   });
 
   it('calcula níveis de cota 79/80/100/acima', () => {

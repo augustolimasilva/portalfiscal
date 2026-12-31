@@ -257,6 +257,18 @@ export const CHECKOUT_IN_PROGRESS_MESSAGE =
 export const API_KEYS_BLOCKED_MESSAGE =
   'Integrações indisponíveis enquanto a conta estiver suspensa. Regularize o plano para voltar a usar.';
 
+export const API_KEYS_BLOCKED_CANCELED_MESSAGE =
+  'Integrações indisponíveis enquanto a conta estiver cancelada. Regularize o plano para voltar a usar.';
+
+export function apiKeysBlockedMessage(
+  tenantStatus: string | null | undefined,
+): string {
+  if (tenantStatus === 'CANCELED') {
+    return API_KEYS_BLOCKED_CANCELED_MESSAGE;
+  }
+  return API_KEYS_BLOCKED_MESSAGE;
+}
+
 /** Criação bloqueada em READ_ONLY (PAST_DUE / trial expirado). */
 export const API_KEYS_CREATE_BLOCKED_MESSAGE =
   'A criação de novas chaves fica indisponível enquanto o escritório estiver com pagamento em atraso ou teste encerrado. A revogação de chaves existentes continua liberada.';

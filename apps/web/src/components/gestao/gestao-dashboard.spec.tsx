@@ -139,9 +139,9 @@ describe('GestaoDashboard (#21)', () => {
     });
 
     expect(screen.getByText(/48\.250,90/)).toBeInTheDocument();
-    expect(screen.getByText('Clientes RED')).toBeInTheDocument();
-    expect(screen.getByText('Clientes AMBER')).toBeInTheDocument();
-    expect(screen.getByText('Clientes GREEN')).toBeInTheDocument();
+    expect(screen.getByText('Clientes em alto risco')).toBeInTheDocument();
+    expect(screen.getByText('Clientes em médio risco')).toBeInTheDocument();
+    expect(screen.getByText('Clientes em baixo risco')).toBeInTheDocument();
 
     const clientes = screen.getByRole('link', { name: /Ir para Clientes/i });
     const prioridades = screen.getByRole('link', {

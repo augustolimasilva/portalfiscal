@@ -256,4 +256,23 @@ describe('ApiKeysView', () => {
     expect(listKeys).not.toHaveBeenCalled();
     expect(screen.queryByRole('alert')).toBeNull();
   });
+
+  it('BLOCKED com CANCELED usa mensagem de conta cancelada', () => {
+    renderKeys({
+      ...me,
+      tenant: {
+        ...me.tenant,
+        status: 'CANCELED',
+        accessLevel: 'BLOCKED',
+      },
+    });
+
+    expect(screen.getByTestId('api-keys-blocked')).toBeTruthy();
+    expect(
+      screen.getByText(
+        /Integrações indisponíveis enquanto a conta estiver cancelada/,
+      ),
+    ).toBeTruthy();
+    expect(listKeys).not.toHaveBeenCalled();
+  });
 });

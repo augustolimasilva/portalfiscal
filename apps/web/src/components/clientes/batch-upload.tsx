@@ -133,7 +133,7 @@ export function BatchUpload({
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold uppercase tracking-wide text-text2">
-            Upload de lote
+            Envio de lote
           </h2>
           <p className="mt-1 text-xs text-text3">
             Aceita arquivos .xml ou .zip (até 5.000 XMLs). O progresso atualiza

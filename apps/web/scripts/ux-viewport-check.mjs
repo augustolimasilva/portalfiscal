@@ -39,7 +39,28 @@ const viewports = [
 ];
 
 const publicPaths = ['/cadastro', '/login', '/admin-login'];
-const appPaths = ['/app/plano', '/app/clientes', '/app/gestao', '/app/api-webhooks'];
+const appPaths = [
+  '/app/plano',
+  '/app/clientes',
+  '/app/gestao',
+  '/app/api-webhooks',
+  '/app/apuracao',
+  '/app/relatorios',
+  '/app/prioridades',
+];
+
+const FORBIDDEN_UI = [
+  'TENANT_OWNER',
+  'JWT / Bearer',
+  'UPLOAD DE LOTE',
+  'Upload de lote',
+  'white-label',
+  'reconciliationId',
+  'RED / AMBER / GREEN',
+  'Choose File',
+  'No file chosen',
+  'placeholder="UUID"',
+];
 
 function parseAlpha(bg) {
   const m = /^rgba?\(([^)]+)\)$/.exec(bg.trim());
@@ -117,6 +138,84 @@ async function main() {
           if (height < 40) {
             failures += 1;
             console.error('TOUCH_TARGET', touch);
+          }
+        }
+
+        const bodyText = await page.locator('body').innerText();
+        for (const needle of FORBIDDEN_UI) {
+          if (bodyText.includes(needle)) {
+            failures += 1;
+            console.error('JARGON', { theme, viewport: vp.name, path, needle });
+            results.push({
+              check: 'jargon',
+              theme,
+              viewport: vp.name,
+              path,
+              needle,
+            });
+          }
+        }
+
+        if (path.startsWith('/app') && (vp.name === '360' || vp.name === '768')) {
+          const roleText = await page.evaluate(() => {
+            const header = document.querySelector('header');
+            return header?.innerText ?? '';
+          });
+          if (roleText.includes('TENANT_OWNER')) {
+            failures += 1;
+            console.error('ROLE_RAW', { theme, viewport: vp.name, path });
+          }
+          results.push({
+            check: 'header-role',
+            theme,
+            viewport: vp.name,
+            path,
+            hasDono: roleText.includes('Dono'),
+            rawOwner: roleText.includes('TENANT_OWNER'),
+          });
+        }
+
+        if (path === '/app/apuracao' || path === '/app/relatorios') {
+          const crcCount = await page.evaluate(() => {
+            const text = document.body.innerText;
+            const needle =
+              'Ferramenta auxiliar de apoio à gestão fiscal baseada nas tabelas públicas';
+            let count = 0;
+            let from = 0;
+            while (from < text.length) {
+              const idx = text.indexOf(needle, from);
+              if (idx === -1) break;
+              count += 1;
+              from = idx + needle.length;
+            }
+            return count;
+          });
+          results.push({
+            check: 'crc-count',
+            theme,
+            viewport: vp.name,
+            path,
+            crcCount,
+          });
+          if (crcCount !== 1) {
+            failures += 1;
+            console.error('CRC_DUP', { theme, viewport: vp.name, path, crcCount });
+          }
+        }
+
+        if (path === '/app/apuracao') {
+          const choose = page.getByRole('button', { name: 'Escolher arquivo' });
+          const box = await choose.boundingBox();
+          const height = box?.height ?? 0;
+          results.push({
+            check: 'touch-escolher-arquivo',
+            theme,
+            viewport: vp.name,
+            height,
+          });
+          if (height < 40) {
+            failures += 1;
+            console.error('TOUCH_TARGET_APURACAO', { theme, viewport: vp.name, height });
           }
         }
       }
