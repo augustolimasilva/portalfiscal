@@ -658,6 +658,8 @@ describe('Sprint 5 — API Pública v1 e API Keys E2E (#67)', () => {
       .send({ xmlUtf8: hugeXml, clientCnpj });
     expect(res.status).toBe(413);
     expect(res.body.code).toBe(ErrorCodes.BATCH_TOO_LARGE);
+    expect(String(res.body.message)).toMatch(/10 MiB/i);
+    expect(String(res.body.message)).not.toMatch(/14 MB/i);
   });
 
   it('QA E2E — page=0 devolve mensagem em português', async () => {
@@ -745,9 +747,67 @@ describe('Sprint 5 — API Pública v1 e API Keys E2E (#67)', () => {
       .send('{');
     expect(res.status).toBe(400);
     expect(res.body.code).toBe(ErrorCodes.VALIDATION_FAILED);
-    expect(String(res.body.message)).toMatch(/JSON inválido/i);
+    expect(res.body.message).toBe('JSON inválido no corpo da requisição');
     expect(res.body.correlationId).toBeTruthy();
     expect(res.body.correlationId).not.toBe('unknown');
+  });
+
+  it('QA E2E — JSON {"xmlUtf8": e abc → 400 PT (entity.parse.failed)', async () => {
+    const truncated = await request(app.getHttpServer())
+      .post('/api/v1/audits/xml')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', 'bad-json-xmlUtf8')
+      .set('Content-Type', 'application/json')
+      .send('{"xmlUtf8":');
+    expect(truncated.status).toBe(400);
+    expect(truncated.body.code).toBe(ErrorCodes.VALIDATION_FAILED);
+    expect(truncated.body.message).toBe('JSON inválido no corpo da requisição');
+    expect(truncated.body.correlationId).toBeTruthy();
+    expect(truncated.body.correlationId).not.toBe('unknown');
+
+    const plain = await request(app.getHttpServer())
+      .post('/api/v1/audits/xml')
+      .set('X-API-Key', apiKeyRaw)
+      .set('Idempotency-Key', 'bad-json-abc')
+      .set('Content-Type', 'application/json')
+      .send('abc');
+    expect(plain.status).toBe(400);
+    expect(plain.body.code).toBe(ErrorCodes.VALIDATION_FAILED);
+    expect(plain.body.message).toBe('JSON inválido no corpo da requisição');
+    expect(plain.body.correlationId).toBeTruthy();
+    expect(plain.body.correlationId).not.toBe('unknown');
+  });
+
+  it('QA E2E — corpo JSON > 14 MB → 413 mensagem própria', async () => {
+    const huge = `{"name":"${'x'.repeat(15 * 1024 * 1024)}"}`;
+    const res = await request(app.getHttpServer())
+      .post('/api/api-keys')
+      .set('Cookie', cookieHeader(ownerCookies))
+      .set('Content-Type', 'application/json')
+      .send(huge);
+    expect(res.status).toBe(413);
+    expect(res.body.code).toBe(ErrorCodes.BATCH_TOO_LARGE);
+    expect(res.body.message).toBe(
+      'Corpo da requisição excede o limite de 14 MB',
+    );
+    expect(res.body.correlationId).toBeTruthy();
+    expect(res.body.correlationId).not.toBe('unknown');
+  });
+
+  it('QA E2E — rota inexistente → 404 NOT_FOUND em português', async () => {
+    const res = await request(app.getHttpServer()).get('/api/inexistente');
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe(ErrorCodes.NOT_FOUND);
+    expect(res.body.message).toBe('Rota não encontrada.');
+    expect(res.body.correlationId).toBeTruthy();
+    expect(res.body.correlationId).not.toBe('unknown');
+
+    const withJson = await request(app.getHttpServer()).get(
+      '/api/qualquer-json',
+    );
+    expect(withJson.status).toBe(404);
+    expect(withJson.body.code).toBe(ErrorCodes.NOT_FOUND);
+    expect(withJson.body.message).toBe('Rota não encontrada.');
   });
 
   it('QA O1 — classify com créditos esgotados não cria PENDING_AI órfã', async () => {

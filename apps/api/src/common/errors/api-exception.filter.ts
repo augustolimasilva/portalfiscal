@@ -5,6 +5,7 @@ import {
   HttpException,
   HttpStatus,
   Logger,
+  NotFoundException,
   PayloadTooLargeException,
 } from '@nestjs/common';
 import { createErrorEnvelope, ErrorCodes } from '@saas-fiscal/shared';
@@ -15,6 +16,13 @@ import { ZodError } from 'zod';
 import type { RequestWithCorrelation } from '../correlation-id.middleware';
 import { translateZodIssueMessage } from '../validation/zod-pt';
 import { ApiException } from './api.exception';
+
+const BODY_PARSER_JSON_INVALID_MESSAGE =
+  'JSON inválido no corpo da requisição';
+const BODY_PARSER_TOO_LARGE_MESSAGE =
+  'Corpo da requisição excede o limite de 14 MB';
+const FILE_TOO_LARGE_MESSAGE = 'Arquivo ou XML excede o limite de 10 MiB';
+const ROUTE_NOT_FOUND_MESSAGE = 'Rota não encontrada.';
 
 @Catch()
 export class ApiExceptionFilter implements ExceptionFilter {
@@ -40,6 +48,8 @@ export class ApiExceptionFilter implements ExceptionFilter {
     let message = 'Erro interno do servidor';
     let details: unknown;
 
+    const bodyParserType = findBodyParserType(exception);
+
     if (exception instanceof ApiException) {
       status = exception.getStatus();
       code = exception.code;
@@ -63,33 +73,42 @@ export class ApiExceptionFilter implements ExceptionFilter {
           message: translateZodIssueMessage(issue.message),
         })),
       };
-    } else if (isPayloadTooLarge(exception)) {
-      status = HttpStatus.PAYLOAD_TOO_LARGE;
-      code = ErrorCodes.BATCH_TOO_LARGE;
-      message = 'Arquivo ou XML excede o limite de 10 MiB';
-    } else if (isBodyParserJsonError(exception)) {
+    } else if (bodyParserType === 'entity.parse.failed') {
       status = HttpStatus.BAD_REQUEST;
       code = ErrorCodes.VALIDATION_FAILED;
-      message = 'JSON inválido no corpo da requisição';
+      message = BODY_PARSER_JSON_INVALID_MESSAGE;
       this.logger.warn(
         { err: exception, correlationId },
-        'JSON inválido no corpo da requisição',
+        BODY_PARSER_JSON_INVALID_MESSAGE,
       );
+    } else if (bodyParserType === 'entity.too.large') {
+      status = HttpStatus.PAYLOAD_TOO_LARGE;
+      code = ErrorCodes.BATCH_TOO_LARGE;
+      message = BODY_PARSER_TOO_LARGE_MESSAGE;
+      this.logger.warn(
+        { err: exception, correlationId },
+        BODY_PARSER_TOO_LARGE_MESSAGE,
+      );
+    } else if (isFilePayloadTooLarge(exception)) {
+      status = HttpStatus.PAYLOAD_TOO_LARGE;
+      code = ErrorCodes.BATCH_TOO_LARGE;
+      message = FILE_TOO_LARGE_MESSAGE;
+    } else if (isNestRouteNotFound(exception)) {
+      status = HttpStatus.NOT_FOUND;
+      code = ErrorCodes.NOT_FOUND;
+      message = ROUTE_NOT_FOUND_MESSAGE;
     } else if (exception instanceof HttpException) {
       status = exception.getStatus();
       const body = exception.getResponse();
       if (typeof body === 'string') {
         if (status === HttpStatus.PAYLOAD_TOO_LARGE) {
           code = ErrorCodes.BATCH_TOO_LARGE;
-          message = 'Arquivo ou XML excede o limite de 10 MiB';
-        } else if (isBodyParserJsonParseMessage(body, status)) {
-          code = ErrorCodes.VALIDATION_FAILED;
-          message = 'JSON inválido no corpo da requisição';
-          status = HttpStatus.BAD_REQUEST;
-          this.logger.warn(
-            { err: exception, correlationId },
-            'JSON inválido no corpo da requisição',
-          );
+          message = FILE_TOO_LARGE_MESSAGE;
+        } else if (status === HttpStatus.NOT_FOUND) {
+          code = ErrorCodes.NOT_FOUND;
+          message = isNestCannotRouteMessage(body)
+            ? ROUTE_NOT_FOUND_MESSAGE
+            : body;
         } else {
           message = body;
           code =
@@ -120,18 +139,18 @@ export class ApiExceptionFilter implements ExceptionFilter {
         ) {
           status = HttpStatus.PAYLOAD_TOO_LARGE;
           code = ErrorCodes.BATCH_TOO_LARGE;
-          message = 'Arquivo ou XML excede o limite de 10 MiB';
-        } else if (isBodyParserJsonParseMessage(rawMessage, status)) {
-          status = HttpStatus.BAD_REQUEST;
-          code = ErrorCodes.VALIDATION_FAILED;
-          message = 'JSON inválido no corpo da requisição';
-          this.logger.warn(
-            { err: exception, correlationId },
-            'JSON inválido no corpo da requisição',
-          );
+          message = FILE_TOO_LARGE_MESSAGE;
+        } else if (
+          status === HttpStatus.NOT_FOUND &&
+          isNestCannotRouteMessage(rawMessage)
+        ) {
+          code = ErrorCodes.NOT_FOUND;
+          message = ROUTE_NOT_FOUND_MESSAGE;
         } else {
           if (typeof typed.code === 'string') {
             code = typed.code;
+          } else if (status === HttpStatus.NOT_FOUND) {
+            code = ErrorCodes.NOT_FOUND;
           } else {
             code =
               status === HttpStatus.UNAUTHORIZED
@@ -141,7 +160,11 @@ export class ApiExceptionFilter implements ExceptionFilter {
                   : ErrorCodes.VALIDATION_FAILED;
           }
           if (typeof typed.message === 'string') {
-            message = typed.message;
+            message =
+              status === HttpStatus.NOT_FOUND &&
+              isNestCannotRouteMessage(typed.message)
+                ? ROUTE_NOT_FOUND_MESSAGE
+                : typed.message;
           } else if (Array.isArray(typed.message)) {
             message = 'Falha de validação';
             details = typed.message;
@@ -178,11 +201,31 @@ function errorType(exception: unknown): string | undefined {
   return undefined;
 }
 
-function isPayloadTooLarge(exception: unknown): boolean {
-  if (exception instanceof PayloadTooLargeException) {
-    return true;
+/**
+ * Percorre a exceção e `cause` (Nest pode embrulhar o erro do body-parser).
+ */
+function findBodyParserType(
+  exception: unknown,
+): 'entity.parse.failed' | 'entity.too.large' | undefined {
+  let current: unknown = exception;
+  const seen = new Set<unknown>();
+  while (current && typeof current === 'object' && !seen.has(current)) {
+    seen.add(current);
+    const type = errorType(current);
+    if (type === 'entity.parse.failed' || type === 'entity.too.large') {
+      return type;
+    }
+    current =
+      'cause' in current
+        ? (current as { cause?: unknown }).cause
+        : undefined;
   }
-  if (errorType(exception) === 'entity.too.large') {
+  return undefined;
+}
+
+/** Multer / PayloadTooLargeException — limite de arquivo/XML (10 MiB). */
+function isFilePayloadTooLarge(exception: unknown): boolean {
+  if (exception instanceof PayloadTooLargeException) {
     return true;
   }
   if (
@@ -195,25 +238,26 @@ function isPayloadTooLarge(exception: unknown): boolean {
   return false;
 }
 
-/**
- * Erro cru do body-parser (`entity.parse.failed`).
- */
-function isBodyParserJsonError(exception: unknown): boolean {
-  return errorType(exception) === 'entity.parse.failed';
+function isNestCannotRouteMessage(message: string): boolean {
+  return /^Cannot (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) /i.test(message);
 }
 
-/**
- * Nest pode embrulhar `entity.parse.failed` em HttpException 400
- * preservando só a mensagem do JSON.parse — nunca a de rotas 404 com "json" no path.
- */
-function isBodyParserJsonParseMessage(
-  message: string,
-  status: number,
-): boolean {
-  if (status !== HttpStatus.BAD_REQUEST) {
+function isNestRouteNotFound(exception: unknown): boolean {
+  if (!(exception instanceof NotFoundException)) {
     return false;
   }
-  return /in JSON at position|Unexpected token .+ in JSON|Expected property name or ['"]?}['"]? in JSON/i.test(
-    message,
-  );
+  const body = exception.getResponse();
+  if (typeof body === 'string') {
+    return isNestCannotRouteMessage(body);
+  }
+  if (typeof body === 'object' && body !== null) {
+    const typed = body as { message?: unknown };
+    const raw = Array.isArray(typed.message)
+      ? typed.message.join('; ')
+      : typeof typed.message === 'string'
+        ? typed.message
+        : '';
+    return isNestCannotRouteMessage(raw);
+  }
+  return false;
 }

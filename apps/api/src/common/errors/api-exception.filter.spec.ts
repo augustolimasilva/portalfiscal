@@ -55,28 +55,35 @@ describe('ApiExceptionFilter', () => {
     };
   }
 
-  it('mapeia PayloadTooLarge para BATCH_TOO_LARGE', () => {
+  it('mapeia PayloadTooLarge (arquivo/XML) para BATCH_TOO_LARGE 10 MiB', () => {
     filter.catch(new PayloadTooLargeException('File too large'), host() as never);
     expect(statusCode).toBe(HttpStatus.PAYLOAD_TOO_LARGE);
     expect(body.code).toBe(ErrorCodes.BATCH_TOO_LARGE);
-    expect(String(body.message)).toMatch(/10 MiB/i);
+    expect(body.message).toBe('Arquivo ou XML excede o limite de 10 MiB');
     expect(body.correlationId).toBeTruthy();
     expect(body.correlationId).not.toBe('unknown');
   });
 
-  it('mapeia entity.too.large do body-parser para BATCH_TOO_LARGE', () => {
+  it('mapeia entity.too.large para BATCH_TOO_LARGE 14 MB e loga correlationId', () => {
     const err = Object.assign(new Error('request entity too large'), {
       type: 'entity.too.large',
       status: 413,
     });
-    filter.catch(err, host() as never);
+    filter.catch(err, host({ correlationId: 'corr-413-1' }) as never);
     expect(statusCode).toBe(HttpStatus.PAYLOAD_TOO_LARGE);
     expect(body.code).toBe(ErrorCodes.BATCH_TOO_LARGE);
+    expect(body.message).toBe(
+      'Corpo da requisição excede o limite de 14 MB',
+    );
+    expect(body.correlationId).toBe('corr-413-1');
+    expect(warnSpy).toHaveBeenCalled();
+    const logged = warnSpy.mock.calls[0]?.[0] as { correlationId?: string };
+    expect(logged.correlationId).toBe('corr-413-1');
   });
 
   it('mapeia entity.parse.failed para VALIDATION_FAILED e loga correlationId', () => {
     const err = Object.assign(
-      new SyntaxError("Expected property name or '}' in JSON at position 1"),
+      new Error('Unexpected end of JSON input'),
       { type: 'entity.parse.failed', status: 400 },
     );
     filter.catch(err, host({ correlationId: 'corr-json-1' }) as never);
@@ -89,25 +96,57 @@ describe('ApiExceptionFilter', () => {
     expect(logged.correlationId).toBe('corr-json-1');
   });
 
+  it('detecta entity.parse.failed via cause (Nest BadRequestException)', () => {
+    const original = Object.assign(
+      new SyntaxError("Unexpected token 'a', \"abc\" is not valid JSON"),
+      { type: 'entity.parse.failed', status: 400 },
+    );
+    const wrapped = new BadRequestException(original.message);
+    Object.assign(wrapped, { cause: original });
+    filter.catch(wrapped, host({ correlationId: 'corr-cause-1' }) as never);
+    expect(statusCode).toBe(HttpStatus.BAD_REQUEST);
+    expect(body.code).toBe(ErrorCodes.VALIDATION_FAILED);
+    expect(body.message).toBe('JSON inválido no corpo da requisição');
+    expect(warnSpy).toHaveBeenCalled();
+    const logged = warnSpy.mock.calls[0]?.[0] as { correlationId?: string };
+    expect(logged.correlationId).toBe('corr-cause-1');
+  });
+
   it('não trata 404 de rota com "json" no path como JSON inválido', () => {
     filter.catch(
       new NotFoundException('Cannot GET /api/v1/clients/json/risk-summary'),
       host() as never,
     );
     expect(statusCode).toBe(HttpStatus.NOT_FOUND);
+    expect(body.code).toBe(ErrorCodes.NOT_FOUND);
+    expect(body.message).toBe('Rota não encontrada.');
     expect(body.message).not.toBe('JSON inválido no corpo da requisição');
   });
 
-  it('traduz HttpException 400 com mensagem de JSON.parse do body-parser', () => {
+  it('traduz NotFoundException Cannot METHOD para NOT_FOUND em português', () => {
+    filter.catch(
+      new NotFoundException('Cannot POST /api/v1/foo.json'),
+      host({ correlationId: 'corr-404-1' }) as never,
+    );
+    expect(statusCode).toBe(HttpStatus.NOT_FOUND);
+    expect(body.code).toBe(ErrorCodes.NOT_FOUND);
+    expect(body.message).toBe('Rota não encontrada.');
+    expect(body.correlationId).toBe('corr-404-1');
+  });
+
+  it('não traduz BadRequestException sem type/cause de body-parser por regex de mensagem', () => {
     filter.catch(
       new BadRequestException(
         "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
       ),
-      host({ correlationId: 'corr-wrap-1' }) as never,
+      host({ correlationId: 'corr-no-type' }) as never,
     );
     expect(statusCode).toBe(HttpStatus.BAD_REQUEST);
     expect(body.code).toBe(ErrorCodes.VALIDATION_FAILED);
-    expect(body.message).toBe('JSON inválido no corpo da requisição');
-    expect(warnSpy).toHaveBeenCalled();
+    // Sem type/cause: mantém a mensagem original (não inventa via regex).
+    expect(body.message).toBe(
+      "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+    );
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 });
