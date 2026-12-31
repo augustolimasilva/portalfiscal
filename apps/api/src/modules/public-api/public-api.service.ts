@@ -202,9 +202,11 @@ export class PublicApiService {
     const batchId = randomUUID();
     const ext = isZip ? '.zip' : '.xml';
     const archiveKey = `${auth.tenantId}/${client.id}/${competence}/${batchId}/archive${ext}`;
-    const ingestSource: XmlIngestJobData['source'] = isZip
-      ? 'UPLOAD_ZIP'
-      : 'UPLOAD_XML';
+    const container: NonNullable<XmlIngestJobData['container']> = isZip
+      ? 'ZIP'
+      : 'XML';
+    // XML unitário: cota já reservada nesta TX (N1). ZIP: worker reserva após extração.
+    const quotaReserved = isXml;
     const meta = await this.requireFiscalMeta(auth.tenantId);
 
     // N1: reserva/assert + create do lote na MESMA transação (cota atômica).
@@ -286,7 +288,10 @@ export class PublicApiService {
         clientId: client.id,
         competence,
         archiveKey,
-        source: ingestSource,
+        container,
+        origin: 'PUBLIC_API',
+        // Evita segunda cobrança no xml-ingest (coerente com captura R3-B1 / N3).
+        ...(quotaReserved ? { quotaReserved: true as const } : {}),
       } satisfies XmlIngestJobData,
       {
         attempts: 3,

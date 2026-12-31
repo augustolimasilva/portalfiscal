@@ -169,6 +169,41 @@ describe('XmlIngestProcessor (#53)', () => {
     );
   });
 
+  it('N1/N3 — PUBLIC_API XML com quotaReserved não chama reserveXmlQuota de novo', async () => {
+    storage.getObject.mockResolvedValue(
+      Buffer.from('<nfeSimulado><accessKey44>1</accessKey44></nfeSimulado>'),
+    );
+    await runJob({
+      tenantId: 't1',
+      batchId: 'batch-pub-xml',
+      clientId: 'c1',
+      competence: '2026-12',
+      archiveKey: 't1/c1/2026-12/batch-pub-xml/archive.xml',
+      container: 'XML',
+      origin: 'PUBLIC_API',
+      quotaReserved: true,
+    });
+    expect(quotas.reserveXmlQuota).not.toHaveBeenCalled();
+  });
+
+  it('N1 — PUBLIC_API ZIP sem quotaReserved ainda reserva após extração', async () => {
+    storage.getObject.mockResolvedValue(buildZipWithXml());
+    await runJob({
+      tenantId: 't1',
+      batchId: 'batch-pub-zip',
+      clientId: 'c1',
+      competence: '2026-12',
+      archiveKey: 't1/c1/2026-12/batch-pub-zip/archive.zip',
+      container: 'ZIP',
+      origin: 'PUBLIC_API',
+    });
+    expect(quotas.reserveXmlQuota).toHaveBeenCalledWith(
+      expect.anything(),
+      't1',
+      1,
+    );
+  });
+
   it('R3-B1 — captura 2 docs (cota ok) termina lote e capture_job COMPLETED', async () => {
     storage.getObject.mockResolvedValue(buildZipWithValidXmls(2));
     const invoiceCreate = vi.fn().mockResolvedValue({ id: 'inv-1' });
