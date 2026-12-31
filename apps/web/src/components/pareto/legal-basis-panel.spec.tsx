@@ -117,6 +117,8 @@ describe('LegalBasisPanel (#32)', () => {
     expect(screen.getByTestId('crc-disclaimer')).toHaveTextContent(
       CRC_DISCLAIMER,
     );
+    expect(screen.getByText('Alíquota de CBS divergente')).toBeInTheDocument();
+    expect(screen.queryByText('CBS_RATE_DIVERGENCE')).not.toBeInTheDocument();
     const ai = screen.getByTestId('explain-ai');
     const alert = screen.getByTestId('alert-whatsapp-email');
     expect(ai).not.toBeDisabled();

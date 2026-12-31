@@ -154,8 +154,8 @@ export function CaptureIntegrations({
         Captura automática (SIEG / Qive / Focus / Nuvem)
       </h2>
       <p className="text-xs text-text3">
-        Credenciais são cifradas no servidor (AES-256-GCM) e nunca reaparecem
-        após o salvamento.
+        Suas credenciais ficam protegidas e não são exibidas de novo depois de
+        salvas.
       </p>
 
       <AuthErrorBanner

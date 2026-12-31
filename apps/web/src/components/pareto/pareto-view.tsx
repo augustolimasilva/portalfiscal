@@ -28,6 +28,7 @@ import {
   canWriteFiscalActions,
   isReadOnlySession,
 } from '@/lib/impersonation';
+import { findingCodeLabel } from '@/lib/labels-ui';
 import {
   countSemaphores,
   findingSeverityLabel,
@@ -386,7 +387,7 @@ export function ParetoView({
 
             <section aria-label="Achados fiscais" className="space-y-2">
               <h2 className="text-sm font-semibold uppercase tracking-wide text-text2">
-                Achados (riskBrl DESC)
+                Achados (maior risco em R$ primeiro)
               </h2>
               {findings.length === 0 ? (
                 <EmptyBlock
@@ -436,7 +437,7 @@ export function ParetoView({
                           <p className="text-xs text-text3">
                             {findingSeverityLabel(finding.severity)} ·{' '}
                             {findingStatusLabel(finding.status)} ·{' '}
-                            <span className="font-mono">{finding.code}</span>
+                            {findingCodeLabel(finding.code)}
                           </p>
                         </button>
                       </li>

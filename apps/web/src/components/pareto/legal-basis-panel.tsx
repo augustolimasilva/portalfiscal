@@ -29,6 +29,7 @@ import {
   parseFindingDetails,
 } from '@/lib/finding-details';
 import { formatBrl, formatIsoDate } from '@/lib/format';
+import { findingCodeLabel } from '@/lib/labels-ui';
 import {
   findingSeverityLabel,
   findingStatusLabel,
@@ -166,7 +167,7 @@ export function LegalBasisPanel({
             </div>
             <div>
               <dt className="text-xs text-text3">Código</dt>
-              <dd className="font-mono text-text">{finding.code}</dd>
+              <dd className="text-text">{findingCodeLabel(finding.code)}</dd>
             </div>
             <div>
               <dt className="text-xs text-text3">fiscalRuleVersionId</dt>
