@@ -100,12 +100,7 @@ export class StorageService implements OnModuleInit {
         );
         return key;
       } catch (error) {
-        throw new ApiException(
-          ErrorCodes.STORAGE_ERROR,
-          'Falha ao gravar objeto no storage',
-          HttpStatus.BAD_GATEWAY,
-          { key, cause: error instanceof Error ? error.message : String(error) },
-        );
+        this.throwStorageError('Falha ao gravar objeto no storage', key, error);
       }
     }
 
@@ -128,12 +123,7 @@ export class StorageService implements OnModuleInit {
         }
         return Buffer.from(bytes);
       } catch (error) {
-        throw new ApiException(
-          ErrorCodes.STORAGE_ERROR,
-          'Falha ao ler objeto do storage',
-          HttpStatus.BAD_GATEWAY,
-          { key, cause: error instanceof Error ? error.message : String(error) },
-        );
+        this.throwStorageError('Falha ao ler objeto do storage', key, error);
       }
     }
 
@@ -161,11 +151,10 @@ export class StorageService implements OnModuleInit {
         if (isS3NotFoundError(error)) {
           return false;
         }
-        throw new ApiException(
-          ErrorCodes.STORAGE_ERROR,
+        this.throwStorageError(
           'Falha ao conferir objeto no storage',
-          HttpStatus.BAD_GATEWAY,
-          { key, cause: error instanceof Error ? error.message : String(error) },
+          key,
+          error,
         );
       }
     }
@@ -178,11 +167,10 @@ export class StorageService implements OnModuleInit {
       if (isErrnoException(error) && error.code === 'ENOENT') {
         return false;
       }
-      throw new ApiException(
-        ErrorCodes.STORAGE_ERROR,
+      this.throwStorageError(
         'Falha ao conferir objeto no storage',
-        HttpStatus.BAD_GATEWAY,
-        { key, cause: error instanceof Error ? error.message : String(error) },
+        key,
+        error,
       );
     }
   }
@@ -207,12 +195,7 @@ export class StorageService implements OnModuleInit {
         });
         return { url, expiresInSeconds };
       } catch (error) {
-        throw new ApiException(
-          ErrorCodes.STORAGE_ERROR,
-          'Falha ao gerar URL pré-assinada',
-          HttpStatus.BAD_GATEWAY,
-          { key, cause: error instanceof Error ? error.message : String(error) },
-        );
+        this.throwStorageError('Falha ao gerar URL pré-assinada', key, error);
       }
     }
 
@@ -221,6 +204,24 @@ export class StorageService implements OnModuleInit {
       url: `local://${this.bucket}/${key}?expires=${expiresInSeconds}`,
       expiresInSeconds,
     };
+  }
+
+  /**
+   * 502 STORAGE_ERROR sem vazar caminho/host interno no envelope HTTP.
+   * Causa e chave ficam só no log estruturado (com correlationId do request se houver).
+   */
+  private throwStorageError(
+    message: string,
+    key: string,
+    error: unknown,
+  ): never {
+    const cause = error instanceof Error ? error.message : String(error);
+    this.logger.error({ key, cause, err: error }, message);
+    throw new ApiException(
+      ErrorCodes.STORAGE_ERROR,
+      message,
+      HttpStatus.BAD_GATEWAY,
+    );
   }
 
   private assertSafeObjectKey(key: string): void {

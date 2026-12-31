@@ -73,7 +73,14 @@ export function AppShell({ me, children }: AppShellProps) {
       ) : null}
 
       <div className="desktop:grid desktop:grid-cols-[240px_minmax(0,1fr)]">
-        <aside className="sticky top-0 hidden h-screen border-r border-border desktop:block">
+        <aside
+          className={[
+            'sticky hidden border-r border-border desktop:block',
+            me.impersonation
+              ? 'top-[var(--impersonation-banner-height,0px)] h-[calc(100vh-var(--impersonation-banner-height,0px))]'
+              : 'top-0 h-screen',
+          ].join(' ')}
+        >
           <AppSidebar
             items={navItems}
             tenantName={me.tenant.name}
@@ -83,7 +90,14 @@ export function AppShell({ me, children }: AppShellProps) {
         </aside>
 
         <div className="flex min-w-0 flex-col">
-          <header className="sticky top-0 z-30 flex min-h-14 items-center justify-between gap-3 border-b border-border bg-bg/95 px-3 backdrop-blur laptop:px-4">
+          <header
+            className={[
+              'sticky z-30 flex min-h-14 items-center justify-between gap-3 border-b border-border bg-bg/95 px-3 backdrop-blur laptop:px-4',
+              me.impersonation
+                ? 'top-[var(--impersonation-banner-height,0px)]'
+                : 'top-0',
+            ].join(' ')}
+          >
             <div className="flex min-w-0 items-center gap-2">
               <Button
                 type="button"

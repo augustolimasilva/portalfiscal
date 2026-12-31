@@ -102,6 +102,9 @@ export function RelatoriosView({
   const [alertDefaults, setAlertDefaults] =
     useState<AlertConfirmDefaults | null>(null);
   const [generateMessage, setGenerateMessage] = useState<string | null>(null);
+  const [downloadErrorByReportId, setDownloadErrorByReportId] = useState<
+    Record<string, unknown>
+  >({});
 
   const clientsQuery = useQuery({
     queryKey: queryKeys.clients(tenantId, 1, 100),
@@ -154,10 +157,30 @@ export function RelatoriosView({
 
   const downloadMutation = useMutation({
     mutationFn: (reportId: string) => reportsApi.download(reportId),
-    onSuccess: (result) => {
+    onMutate: (reportId) => {
+      setDownloadErrorByReportId((prev) => {
+        const next = { ...prev };
+        delete next[reportId];
+        return next;
+      });
+    },
+    onSuccess: (result, reportId) => {
+      setDownloadErrorByReportId((prev) => {
+        const next = { ...prev };
+        delete next[reportId];
+        return next;
+      });
       window.open(result.url, '_blank', 'noopener,noreferrer');
       void queryClient.invalidateQueries({
         queryKey: ['reports', tenantId],
+      });
+    },
+    onError: (error, reportId) => {
+      setDownloadErrorByReportId((prev) => ({ ...prev, [reportId]: error }));
+      requestAnimationFrame(() => {
+        document
+          .querySelector(`[data-testid="report-download-error-${reportId}"]`)
+          ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       });
     },
   });
@@ -196,11 +219,11 @@ export function RelatoriosView({
     },
   });
 
+  // Erro de download fica junto do item (mobile); não sobe para o topo.
   const error =
     clientsQuery.error ??
     reportsQuery.error ??
     previewQuery.error ??
-    downloadMutation.error ??
     generateMutation.error;
 
   const preview = previewQuery.data;
@@ -453,8 +476,8 @@ export function RelatoriosView({
         </section>
       ) : (
         <p className="text-xs text-amber" data-testid="relatorios-generate-locked">
-          Geração de relatório bloqueada para visualizador / sessão somente
-          leitura.
+          Geração e envio de relatório bloqueados para visualizador ou sessão de
+          impersonação.
         </p>
       )}
 
@@ -534,6 +557,16 @@ export function RelatoriosView({
                         </>
                       ) : null}
                     </div>
+                    {downloadErrorByReportId[row.id] ? (
+                      <div
+                        className="mt-2 px-1"
+                        data-testid={`report-download-error-${row.id}`}
+                      >
+                        <AuthErrorBanner
+                          error={downloadErrorByReportId[row.id]}
+                        />
+                      </div>
+                    ) : null}
                   </li>
                 );
               })}

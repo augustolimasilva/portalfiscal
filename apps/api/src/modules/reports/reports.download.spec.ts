@@ -284,12 +284,22 @@ describe('ReportsService.download (#50 + #66)', () => {
     expect(auditLog.append).not.toHaveBeenCalled();
   });
 
-  it('CA-50.24 — arquivo ausente no storage → 409 REPORT_NOT_READY', async () => {
+  it('CA-50.24 — arquivo ausente → 409 REPORT_NOT_READY sem jargão storage', async () => {
     await seedReport(baseReport({ deliveryStatus: 'GENERATED' }));
     storage.objectExists.mockResolvedValue(false);
-    await expect(
-      service.download(tenantUser('TENANT_OWNER'), REPORT_ID),
-    ).rejects.toMatchObject({ code: ErrorCodes.REPORT_NOT_READY });
+    try {
+      await service.download(tenantUser('TENANT_OWNER'), REPORT_ID);
+      expect.unreachable('deveria lançar REPORT_NOT_READY');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ApiException);
+      expect((error as ApiException).code).toBe(ErrorCodes.REPORT_NOT_READY);
+      expect((error as ApiException).message).toMatch(
+        /ainda não está disponível/i,
+      );
+      expect((error as ApiException).message.toLowerCase()).not.toContain(
+        'storage',
+      );
+    }
     expect(storage.getPresignedDownloadUrl).not.toHaveBeenCalled();
     expect(updateMany).not.toHaveBeenCalled();
     expect(auditLog.append).not.toHaveBeenCalled();

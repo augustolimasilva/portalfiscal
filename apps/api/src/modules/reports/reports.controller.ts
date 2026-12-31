@@ -5,7 +5,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Post,
   Query,
   Req,
@@ -30,6 +29,7 @@ import {
   getRequestIp,
   getUserAgent,
 } from '../../common/http/request-meta';
+import { UuidParamPipe } from '../../common/pipes/parse-uuid.pipe';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { ReportsService } from './reports.service';
 
@@ -77,7 +77,7 @@ export class ReportsController {
   @Roles('TENANT_OWNER', 'FISCAL_ADMIN', 'FISCAL_ANALYST', 'VIEWER')
   preview(
     @CurrentUser() user: TenantAuthContext,
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', UuidParamPipe) id: string,
   ) {
     return this.reports.preview(this.asTenant(user), id);
   }
@@ -86,7 +86,7 @@ export class ReportsController {
   @Roles('TENANT_OWNER', 'FISCAL_ADMIN', 'FISCAL_ANALYST', 'VIEWER')
   download(
     @CurrentUser() user: TenantAuthContext,
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', UuidParamPipe) id: string,
     @Req() req: AuthedRequest,
   ) {
     return this.reports.download(this.asTenant(user), id, {

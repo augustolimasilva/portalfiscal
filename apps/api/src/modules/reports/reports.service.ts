@@ -248,9 +248,9 @@ export class ReportsService {
     if (!objectReady) {
       throw new ApiException(
         ErrorCodes.REPORT_NOT_READY,
-        'Arquivo do relatório ainda não está disponível no storage',
+        'O arquivo do relatório ainda não está disponível. Tente novamente em instantes.',
         HttpStatus.CONFLICT,
-        { reportId: report.id, r2FileKey: report.r2FileKey },
+        { reportId: report.id },
       );
     }
 

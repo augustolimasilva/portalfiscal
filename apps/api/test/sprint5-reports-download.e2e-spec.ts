@@ -474,11 +474,15 @@ describe('Sprint 5 — Reports download (#50 + #66)', () => {
     expect(leaked).toHaveLength(0);
   });
 
-  it('CA-50.11 — UUID inválido → 400; UUID inexistente → 404', async () => {
-    await request(app.getHttpServer())
+  it('CA-50.11 — UUID inválido → 400 PT; UUID inexistente → 404', async () => {
+    const bad = await request(app.getHttpServer())
       .get('/api/reports/not-a-uuid/download')
       .set('Cookie', cookieHeader(ownerCookies))
       .expect(400);
+    expect(bad.body.code).toBe('VALIDATION_FAILED');
+    expect(bad.body.message).toMatch(/UUID válido/i);
+    expect(bad.body.message).not.toMatch(/Validation failed/i);
+    expect(bad.body.correlationId).toBeTruthy();
     await request(app.getHttpServer())
       .get(`/api/reports/${randomUUID()}/download`)
       .set('Cookie', cookieHeader(ownerCookies))
