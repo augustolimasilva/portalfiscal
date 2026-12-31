@@ -116,7 +116,8 @@ describe('ApiKeysView', () => {
     );
     expect(screen.getAllByText('Nunca usada').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Revogada').length).toBeGreaterThan(0);
-    expect(screen.queryByText(/webhook/i)).toBeNull();
+    expect(screen.queryByRole('heading', { name: /webhooks/i })).toBeNull();
+    expect(screen.queryByText(/rotacionar|reenviar entrega/i)).toBeNull();
   });
 
   it('abre modal de exibição única ao criar', async () => {

@@ -61,7 +61,6 @@ export function AdminDashboardView() {
   }
 
   const data = query.data;
-  const pastDueTotal = data.pastDueTenants + data.suspendedTenants;
 
   return (
     <div className="space-y-6" data-testid="admin-dashboard">
@@ -77,19 +76,23 @@ export function AdminDashboardView() {
         <MetricCard label="MRR" value={formatCentsBrl(data.mrrCents)} mono />
         <MetricCard
           label="Escritórios ativos"
-          value={String(data.activeTenants)}
+          value={String(data.tenants.active)}
           mono
         />
-        <MetricCard label="Trials" value={String(data.trialTenants)} mono />
+        <MetricCard label="Trials" value={String(data.tenants.trial)} mono />
         <MetricCard
           label="Inadimplentes"
-          value={String(pastDueTotal)}
+          value={String(data.tenants.delinquent)}
           mono
         />
-        <MetricCard label="XMLs no mês" value={String(data.xmlsMonth)} mono />
+        <MetricCard
+          label="XMLs no mês"
+          value={String(data.usage.xmlsMonth)}
+          mono
+        />
         <MetricCard
           label="Créditos de IA no mês"
-          value={String(data.aiCreditsMonth)}
+          value={String(data.usage.aiCreditsMonth)}
           mono
         />
       </div>

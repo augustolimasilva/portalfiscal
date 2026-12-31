@@ -142,7 +142,7 @@ export function AdminEscritoriosView({ me }: AdminEscritoriosViewProps) {
   function openEdit(tenant: AdminTenantRow) {
     setEditTenant(tenant);
     setReason('');
-    setPlanCode(tenant.planCode);
+    setPlanCode(tenant.plan.code);
     setMaxClients(String(tenant.effectiveLimits.maxClients));
     setMaxXmls(String(tenant.effectiveLimits.maxXmlsMonth));
     setMaxAi(String(tenant.effectiveLimits.maxAiCredits));
@@ -150,7 +150,7 @@ export function AdminEscritoriosView({ me }: AdminEscritoriosViewProps) {
   }
 
   function submitOverride(extra?: {
-    status?: 'SUSPENDED' | 'ACTIVE' | 'CANCELED';
+    status?: 'SUSPENDED' | 'ACTIVE' | 'PAST_DUE' | 'TRIAL';
     clearLimits?: boolean;
   }) {
     if (!editTenant) return;
@@ -166,7 +166,7 @@ export function AdminEscritoriosView({ me }: AdminEscritoriosViewProps) {
     const body: Parameters<typeof adminApi.patchTenantPlan>[1] = {
       reason: reason.trim(),
     };
-    if (planCode && planCode !== editTenant.planCode) {
+    if (planCode && planCode !== editTenant.plan.code) {
       body.planCode = planCode;
     }
     if (extra?.clearLimits) {
@@ -275,9 +275,9 @@ export function AdminEscritoriosView({ me }: AdminEscritoriosViewProps) {
                       </p>
                     </td>
                     <td className="px-2 py-2">
-                      {tenant.planName}
+                      {tenant.plan.name}
                       <span className="block font-mono text-xs text-text3">
-                        {formatCentsBrl(tenant.planPriceCents)}
+                        {formatCentsBrl(tenant.plan.priceCents)}
                       </span>
                     </td>
                     <td className="px-2 py-2">
@@ -289,11 +289,11 @@ export function AdminEscritoriosView({ me }: AdminEscritoriosViewProps) {
                       })}
                     </td>
                     <td className="px-2 py-2 font-mono text-xs tabular-nums text-text2">
-                      {tenant.quotas.clientsUsed}/
+                      {tenant.usage.clients}/
                       {tenant.effectiveLimits.maxClients} CNPJs ·{' '}
-                      {tenant.quotas.xmlsMonthUsed}/
+                      {tenant.usage.xmlsMonth}/
                       {tenant.effectiveLimits.maxXmlsMonth} XMLs ·{' '}
-                      {tenant.quotas.aiCreditsUsed}/
+                      {tenant.usage.aiCreditsMonth}/
                       {tenant.effectiveLimits.maxAiCredits} IA
                     </td>
                     <td className="px-2 py-2">
@@ -339,7 +339,7 @@ export function AdminEscritoriosView({ me }: AdminEscritoriosViewProps) {
                   {formatCnpj(tenant.cnpj)}
                 </p>
                 <p>
-                  {tenant.planName} ·{' '}
+                  {tenant.plan.name} ·{' '}
                   {tenantStatusLabel(tenant.status, {
                     trialExpired: isTrialExpired(
                       tenant.status,
@@ -348,7 +348,7 @@ export function AdminEscritoriosView({ me }: AdminEscritoriosViewProps) {
                   })}
                 </p>
                 <p className="font-mono text-xs tabular-nums text-text2">
-                  {tenant.quotas.clientsUsed}/
+                  {tenant.usage.clients}/
                   {tenant.effectiveLimits.maxClients} CNPJs
                 </p>
                 <div className="flex flex-wrap gap-2">
@@ -605,7 +605,7 @@ export function AdminEscritoriosView({ me }: AdminEscritoriosViewProps) {
               <p className="text-xs text-text3">
                 Reativação de CANCELED só pelo backoffice (PLATFORM_SUPER_ADMIN),
                 com audit_log. Fim do período:{' '}
-                {formatIsoDate(editTenant.currentPeriodEnd)}.
+                {formatIsoDate(editTenant.subscription?.currentPeriodEnd)}.
               </p>
             ) : null}
           </div>

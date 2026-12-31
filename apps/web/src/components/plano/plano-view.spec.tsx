@@ -146,7 +146,7 @@ describe('PlanoView', () => {
     renderPlano();
 
     await waitFor(() => {
-      expect(screen.getByText('Starter')).toBeTruthy();
+      expect(screen.getAllByText('Starter').length).toBeGreaterThan(0);
     });
     expect(screen.getByTestId('quota-xmls').getAttribute('data-quota-level')).toBe(
       'warn',

@@ -1,19 +1,29 @@
+import type { AdminPatchTenantPlanRequest } from '@saas-fiscal/shared';
+
 import { apiRequest } from './client';
 
 export type AdminDashboardResponse = {
   mrrCents: number;
-  activeTenants: number;
-  trialTenants: number;
-  pastDueTenants: number;
-  suspendedTenants: number;
-  xmlsMonth: number;
-  aiCreditsMonth: number;
+  tenants: {
+    active: number;
+    trial: number;
+    delinquent: number;
+    pastDue: number;
+    suspended: number;
+  };
+  usage: {
+    xmlsMonth: number;
+    aiCreditsMonth: number;
+    monthStart: string;
+    monthEnd: string;
+  };
   queues: Array<{
     name: string;
     waiting: number;
     active: number;
     failed: number;
     delayed?: number;
+    paused?: boolean;
   }>;
 };
 
@@ -23,25 +33,37 @@ export type AdminTenantRow = {
   slug: string;
   cnpj: string;
   status: string;
-  planCode: string;
-  planName: string;
-  planPriceCents: number;
   trialEndsAt: string | null;
+  plan: {
+    code: string;
+    name: string;
+    priceCents: number;
+    maxClients: number;
+    maxXmlsMonth: number;
+    maxAiCredits: number;
+    active: boolean;
+  };
+  subscription: {
+    status: string;
+    currentPeriodEnd: string | null;
+    asaasLinked: boolean;
+  } | null;
   effectiveLimits: {
     maxClients: number;
     maxXmlsMonth: number;
     maxAiCredits: number;
     overridden: boolean;
   };
-  quotas: {
-    clientsUsed: number;
-    xmlsMonthUsed: number;
-    aiCreditsUsed: number;
+  usage: {
+    clients: number;
+    xmlsMonth: number;
+    aiCreditsMonth: number;
+    competence: string;
   };
-  subscriptionStatus: string | null;
-  currentPeriodEnd: string | null;
-  suspendedReason: string | null;
-  suspendedAt: string | null;
+  suspension: {
+    reason: string | null;
+    at: string | null;
+  } | null;
 };
 
 export type AdminTenantsListResponse = {
@@ -54,17 +76,7 @@ export type AdminTenantsListResponse = {
   };
 };
 
-export type PatchTenantPlanRequest = {
-  planCode?: string;
-  limits?: {
-    maxClients?: number;
-    maxXmlsMonth?: number;
-    maxAiCredits?: number;
-  } | null;
-  trialEndsAt?: string;
-  status?: 'SUSPENDED' | 'ACTIVE' | 'PAST_DUE' | 'TRIAL' | 'CANCELED';
-  reason: string;
-};
+export type PatchTenantPlanRequest = AdminPatchTenantPlanRequest;
 
 export type AdminPlanRow = {
   id: string;
@@ -217,7 +229,9 @@ export const adminApi = {
   },
 
   listPlans(includeInactive = true, signal?: AbortSignal) {
-    const qs = includeInactive ? '?includeInactive=true' : '?includeInactive=false';
+    const qs = includeInactive
+      ? '?includeInactive=true'
+      : '?includeInactive=false';
     return apiRequest<AdminPlansListResponse>(`/api/admin/plans${qs}`, {
       realm: 'platform',
       signal,
@@ -300,10 +314,15 @@ export const adminApi = {
   },
 
   reprocessBatch(batchId: string) {
-    return apiRequest<{ batchId: string; status: string }>(
-      `/api/admin/batches/${batchId}/reprocess`,
-      { method: 'POST', realm: 'platform' },
-    );
+    return apiRequest<{
+      batchId: string;
+      status: string;
+      reprocessCount: number;
+      source: string;
+    }>(`/api/admin/batches/${batchId}/reprocess`, {
+      method: 'POST',
+      realm: 'platform',
+    });
   },
 
   listAuditLogs(
