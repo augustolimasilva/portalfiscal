@@ -233,14 +233,14 @@ export class PricingService {
         fiscalRuleVersionId: loaded.simulation.fiscalRuleVersionId,
         competence: loaded.simulation.competence,
         kpis: [
-          { label: 'P_base', value: first?.pBase2027 ?? '' },
+          { label: 'Preço base', value: first?.pBase2027 ?? '' },
           { label: 'CBS', value: first?.cbs2027 ?? '' },
           { label: 'IBS', value: first?.ibs2027 ?? '' },
-          { label: 'P_final', value: first?.pFinal2027 ?? '' },
+          { label: 'Preço final', value: first?.pFinal2027 ?? '' },
         ],
         bodyLines: items.map(
           (item, idx) =>
-            `${idx + 1}. ${item.descricao} | P_base=${item.pBase2027} CBS=${item.cbs2027} IBS=${item.ibs2027} P_final=${item.pFinal2027}`,
+            `${idx + 1}. ${item.descricao} | Preço base=${item.pBase2027} CBS=${item.cbs2027} IBS=${item.ibs2027} Preço final=${item.pFinal2027}`,
         ),
         notices: [
           'PDF consultivo: reproduz os números da simulação salva (sem recalcular).',

@@ -70,7 +70,8 @@ describe('BatchUpload (#21)', () => {
         screen.getByText('Arquivo inválido ou corrompido'),
       ).toBeInTheDocument();
     });
-    expect(screen.getByText(/VALIDATION_FAILED/)).toBeInTheDocument();
+    expect(screen.queryByText(/VALIDATION_FAILED/)).toBeNull();
+    expect(screen.getByText('Código de suporte')).toBeInTheDocument();
   });
 
   it('após upload 202 exibe painel de progresso SSE', async () => {

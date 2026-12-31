@@ -165,6 +165,32 @@ export class ReportsService {
         }),
         this.requireFiscalMeta(user.tenantId),
       ]);
+
+      const authorIds = [...new Set(rows.map((r) => r.generatedBy))];
+      const ruleIds = [...new Set(rows.map((r) => r.fiscalRuleVersionId))];
+      const [authors, rules] = await Promise.all([
+        authorIds.length === 0
+          ? Promise.resolve([])
+          : tx.tenantUser.findMany({
+              where: { tenantId: user.tenantId, id: { in: authorIds } },
+              select: { id: true, name: true, email: true },
+            }),
+        ruleIds.length === 0
+          ? Promise.resolve([])
+          : tx.fiscalRuleVersion.findMany({
+              where: { id: { in: ruleIds } },
+              select: {
+                id: true,
+                notes: true,
+                deployedAt: true,
+                cclasstribDate: true,
+                rtcRegularVersion: true,
+              },
+            }),
+      ]);
+      const authorById = new Map(authors.map((a) => [a.id, a]));
+      const ruleById = new Map(rules.map((r) => [r.id, r]));
+
       return {
         data: rows.map((r) => ({
           id: r.id,
@@ -175,7 +201,8 @@ export class ReportsService {
           version: r.version,
           deliveryStatus: r.deliveryStatus,
           fiscalRuleVersionId: r.fiscalRuleVersionId,
-          generatedBy: r.generatedBy,
+          fiscalRuleLabel: formatFiscalRuleLabel(ruleById.get(r.fiscalRuleVersionId)),
+          generatedBy: toGeneratedByDto(authorById.get(r.generatedBy)),
           createdAt: r.createdAt.toISOString(),
         })),
         meta: {
@@ -191,11 +218,27 @@ export class ReportsService {
 
   async preview(user: TenantAuthContext, reportId: string) {
     const report = await this.loadScopedReport(user, reportId);
-    const tenant = await this.prisma.withTenant(user.tenantId, async (tx) => {
-      return tx.tenant.findUnique({
-        where: { id: user.tenantId },
-        select: { name: true, logoUrl: true, primaryColorHex: true },
-      });
+    const loaded = await this.prisma.withTenant(user.tenantId, async (tx) => {
+      const [tenant, author, rule] = await Promise.all([
+        tx.tenant.findUnique({
+          where: { id: user.tenantId },
+          select: { name: true, logoUrl: true, primaryColorHex: true },
+        }),
+        tx.tenantUser.findFirst({
+          where: { tenantId: user.tenantId, id: report.generatedBy },
+          select: { name: true, email: true },
+        }),
+        tx.fiscalRuleVersion.findUnique({
+          where: { id: report.fiscalRuleVersionId },
+          select: {
+            notes: true,
+            deployedAt: true,
+            cclasstribDate: true,
+            rtcRegularVersion: true,
+          },
+        }),
+      ]);
+      return { tenant, author, rule };
     });
     const metadata =
       report.metadataJson && typeof report.metadataJson === 'object'
@@ -210,15 +253,17 @@ export class ReportsService {
       version: report.version,
       deliveryStatus: report.deliveryStatus,
       whiteLabel: {
-        tenantName: tenant?.name ?? '',
-        logoUrl: tenant?.logoUrl ?? null,
-        primaryColorHex: tenant?.primaryColorHex ?? '#10B981',
+        tenantName: loaded.tenant?.name ?? '',
+        logoUrl: loaded.tenant?.logoUrl ?? null,
+        primaryColorHex: loaded.tenant?.primaryColorHex ?? '#10B981',
       },
       kpis: metadata.kpis ?? [],
       bodyLines: metadata.bodyLines ?? [],
       notices: metadata.notices ?? [],
       aiSummaryText: report.aiSummaryText,
       fiscalRuleVersionId: report.fiscalRuleVersionId,
+      fiscalRuleLabel: formatFiscalRuleLabel(loaded.rule ?? undefined),
+      generatedBy: toGeneratedByDto(loaded.author ?? undefined),
       meta: {
         fiscalRuleVersionId: report.fiscalRuleVersionId,
         disclaimer: CRC_DISCLAIMER,
@@ -513,14 +558,14 @@ export class ReportsService {
     return {
       title: sim.title || 'Precificação 2027',
       kpis: [
-        { label: 'P_base', value: pBase },
+        { label: 'Preço base', value: pBase },
         { label: 'CBS', value: cbs },
         { label: 'IBS', value: ibs },
-        { label: 'P_final', value: pFinal },
+        { label: 'Preço final', value: pFinal },
       ],
       bodyLines: items.slice(0, 30).map((item, idx) => {
         const line = item as Record<string, unknown>;
-        return `${idx + 1}. P_base=${String(line.pBase2027 ?? '')} CBS=${String(line.cbs2027 ?? '')} IBS=${String(line.ibs2027 ?? '')} P_final=${String(line.pFinal2027 ?? '')}`;
+        return `${idx + 1}. Preço base=${String(line.pBase2027 ?? '')} CBS=${String(line.cbs2027 ?? '')} IBS=${String(line.ibs2027 ?? '')} Preço final=${String(line.pFinal2027 ?? '')}`;
       }),
       notices: [
         'Relatório consultivo: reproduz os números da simulação salva (sem recalcular).',
@@ -714,6 +759,57 @@ export class ReportsService {
       disclaimer: CRC_DISCLAIMER,
     };
   }
+}
+
+export type ReportAuthorDto = {
+  name: string | null;
+  email: string | null;
+};
+
+/** Resolve autor via tenant_users (RLS). Sem match → Equipe de suporte (sem id). */
+export function toGeneratedByDto(
+  user: { name: string; email: string } | undefined | null,
+): ReportAuthorDto {
+  if (!user) {
+    return { name: 'Equipe de suporte', email: null };
+  }
+  const name = user.name.trim() || null;
+  const email = user.email.trim() || null;
+  if (!name && !email) {
+    return { name: 'Usuário removido', email: null };
+  }
+  return { name, email };
+}
+
+export function formatFiscalRuleLabel(
+  rule:
+    | {
+        notes?: string | null;
+        deployedAt?: Date;
+        cclasstribDate?: Date;
+        rtcRegularVersion?: string;
+      }
+    | undefined
+    | null,
+): string {
+  if (!rule) return 'Versão das regras fiscais';
+  const notes = rule.notes?.trim();
+  if (notes) return notes;
+  const date =
+    rule.cclasstribDate ?? rule.deployedAt ?? null;
+  if (date) {
+    const iso = date.toISOString().slice(0, 10);
+    const [y, m, d] = iso.split('-');
+    const br = `${d}/${m}/${y}`;
+    if (rule.rtcRegularVersion) {
+      return `Vigente desde ${br} · regime ${rule.rtcRegularVersion}`;
+    }
+    return `Vigente desde ${br}`;
+  }
+  if (rule.rtcRegularVersion) {
+    return `Regime regular ${rule.rtcRegularVersion}`;
+  }
+  return 'Versão das regras fiscais';
 }
 
 function resolveOutputFormat(

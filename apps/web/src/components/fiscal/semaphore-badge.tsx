@@ -30,7 +30,7 @@ export function SemaphoreBadge({
         .join(' ')}
       title={semaphoreLabel(semaphore)}
     >
-      {semaphore}
+      {semaphoreLabel(semaphore)}
     </span>
   );
 }

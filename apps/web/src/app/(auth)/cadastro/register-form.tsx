@@ -66,7 +66,8 @@ export function RegisterForm() {
       <div className="space-y-1">
         <h1 className="text-2xl font-semibold text-text">Criar escritório</h1>
         <p className="text-sm text-text2">
-          Cadastro com trial de 14 dias. Você será o <span className="text-text">TENANT_OWNER</span>.
+          Cadastro com período de teste de 14 dias. Você será o{' '}
+          <span className="text-text">Dono</span> do escritório.
         </p>
       </div>
       <AuthErrorBanner error={error} />
@@ -158,7 +159,10 @@ export function RegisterForm() {
       </Button>
       <p className="text-center text-sm text-text2">
         Já tem conta?{' '}
-        <Link href="/login" className="font-semibold text-emerald hover:underline">
+        <Link
+          href="/login"
+          className="inline-flex min-h-touch items-center px-1 font-semibold text-emerald hover:underline"
+        >
           Fazer login
         </Link>
       </p>

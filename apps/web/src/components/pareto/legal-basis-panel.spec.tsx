@@ -114,9 +114,15 @@ describe('LegalBasisPanel (#32)', () => {
 
     renderPanel({ tenantId: 't1' });
 
-    expect(screen.getByTestId('crc-disclaimer')).toHaveTextContent(
-      CRC_DISCLAIMER,
-    );
+    expect(screen.queryByTestId('crc-disclaimer')).not.toBeInTheDocument();
+    expect(screen.getByText('Alíquota de CBS divergente')).toBeInTheDocument();
+    expect(screen.queryByText('CBS_RATE_DIVERGENCE')).not.toBeInTheDocument();
+    expect(screen.getByText('Versão das regras')).toBeInTheDocument();
+    expect(screen.getByText('Regime regular')).toBeInTheDocument();
+    expect(screen.queryByText('fiscalRuleVersionId')).not.toBeInTheDocument();
+    expect(screen.queryByText('rtcRegularVersion')).not.toBeInTheDocument();
+    expect(screen.queryByText('diffCbsBrl')).not.toBeInTheDocument();
+    expect(screen.getByText('Diferença de CBS (R$)')).toBeInTheDocument();
     const ai = screen.getByTestId('explain-ai');
     const alert = screen.getByTestId('alert-whatsapp-email');
     expect(ai).not.toBeDisabled();

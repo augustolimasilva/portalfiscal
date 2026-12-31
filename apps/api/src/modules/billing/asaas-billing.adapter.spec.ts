@@ -126,4 +126,100 @@ describe('HttpAsaasBillingAdapter — timeout', () => {
     expect(ex.code).toBe('ASAAS_UNAVAILABLE');
     expect(ex.getStatus()).toBe(HttpStatus.BAD_GATEWAY);
   });
+
+  it('preenche nfseUrl só com invoice AUTHORIZED casada pelo payment', async () => {
+    const fetchImpl = vi.fn(async (url: string | URL) => {
+      const href = String(url);
+      if (href.includes('/payments?')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'pay_1',
+                status: 'RECEIVED',
+                value: 99,
+                dueDate: '2026-12-10',
+                invoiceUrl: 'https://asaas.test/i/1',
+              },
+              {
+                id: 'pay_2',
+                status: 'PENDING',
+                value: 50,
+                dueDate: '2026-12-20',
+                invoiceUrl: 'https://asaas.test/i/2',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (href.includes('/invoices?')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                payment: 'pay_1',
+                status: 'AUTHORIZED',
+                pdfUrl: 'https://asaas.test/nfse/pay_1.pdf',
+              },
+              {
+                payment: 'pay_2',
+                status: 'PENDING',
+                pdfUrl: 'https://asaas.test/nfse/pay_2.pdf',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('not found', { status: 404 });
+    });
+
+    const adapter = new HttpAsaasBillingAdapter(
+      fetchImpl as unknown as typeof fetch,
+    );
+    const invoices = await adapter.listInvoices('cus_test');
+    expect(invoices).toEqual([
+      expect.objectContaining({
+        id: 'pay_1',
+        nfseUrl: 'https://asaas.test/nfse/pay_1.pdf',
+      }),
+      expect.objectContaining({
+        id: 'pay_2',
+        nfseUrl: null,
+      }),
+    ]);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('mantém nfseUrl nulo se a consulta de invoices falhar', async () => {
+    const fetchImpl = vi.fn(async (url: string | URL) => {
+      const href = String(url);
+      if (href.includes('/payments?')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'pay_1',
+                status: 'RECEIVED',
+                value: 10,
+                dueDate: '2026-12-01',
+                invoiceUrl: 'https://asaas.test/i/1',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      throw new Error('invoices down');
+    });
+
+    const adapter = new HttpAsaasBillingAdapter(
+      fetchImpl as unknown as typeof fetch,
+    );
+    const invoices = await adapter.listInvoices('cus_test');
+    expect(invoices).toEqual([
+      expect.objectContaining({ id: 'pay_1', nfseUrl: null }),
+    ]);
+  });
 });

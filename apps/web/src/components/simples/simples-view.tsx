@@ -329,7 +329,7 @@ export function SimplesView({ me, initialClientId }: SimplesViewProps) {
             className="grid grid-cols-1 gap-2 rounded-md border border-border bg-surface2 px-3 py-3 text-xs text-text2 tablet:grid-cols-3"
           >
             <div>
-              <dt>simplesEngineVersion</dt>
+              <dt>Motor Simples</dt>
               <dd
                 className="font-mono text-text"
                 data-testid="simples-engine-version"
@@ -338,7 +338,7 @@ export function SimplesView({ me, initialClientId }: SimplesViewProps) {
               </dd>
             </div>
             <div>
-              <dt>regularEngineVersion</dt>
+              <dt>Regime regular</dt>
               <dd
                 className="font-mono text-text"
                 data-testid="regular-engine-version"
@@ -347,15 +347,26 @@ export function SimplesView({ me, initialClientId }: SimplesViewProps) {
               </dd>
             </div>
             <div>
-              <dt>fiscalRuleVersionId</dt>
+              <dt>Versão das regras</dt>
               <dd
-                className="break-all font-mono text-text"
+                className="text-text"
                 data-testid="simples-fiscal-rule-version"
               >
-                {result.versions.fiscalRuleVersionId}
+                Regime {result.versions.regularEngineVersion}
               </dd>
             </div>
           </dl>
+          <details className="text-xs text-text3">
+            <summary className="cursor-pointer select-none text-text2">
+              Detalhe técnico da versão
+            </summary>
+            <p
+              className="mt-1 break-all font-mono text-[11px]"
+              data-testid="simples-fiscal-rule-id"
+            >
+              {result.versions.fiscalRuleVersionId}
+            </p>
+          </details>
 
           <CrcDisclaimerBlock
             disclaimer={result.meta.disclaimer || CRC_DISCLAIMER}

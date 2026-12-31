@@ -12,9 +12,14 @@ export function AuthErrorBanner({ error }: { error: unknown }) {
         className="rounded-md border border-[color:var(--red)] bg-[color:var(--red-soft)] px-3 py-2 text-sm text-text"
       >
         <p className="font-medium">{error.message}</p>
-        <p className="mt-1 font-mono text-xs text-text3">
-          {error.code} · {error.correlationId}
-        </p>
+        {error.correlationId ? (
+          <details className="mt-2 text-xs text-text3">
+            <summary className="cursor-pointer select-none list-outside marker:text-text3">
+              Código de suporte
+            </summary>
+            <p className="mt-1 break-all font-mono tabular-nums">{error.correlationId}</p>
+          </details>
+        ) : null}
       </div>
     );
   }

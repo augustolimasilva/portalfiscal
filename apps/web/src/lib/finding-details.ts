@@ -41,11 +41,15 @@ export function buildComparativeRows(
       recalculated: asText(recalculated.cst),
     },
     {
-      field: 'cClassTrib',
+      field: 'Classificação tributária',
       declared: asText(declared.cClassTrib),
       recalculated: asText(recalculated.cClassTrib),
     },
-    { field: 'vBC', declared: vBcDeclared, recalculated: vBcRecalc },
+    {
+      field: 'Base de cálculo',
+      declared: vBcDeclared,
+      recalculated: vBcRecalc,
+    },
     {
       field: 'Alíquota CBS',
       declared: '—',
@@ -67,17 +71,17 @@ export function buildComparativeRows(
       recalculated: asText(recalculated.ibsBrl),
     },
     {
-      field: 'diffCbsBrl',
+      field: 'Diferença de CBS (R$)',
       declared: asText(root.diffCbsBrl),
       recalculated: asText(root.diffCbsBrl),
     },
     {
-      field: 'diffIbsBrl',
+      field: 'Diferença de IBS (R$)',
       declared: asText(root.diffIbsBrl),
       recalculated: asText(root.diffIbsBrl),
     },
     {
-      field: 'riskBrl',
+      field: 'Risco (R$)',
       declared: asText(root.riskBrl),
       recalculated: asText(root.riskBrl),
     },

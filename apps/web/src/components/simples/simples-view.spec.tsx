@@ -190,8 +190,13 @@ describe('SimplesView (#32)', () => {
       'rtc-regular-1.2.0',
     );
     expect(screen.getByTestId('simples-fiscal-rule-version')).toHaveTextContent(
+      'Regime rtc-regular-1.2.0',
+    );
+    expect(screen.getByTestId('simples-fiscal-rule-id')).toHaveTextContent(
       '33333333-3333-3333-3333-333333333333',
     );
+    expect(screen.queryByText('fiscalRuleVersionId')).not.toBeInTheDocument();
+    expect(screen.queryByText('simplesEngineVersion')).not.toBeInTheDocument();
     expect(screen.getByTestId('crc-disclaimer')).toHaveTextContent(
       CRC_DISCLAIMER,
     );

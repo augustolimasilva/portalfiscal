@@ -249,19 +249,60 @@ export class HttpAsaasBillingAdapter implements AsaasBillingAdapter {
         'GET',
         `/payments?customer=${encodeURIComponent(asaasCustomerId)}&limit=20`,
       );
-      return (row.data ?? []).map((p) => ({
+      const payments = row.data ?? [];
+      const nfseByPayment = await this.mapAuthorizedNfseUrls(asaasCustomerId);
+      return payments.map((p) => ({
         id: p.id,
         status: p.status ?? 'UNKNOWN',
         valueCents: Math.round((p.value ?? 0) * 100),
         dueDate: p.dueDate ?? '',
         invoiceUrl: p.invoiceUrl ?? p.bankSlipUrl ?? null,
-        // NFS-e é emitida pelo Asaas; o link só aparece quando disponível.
-        nfseUrl: null,
+        nfseUrl: nfseByPayment.get(p.id) ?? null,
       }));
     } catch (error) {
       if (error instanceof ApiException) throw error;
       return [];
     }
+  }
+
+  /**
+   * NFS-e autorizada do Asaas (`GET /v3/invoices`): usa `pdfUrl` quando
+   * `status = AUTHORIZED` e casa pelo `payment` da cobrança (arq. #71 item 8).
+   */
+  private async mapAuthorizedNfseUrls(
+    asaasCustomerId: string,
+  ): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    try {
+      const row = await this.request<{
+        data?: Array<{
+          payment?: string;
+          status?: string;
+          pdfUrl?: string | null;
+        }>;
+      }>(
+        'GET',
+        `/invoices?customer=${encodeURIComponent(asaasCustomerId)}&limit=100`,
+      );
+      for (const invoice of row.data ?? []) {
+        if (
+          invoice.status === 'AUTHORIZED' &&
+          invoice.payment &&
+          invoice.pdfUrl
+        ) {
+          map.set(invoice.payment, invoice.pdfUrl);
+        }
+      }
+    } catch (error) {
+      this.logger.warn(
+        {
+          err: error instanceof Error ? error.message : 'unknown',
+          asaasCustomerId,
+        },
+        'Falha ao consultar NFS-e Asaas; nfseUrl permanece nulo',
+      );
+    }
+    return map;
   }
 
   async listOpenPayments(

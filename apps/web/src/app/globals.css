@@ -19,6 +19,8 @@
   --indigo-soft: rgba(99, 102, 241, 0.14);
   --amber: #f59e0b;
   --amber-soft: rgba(245, 158, 11, 0.13);
+  /* Fundo sólido opaco do banner sticky de impersonação (contraste AA com --text). */
+  --amber-banner: #2a2110;
   --red: #f43f5e;
   --red-soft: rgba(244, 63, 94, 0.13);
   --shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.8);
@@ -41,6 +43,8 @@ html[data-theme='light'] {
   --indigo-soft: rgba(79, 70, 229, 0.09);
   --amber: #b45309;
   --amber-soft: rgba(217, 119, 6, 0.12);
+  /* Fundo sólido opaco do banner sticky de impersonação (contraste AA com --text). */
+  --amber-banner: #fef3c7;
   --red: #e11d48;
   --red-soft: rgba(225, 29, 72, 0.09);
   --shadow: 0 30px 80px -40px rgba(9, 9, 11, 0.35);

@@ -424,10 +424,10 @@ export function PrecificacaoView({
                     {formatBrl(item.pAtual)}
                   </td>
                   <td className="px-3 py-2 font-mono tabular-nums">
-                    P_base {formatBrl(item.pBase2027)}
+                    Preço base {formatBrl(item.pBase2027)}
                   </td>
                   <td className="px-3 py-2 font-mono tabular-nums">
-                    P_base {formatBrl(item.keepPrice.pBase2027)}
+                    Preço base {formatBrl(item.keepPrice.pBase2027)}
                   </td>
                 </tr>
                 <tr className="border-t border-border odd:bg-surface2/40">
@@ -509,11 +509,15 @@ export function PrecificacaoView({
             <span className="font-mono">{formatRateDisplay(item.tCbs2027)}</span>
             {' · '}IBS{' '}
             <span className="font-mono">{formatRateDisplay(item.tIbs2027)}</span>
-            {' · '}fiscalRuleVersionId{' '}
-            <span className="break-all font-mono">
-              {simulation?.meta.fiscalRuleVersionId}
-            </span>
           </p>
+          <details className="text-xs text-text3">
+            <summary className="cursor-pointer select-none text-text2">
+              Detalhe técnico da versão das regras
+            </summary>
+            <p className="mt-1 break-all font-mono text-[11px]">
+              {simulation?.meta.fiscalRuleVersionId}
+            </p>
+          </details>
 
           <div className="flex flex-wrap gap-2">
             <Button

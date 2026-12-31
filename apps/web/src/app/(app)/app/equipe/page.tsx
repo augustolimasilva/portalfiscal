@@ -6,7 +6,7 @@ export default async function EquipePage() {
   return (
     <PlaceholderPage
       title="Equipe e convites"
-      description="Convites de 48h, perfis RBAC e fila aberta — exclusivo do TENANT_OWNER."
+      description="Convites de 48h, perfis da equipe e fila aberta — exclusivo do Dono."
     />
   );
 }

@@ -1,16 +1,19 @@
 'use client';
 
 import { CRC_DISCLAIMER } from '@saas-fiscal/shared';
-import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
+import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { ImpersonationBanner } from '@/components/app/impersonation-banner';
 import { AppSidebar } from '@/components/app/app-sidebar';
+import { TenantAccessBanner } from '@/components/app/tenant-access-banner';
 import { ThemeToggle } from '@/components/app/theme-toggle';
 import { Button } from '@/components/ui/button';
 import { tenantAuthApi } from '@/lib/api/auth';
 import type { AuthMeResponse } from '@/lib/api/types';
 import { navItemsForRole } from '@/lib/auth/nav';
+import { tenantRoleLabel } from '@/lib/labels-ui';
 
 type AppShellProps = {
   me: AuthMeResponse;
@@ -19,11 +22,15 @@ type AppShellProps = {
 
 export function AppShell({ me, children }: AppShellProps) {
   const router = useRouter();
+  const pathname = usePathname();
+  const queryClient = useQueryClient();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const navItems = navItemsForRole(me.user.role);
+  const hideShellAccessBanner =
+    pathname === '/app/plano' || pathname.startsWith('/app/plano/');
 
   useEffect(() => {
     if (!drawerOpen) {
@@ -57,6 +64,7 @@ export function AppShell({ me, children }: AppShellProps) {
     } catch {
       // Mesmo com falha, limpa a área autenticada no cliente.
     } finally {
+      queryClient.clear();
       router.replace('/login');
       router.refresh();
     }
@@ -113,7 +121,9 @@ export function AppShell({ me, children }: AppShellProps) {
                 <p className="truncate text-sm font-semibold text-text">
                   {me.tenant.name}
                 </p>
-                <p className="truncate text-xs text-text3">{me.user.role}</p>
+                <p className="truncate text-xs text-text3">
+                  {tenantRoleLabel(me.user.role)}
+                </p>
               </div>
               <p className="hidden text-sm text-text2 desktop:block">
                 Plano {me.tenant.planCode} · {me.quotas.clientsUsed}/
@@ -135,7 +145,8 @@ export function AppShell({ me, children }: AppShellProps) {
             </div>
           </header>
 
-          <main className="min-w-0 flex-1 px-3 py-5 laptop:px-6 laptop:py-6">
+          <main className="min-w-0 flex-1 space-y-4 px-3 py-5 laptop:px-6 laptop:py-6">
+            {hideShellAccessBanner ? null : <TenantAccessBanner me={me} />}
             {children}
           </main>
 

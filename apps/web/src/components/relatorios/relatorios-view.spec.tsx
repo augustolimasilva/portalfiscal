@@ -131,6 +131,32 @@ describe('RelatoriosView impersonação (PR #93 QA)', () => {
   });
 });
 
+describe('RelatoriosView rótulos (QA E2E #98)', () => {
+  beforeEach(() => {
+    beforeEachMocks();
+  });
+
+  it('mostra gerado por nome (nunca UUID) e Preço base/final na prévia', async () => {
+    render(<RelatoriosView me={me()} />, { wrapper });
+
+    await waitFor(() => {
+      expect(screen.getByText(/gerado por Carlos Lima/i)).toBeTruthy();
+    });
+    expect(screen.queryByText(/gerado por u1/i)).toBeNull();
+    expect(screen.queryByText(/gerado por [0-9a-f]{8}/i)).toBeNull();
+
+    await waitFor(() => {
+      expect(screen.getByText('Preço base')).toBeTruthy();
+      expect(screen.getByText('Preço final')).toBeTruthy();
+    });
+    expect(screen.queryByText('P_base')).toBeNull();
+    expect(screen.queryByText('P_final')).toBeNull();
+    expect(screen.getByText(/Vigente desde 01\/01\/2026/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Gerar relatório' })).toBeTruthy();
+    expect(screen.getByText('Código do relatório de origem')).toBeTruthy();
+  });
+});
+
 function beforeEachMocks() {
   vi.mocked(clientsApi.list).mockResolvedValue({
     data: [
@@ -165,7 +191,8 @@ function beforeEachMocks() {
         version: 1,
         deliveryStatus: 'GENERATED',
         fiscalRuleVersionId: '33333333-3333-4333-8333-333333333333',
-        generatedBy: 'u1',
+        fiscalRuleLabel: 'Vigente desde 01/01/2026 · regime 1.0.0',
+        generatedBy: { name: 'Carlos Lima', email: 'carlos@ex.com' },
         createdAt: new Date().toISOString(),
       },
     ],
@@ -191,11 +218,16 @@ function beforeEachMocks() {
       logoUrl: null,
       primaryColorHex: '#10B981',
     },
-    kpis: [],
-    bodyLines: [],
+    kpis: [
+      { label: 'P_base', value: '100.00' },
+      { label: 'P_final', value: '110.00' },
+    ],
+    bodyLines: ['1. P_base=100.00 CBS=9.00 IBS=1.00 P_final=110.00'],
     notices: [],
     aiSummaryText: null,
     fiscalRuleVersionId: '33333333-3333-4333-8333-333333333333',
+    fiscalRuleLabel: 'Vigente desde 01/01/2026 · regime 1.0.0',
+    generatedBy: { name: 'Carlos Lima', email: 'carlos@ex.com' },
     meta: {
       fiscalRuleVersionId: '33333333-3333-4333-8333-333333333333',
       disclaimer: 'CRC',

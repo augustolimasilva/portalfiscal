@@ -10,39 +10,50 @@ import { Button } from '@/components/ui/button';
 import { integrationsApi } from '@/lib/api/integrations';
 import { queryKeys } from '@/lib/api/query-keys';
 import { formatIsoDateTime } from '@/lib/format';
+import { captureJobStatusLabel } from '@/lib/labels-ui';
 
 const CAPTURE_PROVIDERS: Array<{
   value: Exclude<IntegrationProviderName, 'WHATSAPP_META'>;
   label: string;
-  fields: Array<{ key: string; label: string; type?: 'password' | 'text' }>;
+  fields: Array<{
+    key: string;
+    label: string;
+    type?: 'password' | 'text';
+    hint?: string;
+  }>;
 }> = [
   {
     value: 'SIEG',
     label: 'SIEG',
     fields: [
-      { key: 'jwt', label: 'JWT / Bearer', type: 'password' },
-      { key: 'apiKey', label: 'API Key', type: 'password' },
+      {
+        key: 'jwt',
+        label: 'Token de acesso SIEG',
+        type: 'password',
+        hint: 'No painel da SIEG: Integrações → copie o token de acesso à API.',
+      },
+      { key: 'apiKey', label: 'Chave de integração', type: 'password' },
     ],
   },
   {
     value: 'QIVE',
     label: 'Qive',
     fields: [
-      { key: 'apiId', label: 'API ID', type: 'text' },
-      { key: 'apiKey', label: 'API Key', type: 'password' },
+      { key: 'apiId', label: 'Identificador', type: 'text' },
+      { key: 'apiKey', label: 'Chave de integração', type: 'password' },
     ],
   },
   {
     value: 'FOCUS_NFE',
     label: 'Focus NFe',
-    fields: [{ key: 'token', label: 'Token', type: 'password' }],
+    fields: [{ key: 'token', label: 'Chave de integração', type: 'password' }],
   },
   {
     value: 'NUVEM_FISCAL',
     label: 'Nuvem Fiscal',
     fields: [
-      { key: 'clientId', label: 'Client ID', type: 'text' },
-      { key: 'clientSecret', label: 'Client Secret', type: 'password' },
+      { key: 'clientId', label: 'Identificador do cliente', type: 'text' },
+      { key: 'clientSecret', label: 'Chave de integração', type: 'password' },
     ],
   },
 ];
@@ -143,8 +154,8 @@ export function CaptureIntegrations({
         Captura automática (SIEG / Qive / Focus / Nuvem)
       </h2>
       <p className="text-xs text-text3">
-        Credenciais são cifradas no servidor (AES-256-GCM) e nunca reaparecem
-        após o salvamento.
+        Suas credenciais ficam protegidas e não são exibidas de novo depois de
+        salvas.
       </p>
 
       <AuthErrorBanner
@@ -221,6 +232,9 @@ export function CaptureIntegrations({
                 data-testid={`capture-cred-${field.key}`}
                 className="mt-1 min-h-touch w-full rounded-md border border-border2 bg-surface3 px-3 font-mono text-sm text-text"
               />
+              {field.hint ? (
+                <span className="mt-1 block text-xs text-text3">{field.hint}</span>
+              ) : null}
             </label>
           ))}
 
@@ -289,13 +303,13 @@ export function CaptureIntegrations({
 
       <div className="space-y-2">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-text3">
-          Histórico de capture-jobs
+          Histórico de capturas
         </h3>
         {captureJobsQuery.isLoading ? (
-          <LoadingBlock label="Carregando jobs…" />
+          <LoadingBlock label="Carregando capturas…" />
         ) : (captureJobsQuery.data?.data.length ?? 0) === 0 ? (
           <EmptyBlock
-            title="Nenhum job de captura"
+            title="Nenhuma captura"
             description="Dispare uma sincronização para ver o histórico."
           />
         ) : (
@@ -306,10 +320,12 @@ export function CaptureIntegrations({
                 className="rounded-md border border-border bg-surface2 px-3 py-2"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="font-mono text-xs tabular-nums text-text3">
-                    {job.id.slice(0, 8)}…
+                  <p className="text-sm font-medium text-text">
+                    Captura · {formatIsoDateTime(job.createdAt)}
                   </p>
-                  <p className="text-xs text-text2">{job.status}</p>
+                  <p className="text-xs text-text2">
+                    {captureJobStatusLabel(job.status)}
+                  </p>
                 </div>
                 <p className="mt-1 font-mono text-sm tabular-nums text-text">
                   {job.docsImported ?? 0}/{job.docsFound ?? 0} importados

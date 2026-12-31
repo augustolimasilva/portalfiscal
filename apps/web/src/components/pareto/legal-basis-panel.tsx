@@ -1,11 +1,9 @@
 'use client';
 
-import { CRC_DISCLAIMER } from '@saas-fiscal/shared';
 import { useMutation } from '@tanstack/react-query';
 import { useEffect, useId, useState } from 'react';
 
 import { AuthErrorBanner } from '@/components/auth/auth-error';
-import { CrcDisclaimerBlock } from '@/components/fiscal/crc-disclaimer-block';
 import { SemaphoreBadge } from '@/components/fiscal/semaphore-badge';
 import {
   AlertConfirmModal,
@@ -29,6 +27,7 @@ import {
   parseFindingDetails,
 } from '@/lib/finding-details';
 import { formatBrl, formatIsoDate } from '@/lib/format';
+import { findingCodeLabel } from '@/lib/labels-ui';
 import {
   findingSeverityLabel,
   findingStatusLabel,
@@ -166,36 +165,46 @@ export function LegalBasisPanel({
             </div>
             <div>
               <dt className="text-xs text-text3">Código</dt>
-              <dd className="font-mono text-text">{finding.code}</dd>
+              <dd className="text-text">{findingCodeLabel(finding.code)}</dd>
             </div>
             <div>
-              <dt className="text-xs text-text3">fiscalRuleVersionId</dt>
-              <dd className="break-all font-mono text-xs text-text2">
-                {finding.fiscalRuleVersionId}
+              <dt className="text-xs text-text3">Versão das regras</dt>
+              <dd className="text-xs text-text2">
+                Vigente desde {formatIsoDate(finding.effectiveFrom)}
               </dd>
             </div>
             {meta ? (
               <>
                 <div>
-                  <dt className="text-xs text-text3">rtcRegularVersion</dt>
+                  <dt className="text-xs text-text3">Regime regular</dt>
                   <dd className="font-mono text-xs text-text2">
                     {meta.rtcRegularVersion}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-text3">cclasstribDate</dt>
+                  <dt className="text-xs text-text3">
+                    Data da tabela de classificação
+                  </dt>
                   <dd className="font-mono text-xs text-text2">
                     {formatIsoDate(meta.cclasstribDate)}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-text3">siscomexNcmDate</dt>
+                  <dt className="text-xs text-text3">Data NCM (Siscomex)</dt>
                   <dd className="font-mono text-xs text-text2">
                     {formatIsoDate(meta.siscomexNcmDate)}
                   </dd>
                 </div>
               </>
             ) : null}
+            <details className="text-xs text-text3">
+              <summary className="cursor-pointer select-none text-text2">
+                Detalhe técnico da versão
+              </summary>
+              <p className="mt-1 break-all font-mono text-[11px]">
+                {finding.fiscalRuleVersionId}
+              </p>
+            </details>
             <div>
               <dt className="text-xs text-text3">Vigência</dt>
               <dd className="font-mono text-xs text-text2">
@@ -380,9 +389,6 @@ export function LegalBasisPanel({
             </section>
           ) : null}
 
-          <CrcDisclaimerBlock
-            disclaimer={meta?.disclaimer ?? CRC_DISCLAIMER}
-          />
         </div>
       </aside>
 

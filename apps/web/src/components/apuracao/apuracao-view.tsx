@@ -1,15 +1,11 @@
 'use client';
 
-import {
-  CRC_DISCLAIMER,
-  type CreateCbsReconciliationRequest,
-} from '@saas-fiscal/shared';
+import { type CreateCbsReconciliationRequest } from '@saas-fiscal/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 import { AuthErrorBanner } from '@/components/auth/auth-error';
 import { CompetenceSelector } from '@/components/fiscal/competence-selector';
-import { CrcDisclaimerBlock } from '@/components/fiscal/crc-disclaimer-block';
 import { EmptyBlock, LoadingBlock } from '@/components/fiscal/loading-block';
 import { ReadOnlyNotice } from '@/components/fiscal/read-only-notice';
 import { Button } from '@/components/ui/button';
@@ -75,6 +71,8 @@ export function ApuracaoView({
     null,
   );
   const [pdfMessage, setPdfMessage] = useState<string | null>(null);
+  const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const clientsQuery = useQuery({
     queryKey: queryKeys.clients(tenantId, 1, 100),
@@ -144,7 +142,7 @@ export function ApuracaoView({
     },
     onSuccess: (result) => {
       setPdfMessage(
-        `PDF executivo enfileirado (relatório ${result.reportId.slice(0, 8)}…). Acompanhe em Relatórios.`,
+        'PDF executivo enfileirado. Acompanhe em Relatórios.',
       );
       void queryClient.invalidateQueries({
         queryKey: ['reports', tenantId],
@@ -163,11 +161,6 @@ export function ApuracaoView({
     historyQuery.error ??
     uploadMutation.error ??
     pdfMutation.error;
-
-  const disclaimer =
-    latest?.meta.disclaimer ??
-    historyQuery.data?.meta.disclaimer ??
-    CRC_DISCLAIMER;
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
@@ -211,25 +204,47 @@ export function ApuracaoView({
         </label>
 
         {!writeLocked ? (
-          <label className="text-sm text-text2">
-            Upload JSON da Apuração Assistida
+          <div className="text-sm text-text2">
+            <p className="font-medium text-text">Enviar arquivo da Apuração Assistida</p>
             <input
+              ref={fileInputRef}
               type="file"
               accept="application/json,.json"
               data-testid="apuracao-upload"
               disabled={uploadMutation.isPending || !activeClientId}
-              className="mt-1 block w-full min-h-touch text-sm text-text2 file:mr-3 file:min-h-touch file:rounded-md file:border-0 file:bg-emerald file:px-3 file:font-semibold file:text-bg"
+              className="sr-only"
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 event.target.value = '';
-                if (!file) return;
+                if (!file) {
+                  setSelectedFileName(null);
+                  return;
+                }
+                setSelectedFileName(file.name);
                 uploadMutation.mutate(file);
               }}
             />
-          </label>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={uploadMutation.isPending || !activeClientId}
+                data-testid="apuracao-upload-button"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                Escolher arquivo
+              </Button>
+              <span
+                className="min-w-0 truncate text-xs text-text3"
+                data-testid="apuracao-upload-filename"
+              >
+                {selectedFileName ?? 'Nenhum arquivo selecionado'}
+              </span>
+            </div>
+          </div>
         ) : (
           <p className="self-end text-xs text-amber" data-testid="apuracao-upload-locked">
-            Upload bloqueado para visualizador / sessão somente leitura.
+            Envio bloqueado para visualizador / sessão somente leitura.
           </p>
         )}
       </section>
@@ -353,11 +368,9 @@ export function ApuracaoView({
           {rows.length === 0 ? (
             <EmptyBlock
               title="Nenhuma linha neste filtro"
-              description="Ajuste o filtro de status ou envie outro JSON."
+              description="Ajuste o filtro de status ou envie outro arquivo."
             />
           ) : null}
-
-          <CrcDisclaimerBlock disclaimer={disclaimer} />
         </section>
       ) : null}
 
@@ -368,11 +381,11 @@ export function ApuracaoView({
         {historyQuery.isLoading ? (
           <LoadingBlock label="Carregando histórico…" />
         ) : (historyQuery.data?.data.length ?? 0) === 0 ? (
-          <EmptyBlock
-            title="Nenhum batimento nesta competência"
-            description="Faça upload do JSON oficial da Apuração Assistida CBS."
-          />
-        ) : (
+            <EmptyBlock
+              title="Nenhum batimento nesta competência"
+              description="Envie o arquivo oficial da Apuração Assistida CBS."
+            />
+          ) : (
           <ul className="space-y-2" data-testid="apuracao-history">
             {(historyQuery.data?.data ?? []).map((row) => (
               <li
@@ -413,7 +426,6 @@ export function ApuracaoView({
             ))}
           </ul>
         )}
-        {!latest ? <CrcDisclaimerBlock disclaimer={disclaimer} /> : null}
       </section>
     </div>
   );

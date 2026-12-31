@@ -70,6 +70,7 @@ Estes tokens são a referência canônica do design system da v1. **Dark mode é
   --indigo-soft: rgba(99, 102, 241, 0.14);
   --amber: #F59E0B;
   --amber-soft: rgba(245, 158, 11, 0.13);
+  --amber-banner: #2A2110; /* sólido opaco — banner sticky de impersonação */
   --red: #F43F5E;
   --red-soft: rgba(244, 63, 94, 0.13);
   --shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.8);
@@ -92,6 +93,7 @@ html[data-theme="light"] {
   --indigo-soft: rgba(79, 70, 229, 0.09);
   --amber: #B45309;
   --amber-soft: rgba(217, 119, 6, 0.12);
+  --amber-banner: #FEF3C7; /* sólido opaco — banner sticky de impersonação */
   --red: #E11D48;
   --red-soft: rgba(225, 29, 72, 0.09);
   --shadow: 0 30px 80px -40px rgba(9, 9, 11, 0.35);
@@ -149,9 +151,15 @@ html[data-theme="light"] {
    - Filtros por estabelecimento (CNPJ), competência e tipo de relatório.
    - Painel de **Pré-visualização Interativa** renderizando o cabeçalho white-label (logo + cor primária do escritório), KPIs, resumo executivo editável e o **disclaimer legal CRC obrigatório** no rodapé.
    - Histórico de versões com trilha de quem gerou e status de envio (`Download`, `WhatsApp`, `E-mail`).
-10. **API & Webhooks (`/app/api-webhooks`):**
-    - Exclusivo `TENANT_OWNER`. Criação/revogação de `X-API-Key` (exibida uma única vez com botão copiar), cadastro de URLs de webhook + eventos e tabela de entregas recentes com status HTTP e payload.
+10. **API Keys (`/app/api-webhooks`) e Plano e assinatura (`/app/plano`):**
+    - Exclusivo do Dono (`TENANT_OWNER`). `/app/plano` exibe plano atual, status do escritório/assinatura, 3 barras de cota (destaque ≥80% e 100%), faturas com link de pagamento e NFS-e (`nfseUrl`), checkout Asaas (Pix/Boleto/Cartão) e avisos `PAST_DUE` / período de teste encerrado / `SUSPENDED` / `CANCELED`. Dono com tenant `BLOCKED` é redirecionado para `/app/plano`. Alertas mostram só a mensagem em português; o `correlationId` fica em detalhe recolhível “Código de suporte”.
+    - `/app/api-webhooks` gerencia API Keys (criar com modal de exibição única + copiar, listar prefixo/escopos/`lastUsedAt`, revogar). Webhooks, rotação de segredo e entregas ficam na Sprint 6.
+    - Em impersonação, as duas telas mostram estado bloqueado sem carregar billing/chaves. Banner global de acesso (`TenantAccessBanner`) antecipa a ação bloqueada em `PAST_DUE`/período de teste encerrado/`SUSPENDED`.
+    - "Lotes recentes" em `/app/clientes` mostra origem legível (sem UUID) e status em português; histórico de capturas usa rótulos PT (ex.: Concluído), sem enums crus.
 11. **Backoffice Interno (`/admin/*`):**
-    - **Dashboard (`/admin`):** MRR, escritórios ativos/trials/inadimplentes, volume mensal de XMLs, consumo global de IA e status das filas BullMQ.
-    - **Processamento por Estabelecimento (`/admin/estabelecimentos` — RF-24):** Filtros por escritório, CNPJ/razão social, origem da captura e status; tabela/cards com Escritório, CNPJ (matriz/filial), origem, XMLs/mês, último lote, latência média RTC, créditos IA por CNPJ e erros de fila; ações rápidas **Inspecionar erros**, **Reprocessar lote** e **Impersonar escritório**.
-    - **Banner de Impersonação (Global no `/app`):** Faixa âmbar fixa no topo informando nome do escritório, modo (`SOMENTE LEITURA`), cronômetro regressivo de 30 min e botão **Encerrar Sessão**.
+    - Shell com badge **PLATAFORMA INTERNA**, drawer abaixo de 1024px e menu por papel (`PLATFORM_SUPER_ADMIN` / `PLATFORM_SUPPORT` / `PLATFORM_SALES_CS`). Mini-CRM fora da Sprint 5.
+    - **Dashboard (`/admin`):** MRR = soma de `plans.price_cents` das assinaturas `ACTIVE` (status do tenant não entra — `SUSPENDED` com assinatura `ACTIVE` conta; no máximo uma assinatura por tenant), com tooltip acessível (teclado/toque) explicando o cálculo; escritórios ativos/períodos de teste/inadimplentes, volume mensal de XMLs, consumo global de IA e status das filas. `PLATFORM_SALES_CS` vê o dashboard com MRR.
+    - **Escritórios (`/admin/escritorios`):** lista com plano, status e uso vs. limites; override/suspensão/reativação (incl. `CANCELED` via o mesmo `PATCH /api/admin/tenants/:id/plan`, só `PLATFORM_SUPER_ADMIN`, com motivo ≥ 10 caracteres e confirmação do status resultante) e catálogo de planos; impersonar com motivo ≥ 10 caracteres.
+    - **Processamento por Estabelecimento (`/admin/estabelecimentos` — RF-24):** Filtros por escritório, CNPJ/razão social, origem e status (incl. `PARTIAL_ERROR`, `UPLOAD_XML`, `PUBLIC_API`); tabela/cards com Escritório, CNPJ (matriz/filial), origem, XMLs/mês, último lote, latência média RTC, créditos IA por CNPJ e erros de fila; ações **Inspecionar erros**, **Reprocessar lote** e **Impersonar escritório**.
+    - **Auditoria (`/admin/auditoria`):** consulta `audit_logs` com filtros, sem segredos e sem editar/excluir.
+    - **Banner de Impersonação (Global no `/app`):** Faixa âmbar sticky no topo com fundo sólido opaco (`--amber-banner`, contraste AA nos temas dark/light), nome do escritório, modo (`SOMENTE LEITURA`), cronômetro regressivo de 30 min e botão **Encerrar Sessão**.

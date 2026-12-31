@@ -548,6 +548,11 @@ export type ReportDeliveryStatus =
   | 'SENT_EMAIL'
   | 'DOWNLOADED';
 
+export type ReportAuthor = {
+  name: string | null;
+  email: string | null;
+};
+
 export type ReportListItem = {
   id: string;
   clientId: string;
@@ -557,7 +562,9 @@ export type ReportListItem = {
   version: number;
   deliveryStatus: ReportDeliveryStatus;
   fiscalRuleVersionId: string;
-  generatedBy: string;
+  /** Rótulo amigável (data de vigência / notes); UUID fica só em detalhe técnico. */
+  fiscalRuleLabel?: string;
+  generatedBy: ReportAuthor;
   createdAt: string;
 };
 
@@ -590,6 +597,8 @@ export type ReportPreviewResponse = {
   notices: string[];
   aiSummaryText: string | null;
   fiscalRuleVersionId: string;
+  fiscalRuleLabel?: string;
+  generatedBy?: ReportAuthor;
   meta: {
     fiscalRuleVersionId: string;
     disclaimer: string;

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   countSemaphores,
   isInPareto80Band,
+  semaphoreLabel,
   sortFindingsByRiskDesc,
 } from './pareto-ui';
 
@@ -16,6 +17,12 @@ describe('pareto-ui (#21)', () => {
         { semaphore: 'GREEN' },
       ]),
     ).toEqual({ RED: 2, AMBER: 1, GREEN: 1 });
+  });
+
+  it('rotula semáforo em português (status, não risco)', () => {
+    expect(semaphoreLabel('RED')).toBe('Crítico');
+    expect(semaphoreLabel('AMBER')).toBe('Atenção');
+    expect(semaphoreLabel('GREEN')).toBe('Conforme');
   });
 
   it('identifica faixa 80%', () => {
