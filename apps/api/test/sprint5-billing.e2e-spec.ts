@@ -494,6 +494,94 @@ describe('Sprint 5 billing Asaas E2E (#69)', () => {
     expect(res.body.code).toBe(ErrorCodes.SUBSCRIPTION_ALREADY_ACTIVE);
   });
 
+  it('B3 — N checkouts paralelos em TRIAL sem asaas_sub_id → 1 assinatura e N-1×409', async () => {
+    const raceSuffix = randomUUID().slice(0, 8);
+    const raceEmail = `billing-race-${raceSuffix}@example.com`;
+    const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
+    const raceTenant = await admin.tenant.create({
+      data: {
+        cnpj: `2${raceSuffix.replace(/\D/g, '').padEnd(13, '0')}`.slice(0, 14),
+        name: `Race Office ${raceSuffix}`,
+        slug: `billing-race-${raceSuffix}`,
+        planId: planStarterId,
+        status: 'TRIAL',
+        trialEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        users: {
+          create: {
+            email: raceEmail,
+            name: 'Race Owner',
+            role: 'TENANT_OWNER',
+            passwordHash,
+            active: true,
+            emailVerifiedAt: new Date(),
+          },
+        },
+        subscriptions: {
+          create: {
+            planId: planStarterId,
+            status: 'TRIAL',
+            asaasCustomerId: null,
+            asaasSubId: null,
+          },
+        },
+      },
+    });
+
+    const login = await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({ email: raceEmail, password });
+    expect(login.status).toBe(201);
+    const raceCookies = parseCookies(login);
+
+    const before = await admin.subscription.count({
+      where: { tenantId: raceTenant.id },
+    });
+    expect(before).toBe(1);
+
+    // Segura o lease enquanto os concorrentes passam pelo FOR UPDATE da prep.
+    asaas.setArtificialDelayMs(200);
+    const n = 6;
+    try {
+      const results = await Promise.all(
+        Array.from({ length: n }, () =>
+          request(app.getHttpServer())
+            .post('/api/tenants/billing/checkout')
+            .set('Cookie', cookieHeader(raceCookies))
+            .send({ planCode: 'starter', billingType: 'PIX' }),
+        ),
+      );
+
+      const oks = results.filter((r) => r.status === 200);
+      const conflicts = results.filter((r) => r.status === 409);
+      expect(oks).toHaveLength(1);
+      expect(conflicts).toHaveLength(n - 1);
+      for (const conflict of conflicts) {
+        expect(conflict.body.code).toBe(ErrorCodes.CHECKOUT_IN_PROGRESS);
+        expect(String(conflict.body.message)).toMatch(/checkout em andamento/i);
+      }
+
+      const afterSubs = await admin.subscription.findMany({
+        where: { tenantId: raceTenant.id },
+        orderBy: { createdAt: 'asc' },
+      });
+      expect(afterSubs).toHaveLength(1);
+      expect(afterSubs[0]?.asaasSubId).toBeTruthy();
+      expect(oks[0]?.body.asaasSubId).toBe(afterSubs[0]?.asaasSubId);
+
+      const lease = await admin.tenant.findUnique({
+        where: { id: raceTenant.id },
+        select: {
+          checkoutInProgressAt: true,
+          checkoutInProgressToken: true,
+        },
+      });
+      expect(lease?.checkoutInProgressAt).toBeNull();
+      expect(lease?.checkoutInProgressToken).toBeNull();
+    } finally {
+      asaas.setArtificialDelayMs(0);
+    }
+  });
+
   it('CA-69.21 — evento desconhecido → 200 IGNORED', async () => {
     const id = `evt_unknown_${suffix}`;
     const res = await request(app.getHttpServer())

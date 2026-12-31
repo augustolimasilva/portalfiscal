@@ -504,12 +504,16 @@ describe('PostgreSQL RLS isolation', () => {
         data: {
           name: 'Escritorio A Atualizado',
           openQueueEnabled: true,
+          checkoutInProgressAt: new Date(),
+          checkoutInProgressToken: 'lease-test',
         },
       });
     });
 
     expect(renamed.name).toBe('Escritorio A Atualizado');
     expect(renamed.openQueueEnabled).toBe(true);
+    expect(renamed.checkoutInProgressToken).toBe('lease-test');
+    expect(renamed.checkoutInProgressAt).toBeTruthy();
     expect(renamed.planId).toBe(planId);
     expect(renamed.status).toBe('TRIAL');
   });

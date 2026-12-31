@@ -134,26 +134,107 @@ export class BillingWebhookService {
   }
 
   async processEvent(asaasEventId: string): Promise<void> {
-    const event = await this.platformPrisma.billingWebhookEvent.findUnique({
-      where: { asaasEventId },
-    });
-    if (!event) return;
-    if (event.status === 'PROCESSED' || event.status === 'IGNORED') return;
+    // 1) Sob advisory lock: status terminal + claim de RECEIVED/FAILED (sem HTTP).
+    const batch = await this.claimEventsForProcessing(asaasEventId);
+    if (!batch) return;
 
-    const subscription = await this.resolveSubscription(event);
-    if (!subscription) {
-      await this.markIgnored(event.id, 'SUBSCRIPTION_NOT_FOUND');
+    const { subscriptionId, asaasSubId, events } = batch;
+
+    if (!asaasSubId) {
+      await this.platformPrisma.$transaction(async (tx) => {
+        await this.withSubscriptionLock(tx, subscriptionId);
+        for (const ev of events) {
+          await this.markIgnoredTx(tx, ev.id, 'SUBSCRIPTION_NOT_FOUND');
+        }
+      });
       return;
     }
 
-    await this.platformPrisma.$transaction(async (tx) => {
-      await tx.$executeRaw`
-        SELECT pg_advisory_xact_lock(hashtextextended(${subscription.id}::text, 0))
-      `;
+    // 2) HTTP ao Asaas fora da transação (timeout no adapter); serialização
+    //    por tenant fica nos locks das fases 1 e 3.
+    const remoteSub = await this.asaas.getSubscription(asaasSubId);
 
-      // Re-lê eventos RECEIVED da assinatura em ordem de chegada.
-      // Só filtra por asaasSubId quando ele existe — `undefined` no OR
-      // remove o predicado e poderia casar eventos de outros tenants.
+    if (!remoteSub) {
+      await this.platformPrisma.$transaction(async (tx) => {
+        await this.withSubscriptionLock(tx, subscriptionId);
+        await this.applyAsaasUnavailable(tx, subscriptionId, events);
+      });
+      return;
+    }
+
+    const paymentById = new Map<
+      string,
+      Awaited<ReturnType<AsaasBillingAdapter['getPayment']>>
+    >();
+    for (const ev of events) {
+      if (!ev.asaasPaymentId || paymentById.has(ev.asaasPaymentId)) continue;
+      if (
+        ev.eventType === 'PAYMENT_CONFIRMED' ||
+        ev.eventType === 'PAYMENT_RECEIVED' ||
+        ev.eventType === 'PAYMENT_OVERDUE'
+      ) {
+        paymentById.set(
+          ev.asaasPaymentId,
+          await this.asaas.getPayment(ev.asaasPaymentId),
+        );
+      }
+    }
+    const openOverdue = await this.asaas.listOpenPayments(remoteSub.id);
+
+    // 3) Persistência sob o mesmo advisory lock.
+    await this.platformPrisma.$transaction(async (tx) => {
+      await this.withSubscriptionLock(tx, subscriptionId);
+      await this.applyAsaasState(
+        tx,
+        subscriptionId,
+        events,
+        remoteSub,
+        paymentById,
+        openOverdue,
+      );
+    });
+  }
+
+  /**
+   * Claim sob advisory lock: checagem de PROCESSED/IGNORED só depois do lock
+   * (evita job duplicado reconciliar com lista vazia).
+   */
+  private async claimEventsForProcessing(asaasEventId: string): Promise<{
+    subscriptionId: string;
+    asaasSubId: string | null;
+    events: Array<{
+      id: string;
+      asaasEventId: string;
+      eventType: string;
+      asaasPaymentId: string | null;
+      eventCreatedAt: Date | null;
+      attempts: number;
+    }>;
+  } | null> {
+    return this.platformPrisma.$transaction(async (tx) => {
+      const event = await tx.billingWebhookEvent.findUnique({
+        where: { asaasEventId },
+      });
+      if (!event) return null;
+
+      const subscription = await this.resolveSubscription(tx, event);
+      if (!subscription) {
+        if (event.status === 'RECEIVED' || event.status === 'FAILED') {
+          await this.markIgnoredTx(tx, event.id, 'SUBSCRIPTION_NOT_FOUND');
+        }
+        return null;
+      }
+
+      await this.withSubscriptionLock(tx, subscription.id);
+
+      const fresh = await tx.billingWebhookEvent.findUnique({
+        where: { asaasEventId },
+      });
+      if (!fresh) return null;
+      if (fresh.status === 'PROCESSED' || fresh.status === 'IGNORED') {
+        return null;
+      }
+
       const orFilters: Array<{
         subscriptionId?: string;
         asaasSubId?: string;
@@ -163,8 +244,6 @@ export class BillingWebhookService {
         orFilters.push({ asaasSubId: subscription.asaasSubId });
       }
 
-      // RECEIVED (novo) + FAILED (retry após ASAAS_UNAVAILABLE). Sem FAILED o
-      // fallback attempts>=5 e o reprocesso pós-instabilidade nunca rodavam.
       const events = await tx.billingWebhookEvent.findMany({
         where: {
           status: { in: ['RECEIVED', 'FAILED'] },
@@ -173,8 +252,6 @@ export class BillingWebhookService {
         orderBy: [{ receivedAt: 'asc' }, { id: 'asc' }],
       });
 
-      // Incrementa attempts e passa o valor já atualizado ao applyAsaasState
-      // (senão o fallback >= 5 lia o valor antigo em memória e nunca disparava).
       const withAttempts: typeof events = [];
       for (const ev of events) {
         const updated = await tx.billingWebhookEvent.update({
@@ -188,16 +265,34 @@ export class BillingWebhookService {
         withAttempts.push(updated);
       }
 
-      await this.applyAsaasState(tx, subscription.id, withAttempts);
+      if (withAttempts.length === 0) return null;
+
+      return {
+        subscriptionId: subscription.id,
+        asaasSubId: subscription.asaasSubId,
+        events: withAttempts,
+      };
     });
   }
 
-  private async resolveSubscription(event: {
-    asaasSubId: string | null;
-    payloadJson: Prisma.JsonValue;
-  }) {
+  private async withSubscriptionLock(
+    tx: Tx,
+    subscriptionId: string,
+  ): Promise<void> {
+    await tx.$executeRaw`
+      SELECT pg_advisory_xact_lock(hashtextextended(${subscriptionId}::text, 0))
+    `;
+  }
+
+  private async resolveSubscription(
+    db: Tx | PlatformPrismaService,
+    event: {
+      asaasSubId: string | null;
+      payloadJson: Prisma.JsonValue;
+    },
+  ) {
     if (event.asaasSubId) {
-      const bySub = await this.platformPrisma.subscription.findFirst({
+      const bySub = await db.subscription.findFirst({
         where: { asaasSubId: event.asaasSubId },
       });
       if (bySub) return bySub;
@@ -208,10 +303,45 @@ export class BillingWebhookService {
       payload.subscription?.customer ?? payload.payment?.customer ?? null;
     if (!customerId) return null;
 
-    return this.platformPrisma.subscription.findFirst({
+    return db.subscription.findFirst({
       where: { asaasCustomerId: customerId },
       orderBy: { createdAt: 'desc' },
     });
+  }
+
+  private async applyAsaasUnavailable(
+    tx: Tx,
+    subscriptionId: string,
+    events: Array<{
+      id: string;
+      eventCreatedAt: Date | null;
+      attempts: number;
+    }>,
+  ): Promise<void> {
+    const sub = await tx.subscription.findUnique({
+      where: { id: subscriptionId },
+    });
+    if (!sub) return;
+
+    for (const ev of events) {
+      if (
+        ev.attempts >= 5 &&
+        ev.eventCreatedAt &&
+        sub.lastEventAt &&
+        ev.eventCreatedAt.getTime() < sub.lastEventAt.getTime()
+      ) {
+        await this.markIgnoredTx(tx, ev.id, 'OUT_OF_ORDER');
+        continue;
+      }
+      if (ev.attempts >= 5) {
+        await this.applyEventFallback(tx, sub.id, ev.id);
+        continue;
+      }
+      await tx.billingWebhookEvent.update({
+        where: { id: ev.id },
+        data: { status: 'FAILED', lastError: 'ASAAS_UNAVAILABLE' },
+      });
+    }
   }
 
   private async applyAsaasState(
@@ -225,6 +355,12 @@ export class BillingWebhookService {
       eventCreatedAt: Date | null;
       attempts: number;
     }>,
+    remoteSub: { id: string; status: string; nextDueDate: string | null },
+    paymentById: Map<
+      string,
+      Awaited<ReturnType<AsaasBillingAdapter['getPayment']>>
+    >,
+    openOverdue: Awaited<ReturnType<AsaasBillingAdapter['listOpenPayments']>>,
   ): Promise<void> {
     const sub = await tx.subscription.findUnique({
       where: { id: subscriptionId },
@@ -237,32 +373,13 @@ export class BillingWebhookService {
       return;
     }
 
-    const remoteSub = await this.asaas.getSubscription(sub.asaasSubId);
-
-    if (!remoteSub) {
-      for (const ev of events) {
-        if (
-          ev.attempts >= 5 &&
-          ev.eventCreatedAt &&
-          sub.lastEventAt &&
-          ev.eventCreatedAt.getTime() < sub.lastEventAt.getTime()
-        ) {
-          await this.markIgnoredTx(tx, ev.id, 'OUT_OF_ORDER');
-          continue;
-        }
-        if (ev.attempts >= 5) {
-          await this.applyEventFallback(tx, sub.id, ev.id);
-          continue;
-        }
-        await tx.billingWebhookEvent.update({
-          where: { id: ev.id },
-          data: { status: 'FAILED', lastError: 'ASAAS_UNAVAILABLE' },
-        });
-      }
-      return;
-    }
-
-    const desired = await this.computeDesiredState(sub, remoteSub, events);
+    const desired = this.computeDesiredState(
+      sub,
+      remoteSub,
+      events,
+      paymentById,
+      openOverdue,
+    );
 
     // SUSPENDED nunca muda por webhook
     if (sub.tenant.status === 'SUSPENDED') {
@@ -353,7 +470,7 @@ export class BillingWebhookService {
     }
   }
 
-  private async computeDesiredState(
+  private computeDesiredState(
     sub: {
       id: string;
       tenantId: string;
@@ -373,6 +490,11 @@ export class BillingWebhookService {
       asaasPaymentId: string | null;
       eventCreatedAt: Date | null;
     }>,
+    paymentById: Map<
+      string,
+      Awaited<ReturnType<AsaasBillingAdapter['getPayment']>>
+    >,
+    openOverdue: Awaited<ReturnType<AsaasBillingAdapter['listOpenPayments']>>,
   ) {
     const supersededEventIds = new Set<string>();
     let subscriptionStatus = sub.status;
@@ -403,7 +525,7 @@ export class BillingWebhookService {
           ev.eventType === 'PAYMENT_RECEIVED'
         ) {
           if (ev.asaasPaymentId) {
-            const payment = await this.asaas.getPayment(ev.asaasPaymentId);
+            const payment = paymentById.get(ev.asaasPaymentId) ?? null;
             if (
               !payment ||
               payment.status === 'CONFIRMED' ||
@@ -418,7 +540,7 @@ export class BillingWebhookService {
 
         if (ev.eventType === 'PAYMENT_OVERDUE') {
           if (ev.asaasPaymentId) {
-            const payment = await this.asaas.getPayment(ev.asaasPaymentId);
+            const payment = paymentById.get(ev.asaasPaymentId) ?? null;
             if (!payment || payment.status === 'OVERDUE') {
               hasOverdue = true;
             } else if (
@@ -438,8 +560,6 @@ export class BillingWebhookService {
           }
         }
       }
-
-      const openOverdue = await this.asaas.listOpenPayments(remoteSub.id);
 
       // CA-69.45 / Arq. 2.1: cobrança OVERDUE em aberto prevalece sobre
       // pagamento antigo confirmado — não reativa PAST_DUE.
@@ -587,17 +707,6 @@ export class BillingWebhookService {
       data: {
         status: 'PROCESSED',
         ignoredReason: 'FALLBACK_EVENT_DATE',
-        processedAt: new Date(),
-      },
-    });
-  }
-
-  private async markIgnored(id: string, reason: string): Promise<void> {
-    await this.platformPrisma.billingWebhookEvent.update({
-      where: { id },
-      data: {
-        status: 'IGNORED',
-        ignoredReason: reason,
         processedAt: new Date(),
       },
     });

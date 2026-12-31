@@ -1,6 +1,6 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ErrorCodes } from '@saas-fiscal/shared';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 
 import { ApiException } from '../../common/errors/api.exception';
 
@@ -10,6 +10,12 @@ export const ASAAS_REQUEST_TIMEOUT_MS = 10_000;
 export function isAsaasFetchTimeout(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   return error.name === 'TimeoutError' || error.name === 'AbortError';
+}
+
+/** Path sem querystring — evita CNPJ/cpfCnpj no envelope 504/502. */
+export function asaasSafeErrorPath(path: string): string {
+  const q = path.indexOf('?');
+  return q >= 0 ? path.slice(0, q) : path;
 }
 
 export type AsaasBillingType = 'PIX' | 'BOLETO' | 'CREDIT_CARD';
@@ -352,16 +358,17 @@ export class HttpAsaasBillingAdapter implements AsaasBillingAdapter {
         signal: AbortSignal.timeout(ASAAS_REQUEST_TIMEOUT_MS),
       });
       if (!response.ok) {
-        // Nunca logar a API key; só status e path.
+        const safePath = asaasSafeErrorPath(path);
+        // Nunca logar a API key; só status e path sem query.
         this.logger.warn(
-          { method, path, status: response.status },
+          { method, path: safePath, status: response.status },
           'Asaas API error',
         );
         throw new ApiException(
           ErrorCodes.ASAAS_UNAVAILABLE,
           `Asaas respondeu HTTP ${response.status}`,
           HttpStatus.BAD_GATEWAY,
-          { method, path, status: response.status },
+          { method, path: safePath, status: response.status },
         );
       }
       return (await response.json()) as T;
@@ -369,13 +376,14 @@ export class HttpAsaasBillingAdapter implements AsaasBillingAdapter {
       if (error instanceof ApiException) {
         throw error;
       }
+      const safePath = asaasSafeErrorPath(path);
       if (isAsaasFetchTimeout(error)) {
-        this.logger.warn({ method, path }, 'Asaas API timeout');
+        this.logger.warn({ method, path: safePath }, 'Asaas API timeout');
         throw new ApiException(
           ErrorCodes.ASAAS_TIMEOUT,
           'Timeout ao consultar o Asaas; tente novamente em instantes',
           HttpStatus.GATEWAY_TIMEOUT,
-          { method, path, timeoutMs: ASAAS_REQUEST_TIMEOUT_MS },
+          { method, path: safePath, timeoutMs: ASAAS_REQUEST_TIMEOUT_MS },
         );
       }
       throw new ApiException(
@@ -384,7 +392,7 @@ export class HttpAsaasBillingAdapter implements AsaasBillingAdapter {
         HttpStatus.BAD_GATEWAY,
         {
           method,
-          path,
+          path: safePath,
           cause: error instanceof Error ? error.message : String(error),
         },
       );
@@ -413,6 +421,17 @@ export class MockAsaasBillingAdapter implements AsaasBillingAdapter {
   private seq = 0;
   /** Simula indisponibilidade transitória do Asaas (getSubscription → null). */
   private unavailable = false;
+  /** Atraso artificial em ensureCustomer/createOrUpdate (teste de concorrência). */
+  private artificialDelayMs = 0;
+
+  setArtificialDelayMs(ms: number): void {
+    this.artificialDelayMs = Math.max(0, ms);
+  }
+
+  private async maybeDelay(): Promise<void> {
+    if (this.artificialDelayMs <= 0) return;
+    await new Promise((resolve) => setTimeout(resolve, this.artificialDelayMs));
+  }
 
   verifyWebhookToken(headerToken: string | undefined): boolean {
     const expected = process.env.ASAAS_WEBHOOK_TOKEN ?? 'test-webhook-token';
@@ -428,10 +447,12 @@ export class MockAsaasBillingAdapter implements AsaasBillingAdapter {
     cnpj: string;
     email: string;
   }): Promise<string> {
+    await this.maybeDelay();
     const existing = this.customers.get(tenant.id);
     if (existing) return existing;
     this.seq += 1;
-    const id = `cus_mock_${this.seq}`;
+    // UUID evita colisão com asaas_sub_id/customer de runs anteriores no mesmo DB.
+    const id = `cus_mock_${this.seq}_${randomUUID().slice(0, 8)}`;
     this.customers.set(tenant.id, id);
     return id;
   }
@@ -443,6 +464,7 @@ export class MockAsaasBillingAdapter implements AsaasBillingAdapter {
     priceCents: number;
     billingType: AsaasBillingType;
   }): Promise<{ asaasSubId: string; invoiceUrl: string }> {
+    await this.maybeDelay();
     if (input.asaasSubId && this.subscriptions.has(input.asaasSubId)) {
       const current = this.subscriptions.get(input.asaasSubId)!;
       this.subscriptions.set(input.asaasSubId, {
@@ -457,7 +479,7 @@ export class MockAsaasBillingAdapter implements AsaasBillingAdapter {
       };
     }
     this.seq += 1;
-    const id = `sub_mock_${this.seq}`;
+    const id = `sub_mock_${this.seq}_${randomUUID().slice(0, 8)}`;
     const nextDue = new Date();
     nextDue.setUTCDate(nextDue.getUTCDate() + 30);
     this.subscriptions.set(id, {

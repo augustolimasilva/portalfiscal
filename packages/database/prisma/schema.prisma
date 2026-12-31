@@ -368,6 +368,10 @@ model Tenant {
   settingsJson       Json         @default("{}") @map("settings_json")
   /// Override de cotas (CA-69.35/36; Arquiteto #70 item 1). Fonte única, com ou sem assinatura.
   limitOverridesJson Json?        @map("limit_overrides_json")
+  /// Lease otimista de checkout: setado sob FOR UPDATE antes do HTTP ao Asaas;
+  /// limpo ao concluir/falhar; concorrentes veem marca fresca → 409.
+  checkoutInProgressAt    DateTime? @map("checkout_in_progress_at")
+  checkoutInProgressToken String?   @map("checkout_in_progress_token")
   trialEndsAt        DateTime?    @map("trial_ends_at")
   createdAt          DateTime     @default(now()) @map("created_at")
   updatedAt          DateTime     @updatedAt @map("updated_at")

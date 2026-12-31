@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiException } from '../../common/errors/api.exception';
 import {
   ASAAS_REQUEST_TIMEOUT_MS,
+  asaasSafeErrorPath,
   HttpAsaasBillingAdapter,
   isAsaasFetchTimeout,
 } from './asaas-billing.adapter';
@@ -32,6 +33,15 @@ describe('HttpAsaasBillingAdapter — timeout', () => {
     expect(isAsaasFetchTimeout(timeout)).toBe(true);
     expect(isAsaasFetchTimeout(abort)).toBe(true);
     expect(isAsaasFetchTimeout(new Error('network'))).toBe(false);
+  });
+
+  it('asaasSafeErrorPath remove querystring (CNPJ)', () => {
+    expect(
+      asaasSafeErrorPath('/customers?cpfCnpj=12345678901234&limit=1'),
+    ).toBe('/customers');
+    expect(asaasSafeErrorPath('/subscriptions/sub_1')).toBe(
+      '/subscriptions/sub_1',
+    );
   });
 
   it('mapeia timeout do fetch para envelope ASAAS_TIMEOUT (504)', async () => {
@@ -81,8 +91,13 @@ describe('HttpAsaasBillingAdapter — timeout', () => {
       const ex = caught as ApiException;
       expect(ex.code).toBe('ASAAS_TIMEOUT');
       expect(ex.getStatus()).toBe(HttpStatus.GATEWAY_TIMEOUT);
-      const body = ex.getResponse() as { message: string };
+      const body = ex.getResponse() as {
+        message: string;
+        details?: { path?: string };
+      };
       expect(body.message).toContain('Timeout ao consultar o Asaas');
+      expect(body.details?.path).toBe('/payments');
+      expect(body.details?.path).not.toContain('?');
 
       expect(fetchImpl).toHaveBeenCalledOnce();
       const callInit = fetchImpl.mock.calls[0]?.[1] as RequestInit | undefined;
