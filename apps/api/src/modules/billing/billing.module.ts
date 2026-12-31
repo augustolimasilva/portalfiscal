@@ -14,14 +14,17 @@ import { BillingWebhookService } from './billing-webhook.service';
 import { PlanLimitsService } from './plan-limits.service';
 import { QuotaService } from './quota.service';
 
-function createAsaasAdapter() {
+export function createAsaasAdapter() {
   const mode = (process.env.ASAAS_MODE ?? process.env.NODE_ENV ?? 'development')
     .toLowerCase();
   if (mode === 'mock' || mode === 'test') {
     return new MockAsaasBillingAdapter();
   }
   if (!process.env.ASAAS_API_KEY) {
-    return new MockAsaasBillingAdapter();
+    // Em produção (e em qualquer modo não-mock) não há fallback silencioso.
+    throw new Error(
+      'ASAAS_API_KEY é obrigatório quando ASAAS_MODE não é mock/test',
+    );
   }
   return new HttpAsaasBillingAdapter();
 }

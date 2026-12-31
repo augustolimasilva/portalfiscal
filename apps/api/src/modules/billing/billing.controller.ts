@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import {
   checkoutBillingRequestSchema,
   type CheckoutBillingRequest,
@@ -35,6 +43,7 @@ export class BillingController {
   }
 
   @Post('checkout')
+  @HttpCode(HttpStatus.OK)
   @Roles('TENANT_OWNER')
   @TenantAccess({ billing: true })
   checkout(

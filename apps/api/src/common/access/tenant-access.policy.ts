@@ -64,6 +64,13 @@ export function isOwnerBillingExceptionPath(path: string): boolean {
   );
 }
 
+export function isLogoutPath(method: string, path: string): boolean {
+  return (
+    method.toUpperCase() === 'POST' &&
+    /\/api\/auth\/logout(\/|$|\?)/.test(path.toLowerCase())
+  );
+}
+
 export function isOwnerBlockedExceptionPath(
   method: string,
   path: string,
@@ -73,10 +80,8 @@ export function isOwnerBlockedExceptionPath(
   if (upper === 'GET' && /\/api\/auth\/me(\/|$|\?)/.test(normalized)) {
     return true;
   }
-  if (
-    upper === 'POST' &&
-    /\/api\/auth\/logout(\/|$|\?)/.test(normalized)
-  ) {
+  // Logout é liberado para qualquer papel (ver isLogoutPath no guard).
+  if (isLogoutPath(upper, normalized)) {
     return true;
   }
   if (
@@ -91,6 +96,6 @@ export function isOwnerBlockedExceptionPath(
 export function isOwnerRevokeApiKeyPath(method: string, path: string): boolean {
   return (
     method.toUpperCase() === 'DELETE' &&
-    /\/api\/api-keys\/[^/]+\/?$/.test(path.toLowerCase())
+    /\/api\/api-keys(\/[^/]+)?\/?$/.test(path.toLowerCase())
   );
 }

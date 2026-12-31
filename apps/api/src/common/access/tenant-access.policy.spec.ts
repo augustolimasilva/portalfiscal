@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   resolveTenantAccess,
+  isLogoutPath,
   isOwnerBlockedExceptionPath,
   isOwnerRevokeApiKeyPath,
 } from './tenant-access.policy';
@@ -103,6 +104,12 @@ describe('owner exception paths', () => {
     expect(
       isOwnerRevokeApiKeyPath('DELETE', '/api/api-keys/abc-123'),
     ).toBe(true);
+    expect(isOwnerRevokeApiKeyPath('DELETE', '/api/api-keys')).toBe(true);
     expect(isOwnerRevokeApiKeyPath('POST', '/api/api-keys')).toBe(false);
+  });
+
+  it('reconhece logout para qualquer papel (O2)', () => {
+    expect(isLogoutPath('POST', '/api/auth/logout')).toBe(true);
+    expect(isLogoutPath('GET', '/api/auth/logout')).toBe(false);
   });
 });

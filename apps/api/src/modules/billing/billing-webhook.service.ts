@@ -151,15 +151,22 @@ export class BillingWebhookService {
         SELECT pg_advisory_xact_lock(hashtextextended(${subscription.id}::text, 0))
       `;
 
-      // Re-lê eventos RECEIVED da assinatura em ordem de chegada
+      // Re-lê eventos RECEIVED da assinatura em ordem de chegada.
+      // Só filtra por asaasSubId quando ele existe — `undefined` no OR
+      // remove o predicado e poderia casar eventos de outros tenants.
+      const orFilters: Array<{
+        subscriptionId?: string;
+        asaasSubId?: string;
+        asaasEventId?: string;
+      }> = [{ subscriptionId: subscription.id }, { asaasEventId }];
+      if (subscription.asaasSubId) {
+        orFilters.push({ asaasSubId: subscription.asaasSubId });
+      }
+
       const events = await tx.billingWebhookEvent.findMany({
         where: {
           status: 'RECEIVED',
-          OR: [
-            { subscriptionId: subscription.id },
-            { asaasSubId: subscription.asaasSubId ?? undefined },
-            { asaasEventId },
-          ],
+          OR: orFilters,
         },
         orderBy: [{ receivedAt: 'asc' }, { id: 'asc' }],
       });
@@ -374,7 +381,12 @@ export class BillingWebhookService {
       events.some((e) => e.eventType === 'SUBSCRIPTION_DELETED');
 
     if (remoteDeleted) {
+      // CA-69.19/20: assinatura e tenant ficam CANCELED; o acesso FULL
+      // continua só enquanto current_period_end estiver no futuro.
       subscriptionStatus = 'CANCELED';
+      if (sub.tenant.status !== 'SUSPENDED') {
+        tenantStatus = 'CANCELED';
+      }
     } else {
       let hasConfirmed = false;
       let hasOverdue = false;
@@ -422,16 +434,23 @@ export class BillingWebhookService {
       }
 
       const openOverdue = await this.asaas.listOpenPayments(remoteSub.id);
-      if (openOverdue.length > 0) {
-        hasOverdue = true;
-      }
 
-      // Reconsulta: assinatura ACTIVE no Asaas + pagamento confirmado prevalece
-      // sobre overdue antigo (CA-69.15, CA-69.44/45 via SUPERSEDED).
-      if (
-        hasConfirmed &&
-        (remoteSub.status === 'ACTIVE' || openOverdue.length === 0)
-      ) {
+      // CA-69.45 / Arq. 2.1: cobrança OVERDUE em aberto prevalece sobre
+      // pagamento antigo confirmado — não reativa PAST_DUE.
+      if (openOverdue.length > 0) {
+        for (const ev of events) {
+          if (
+            ev.eventType === 'PAYMENT_CONFIRMED' ||
+            ev.eventType === 'PAYMENT_RECEIVED'
+          ) {
+            supersededEventIds.add(ev.id);
+          }
+        }
+        subscriptionStatus = 'OVERDUE';
+        if (sub.tenant.status !== 'SUSPENDED') {
+          tenantStatus = 'PAST_DUE';
+        }
+      } else if (hasConfirmed && remoteSub.status === 'ACTIVE') {
         subscriptionStatus = 'ACTIVE';
         if (sub.tenant.status !== 'SUSPENDED') {
           tenantStatus = 'ACTIVE';
@@ -440,7 +459,7 @@ export class BillingWebhookService {
           planId = sub.pendingPlanId;
           clearPending = true;
         }
-      } else if (hasOverdue || openOverdue.length > 0) {
+      } else if (hasOverdue) {
         subscriptionStatus = 'OVERDUE';
         if (sub.tenant.status !== 'SUSPENDED') {
           tenantStatus = 'PAST_DUE';
@@ -505,6 +524,9 @@ export class BillingWebhookService {
       if (sub.tenant.status !== 'SUSPENDED') nextTenantStatus = 'ACTIVE';
     } else if (ev.eventType === 'SUBSCRIPTION_DELETED') {
       nextSubStatus = 'CANCELED';
+      if (sub.tenant.status !== 'SUSPENDED') {
+        nextTenantStatus = 'CANCELED';
+      }
     }
 
     const changed =

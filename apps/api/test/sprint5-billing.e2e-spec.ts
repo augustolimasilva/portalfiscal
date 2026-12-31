@@ -217,7 +217,7 @@ describe('Sprint 5 billing Asaas E2E (#69)', () => {
       .post('/api/tenants/billing/checkout')
       .set('Cookie', cookieHeader(ownerCookies))
       .send({ planCode: 'starter', billingType: 'PIX' });
-    expect([200, 201]).toContain(ok.status);
+    expect(ok.status).toBe(200);
     expect(ok.body.invoiceUrl).toBeTruthy();
     expect(ok.body.asaasSubId).toBeTruthy();
 

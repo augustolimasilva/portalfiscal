@@ -7,6 +7,7 @@ import { Reflector } from '@nestjs/core';
 import { ErrorCodes } from '@saas-fiscal/shared';
 
 import {
+  isLogoutPath,
   isOwnerBlockedExceptionPath,
   isOwnerBillingExceptionPath,
   isOwnerRevokeApiKeyPath,
@@ -47,8 +48,15 @@ export class TenantAccessGuard implements CanActivate {
         [context.getHandler(), context.getClass()],
       ) ?? {};
 
+    // O2: logout sempre permitido, para qualquer papel e status.
+    if (isLogoutPath(method, path)) {
+      return true;
+    }
+
     const isBilling =
       meta.billing === true || isOwnerBillingExceptionPath(path);
+    const ownerRevoke =
+      meta.ownerRevoke === true || isOwnerRevokeApiKeyPath(method, path);
     const roles =
       this.reflector.getAllAndOverride<TenantRole[] | undefined>(ROLES_KEY, [
         context.getHandler(),
@@ -57,6 +65,14 @@ export class TenantAccessGuard implements CanActivate {
 
     // Exceção: em rotas de billing, papel antes do status (CA-69.2).
     if (isBilling && roles.length > 0 && !roles.includes(user.role)) {
+      throw ApiException.forbidden(
+        'Seu perfil não tem permissão para esta ação',
+        ErrorCodes.AUTH_FORBIDDEN,
+      );
+    }
+
+    // O3 / CA-69.27: em revoke de API Key, papel antes do status.
+    if (ownerRevoke && user.role !== 'TENANT_OWNER') {
       throw ApiException.forbidden(
         'Seu perfil não tem permissão para esta ação',
         ErrorCodes.AUTH_FORBIDDEN,
@@ -89,8 +105,6 @@ export class TenantAccessGuard implements CanActivate {
     const isWrite =
       meta.write === true ||
       (meta.read !== true && WRITE_METHODS.has(method));
-    const ownerRevoke =
-      meta.ownerRevoke === true || isOwnerRevokeApiKeyPath(method, path);
 
     if (isBilling) {
       return true;
