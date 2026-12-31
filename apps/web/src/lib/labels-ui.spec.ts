@@ -8,6 +8,8 @@ import {
   findingCodeLabel,
   platformRoleLabel,
   reportAuthorLabel,
+  reportDeliveryStatusLabel,
+  reportGenerationErrorLabel,
   reportKpiLabel,
   reportKpiValue,
   sanitizeReportPreviewLine,
@@ -27,6 +29,28 @@ describe('labels-ui', () => {
   it('traduz status de captura', () => {
     expect(captureJobStatusLabel('COMPLETED')).toBe('Concluído');
     expect(captureJobStatusLabel('RUNNING')).toBe('Em andamento');
+  });
+
+  it('traduz falha de geração de relatório sem expor código cru', () => {
+    expect(reportGenerationErrorLabel('TENANT_PAST_DUE')).toBe(
+      'Não gerado: assinatura em atraso',
+    );
+    expect(reportGenerationErrorLabel('TENANT_ACCESS_DENIED')).toBe(
+      'Não gerado: acesso do escritório bloqueado',
+    );
+    expect(reportGenerationErrorLabel('TENANT_PAST_DUE')).not.toContain(
+      'TENANT_',
+    );
+    expect(reportGenerationErrorLabel('UNKNOWN')).toBe(
+      'Não gerado: não foi possível concluir o relatório',
+    );
+    expect(reportDeliveryStatusLabel('QUEUED')).toBe('Processando');
+    expect(
+      reportDeliveryStatusLabel('QUEUED', 'TENANT_PAST_DUE'),
+    ).toBe('Não gerado: assinatura em atraso');
+    expect(
+      reportDeliveryStatusLabel('QUEUED', 'TENANT_ACCESS_DENIED'),
+    ).toBe('Não gerado: acesso do escritório bloqueado');
   });
 
   it('traduz todos os códigos de achado do motor RTC', () => {

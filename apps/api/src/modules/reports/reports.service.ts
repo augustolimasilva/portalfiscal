@@ -205,6 +205,11 @@ export class ReportsService {
             r.metadataJson && typeof r.metadataJson === 'object'
               ? (r.metadataJson as Record<string, unknown>)
               : {};
+          const generationError =
+            typeof meta.generationError === 'string' &&
+            meta.generationError.length > 0
+              ? meta.generationError
+              : null;
           return {
             id: r.id,
             clientId: r.clientId,
@@ -213,6 +218,8 @@ export class ReportsService {
             title: r.title,
             version: r.version,
             deliveryStatus: r.deliveryStatus,
+            /** Código interno (TENANT_*); a UI mapeia via labels-ui, nunca exibe cru. */
+            generationError,
             fiscalRuleVersionId: r.fiscalRuleVersionId,
             fiscalRuleLabel: formatFiscalRuleLabel(
               ruleById.get(r.fiscalRuleVersionId),
@@ -269,6 +276,12 @@ export class ReportsService {
         ? await this.resolvePlatformAuthorIds([report.generatedBy])
         : new Set<string>();
 
+    const generationError =
+      typeof metadata.generationError === 'string' &&
+      metadata.generationError.length > 0
+        ? metadata.generationError
+        : null;
+
     return {
       id: report.id,
       title: report.title,
@@ -276,6 +289,7 @@ export class ReportsService {
       competence: report.competence,
       version: report.version,
       deliveryStatus: report.deliveryStatus,
+      generationError,
       whiteLabel: {
         tenantName: loaded.tenant?.name ?? '',
         logoUrl: loaded.tenant?.logoUrl ?? null,

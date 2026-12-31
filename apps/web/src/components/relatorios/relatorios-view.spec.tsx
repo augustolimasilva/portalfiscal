@@ -161,6 +161,49 @@ describe('RelatoriosView rótulos (QA E2E #98)', () => {
     expect(screen.queryByText(/fiscalRuleVersionId\s*:/i)).toBeNull();
   });
 
+  it('mostra falha de TenantAccess amigável (não Processando nem código cru)', async () => {
+    beforeEachMocks();
+    vi.mocked(reportsApi.list).mockResolvedValue({
+      data: [
+        {
+          id: reportId,
+          clientId,
+          competence: '2026-12',
+          type: 'APURACAO_ASSISTIDA_PDF',
+          title: 'Relatório bloqueado',
+          version: 1,
+          deliveryStatus: 'QUEUED',
+          generationError: 'TENANT_PAST_DUE',
+          fiscalRuleVersionId: '33333333-3333-4333-8333-333333333333',
+          fiscalRuleLabel: 'Regras vigentes',
+          generatedBy: { name: 'Carlos Lima', email: 'c@ex.com' },
+          createdAt: new Date().toISOString(),
+        },
+      ],
+      meta: {
+        page: 1,
+        pageSize: 30,
+        total: 1,
+        totalPages: 1,
+        fiscalRuleVersionId: '33333333-3333-4333-8333-333333333333',
+        disclaimer: 'CRC',
+      },
+    } as never);
+
+    render(<RelatoriosView me={me()} />, { wrapper });
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId(`report-delivery-label-${reportId}`),
+      ).toHaveTextContent('Não gerado: assinatura em atraso');
+    });
+    expect(screen.queryByText(/Processando/i)).toBeNull();
+    expect(screen.queryByText(/TENANT_PAST_DUE/)).toBeNull();
+    expect(
+      screen.getByTestId(`report-download-${reportId}`),
+    ).toBeDisabled();
+  });
+
   it('exibe Usuário removido quando o autor não tem nome/e-mail', async () => {
     beforeEachMocks();
     vi.mocked(reportsApi.list).mockResolvedValue({

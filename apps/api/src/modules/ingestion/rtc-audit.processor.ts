@@ -1,8 +1,13 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Prisma } from '@saas-fiscal/database';
-import type { Job } from 'bullmq';
+import { ErrorCodes } from '@saas-fiscal/shared';
+import { UnrecoverableError, type Job } from 'bullmq';
 
+import {
+  decideWorkerWriteAccess,
+  loadWorkerTenantAccessSnapshot,
+} from '../../common/access/worker-tenant-access';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { FiscalEngineService } from '../fiscal-engine/fiscal-engine.service';
 import type { TaxRegimeKind } from '../fiscal-engine/fiscal-engine.types';
@@ -28,8 +33,51 @@ export class RtcAuditProcessor extends WorkerHost {
   }
 
   async process(job: Job<RtcAuditJobData>): Promise<void> {
-    const { tenantId, batchId, clientId, invoiceId, competence, taxRegime } =
-      job.data;
+    const {
+      tenantId,
+      batchId,
+      clientId,
+      invoiceId,
+      competence,
+      taxRegime,
+      adminReprocess,
+    } = job.data;
+
+    // Espelha a borda HTTP (auditoria/IA pós-ingest). Admin reprocess (#70)
+    // propaga `adminReprocess` a partir do xml-ingest e não revalida status.
+    if (!adminReprocess) {
+      const snapshot = await loadWorkerTenantAccessSnapshot(
+        this.prisma,
+        tenantId,
+      );
+      if (!snapshot) {
+        this.logger.warn(
+          { tenantId, batchId, invoiceId },
+          'rtc-audit encerrado: escritório não encontrado',
+        );
+        throw new UnrecoverableError(ErrorCodes.TENANT_ACCESS_DENIED);
+      }
+      const decision = decideWorkerWriteAccess(snapshot);
+      if (!decision.allow) {
+        this.logger.warn(
+          {
+            tenantId,
+            batchId,
+            invoiceId,
+            accessLevel: decision.accessLevel,
+            status: snapshot.status,
+            code: decision.code,
+          },
+          'rtc-audit encerrado sem gravar achados: tenant sem acesso FULL',
+        );
+        await this.failBatchTenantAccess(
+          tenantId,
+          batchId,
+          decision.code,
+        );
+        throw new UnrecoverableError(decision.code);
+      }
+    }
 
     const version = await this.prisma.withTenant(tenantId, async (tx) => {
       const active = await tx.fiscalRuleVersion.findFirst({
@@ -154,6 +202,63 @@ export class RtcAuditProcessor extends WorkerHost {
     });
 
     await this.refreshBatchProgress(tenantId, batchId);
+  }
+
+  /**
+   * Bloqueio TenantAccess: lote FAILED com o código, sem achados.
+   * rtc-audit não reserva cota (totalFiles já definido no ingest) — não zera.
+   */
+  private async failBatchTenantAccess(
+    tenantId: string,
+    batchId: string,
+    code: string,
+  ): Promise<void> {
+    let snapshot: {
+      processedFiles: number;
+      totalFiles: number;
+      failedFiles: number;
+    } | null = null;
+    try {
+      snapshot = await this.prisma.withTenant(tenantId, async (tx) => {
+        const existing = await tx.xmlBatch.findFirst({
+          where: { id: batchId, tenantId },
+          select: {
+            id: true,
+            processedFiles: true,
+            totalFiles: true,
+            failedFiles: true,
+          },
+        });
+        if (!existing) return null;
+        await tx.xmlBatch.update({
+          where: { id: batchId },
+          data: {
+            status: 'FAILED',
+            errorSummary: code,
+            finishedAt: new Date(),
+          },
+        });
+        return {
+          processedFiles: existing.processedFiles,
+          totalFiles: existing.totalFiles,
+          failedFiles: existing.failedFiles,
+        };
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `rtc-audit falha ao marcar TENANT_ACCESS batchId=${batchId}: ${message}`,
+      );
+    }
+
+    await this.progress.publish({
+      batchId,
+      status: 'FAILED',
+      processedFiles: snapshot?.processedFiles ?? 0,
+      totalFiles: snapshot?.totalFiles ?? 0,
+      failedFiles: snapshot?.failedFiles ?? 0,
+      percent: 100,
+    });
   }
 
   private async refreshBatchProgress(

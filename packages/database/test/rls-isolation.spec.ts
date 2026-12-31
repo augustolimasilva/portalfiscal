@@ -956,4 +956,240 @@ describe('PostgreSQL RLS isolation', () => {
       where: { id: { in: [subA.id, subB.id] } },
     });
   });
+
+  it('#72 — ai_usage_logs isolados entre tenants sob RLS (Sprint 5 / uso)', async () => {
+    const logA = await admin.aiUsageLog.create({
+      data: {
+        tenantId: tenantAId,
+        clientId: clientAId,
+        userId: userAId,
+        feature: 'CLASSIFY_CCLASSTRIB',
+        provider: 'OPENAI',
+        model: 'gpt-test',
+        tokensIn: 10,
+        tokensOut: 5,
+        credits: 1,
+        cacheHit: false,
+        latencyMs: 12,
+      },
+    });
+    const logB = await admin.aiUsageLog.create({
+      data: {
+        tenantId: tenantBId,
+        clientId: clientBId,
+        userId: userBId,
+        feature: 'EXPLAIN_FINDING',
+        provider: 'ANTHROPIC',
+        model: 'claude-test',
+        tokensIn: 20,
+        tokensOut: 8,
+        credits: 2,
+        cacheHit: true,
+        latencyMs: 30,
+      },
+    });
+
+    const seenA = await withTenantTransaction(app, tenantAId, async (tx) => {
+      return tx.aiUsageLog.findMany();
+    });
+    expect(seenA.map((r) => r.id)).toEqual([logA.id]);
+
+    const cross = await withTenantTransaction(app, tenantAId, async (tx) => {
+      return tx.aiUsageLog.findFirst({ where: { id: logB.id } });
+    });
+    expect(cross).toBeNull();
+
+    const countB = await withTenantTransaction(app, tenantBId, async (tx) => {
+      return tx.aiUsageLog.count();
+    });
+    expect(countB).toBe(1);
+
+    await expect(
+      withTenantTransaction(app, tenantAId, async (tx) => {
+        await tx.aiUsageLog.create({
+          data: {
+            tenantId: tenantBId,
+            feature: 'CLASSIFY_CCLASSTRIB',
+            provider: 'OPENAI',
+            model: 'cross',
+            tokensIn: 1,
+            tokensOut: 1,
+            credits: 1,
+            cacheHit: false,
+            latencyMs: 1,
+          },
+        });
+      }),
+    ).rejects.toThrow();
+
+    await admin.aiUsageLog.deleteMany({
+      where: { id: { in: [logA.id, logB.id] } },
+    });
+  });
+
+  it('#72 — checkout_in_progress_* gravável pelo próprio tenant; isolado na leitura', async () => {
+    await withTenantTransaction(app, tenantAId, async (tx) => {
+      await tx.tenant.update({
+        where: { id: tenantAId },
+        data: {
+          checkoutInProgressAt: new Date('2026-12-31T12:00:00.000Z'),
+          checkoutInProgressToken: 'lease-a',
+        },
+      });
+    });
+
+    const seenA = await withTenantTransaction(app, tenantAId, async (tx) => {
+      return tx.tenant.findUnique({
+        where: { id: tenantAId },
+        select: {
+          checkoutInProgressToken: true,
+          checkoutInProgressAt: true,
+        },
+      });
+    });
+    expect(seenA?.checkoutInProgressToken).toBe('lease-a');
+
+    const seenB = await withTenantTransaction(app, tenantBId, async (tx) => {
+      return tx.tenant.findMany({
+        select: { id: true, checkoutInProgressToken: true },
+      });
+    });
+    expect(seenB.map((t) => t.id)).toEqual([tenantBId]);
+    expect(seenB[0]?.checkoutInProgressToken).toBeNull();
+
+    await admin.tenant.update({
+      where: { id: tenantAId },
+      data: {
+        checkoutInProgressAt: null,
+        checkoutInProgressToken: null,
+      },
+    });
+  });
+
+  it('#72 — reports e xml_batches isolados; app_user não conta linhas do outro tenant', async () => {
+    const fiscalRuleVersionId = randomUUID();
+    await admin.fiscalRuleVersion.create({
+      data: {
+        id: fiscalRuleVersionId,
+        rtcRegularVersion: '1.0.0',
+        rtcSimplesVersion: '1.0.0',
+        cclasstribDate: new Date('2026-01-01'),
+        siscomexNcmDate: new Date('2026-01-01'),
+        checksumSha256: `checksum-rls-${fiscalRuleVersionId.slice(0, 8)}`,
+        isActive: false,
+        deployedAt: new Date(),
+      },
+    });
+
+    const batchA = await admin.xmlBatch.create({
+      data: {
+        tenantId: tenantAId,
+        clientId: clientAId,
+        source: 'PUBLIC_API',
+        status: 'COMPLETED',
+        competence: '2026-01',
+        totalFiles: 2,
+        processedFiles: 2,
+        r2ArchiveKey: `a/${tenantAId}/archive.xml`,
+      },
+    });
+    const batchB = await admin.xmlBatch.create({
+      data: {
+        tenantId: tenantBId,
+        clientId: clientBId,
+        source: 'UPLOAD_ZIP',
+        status: 'COMPLETED',
+        competence: '2026-01',
+        totalFiles: 5,
+        processedFiles: 5,
+        r2ArchiveKey: `b/${tenantBId}/archive.zip`,
+      },
+    });
+
+    const reportA = await admin.report.create({
+      data: {
+        tenantId: tenantAId,
+        clientId: clientAId,
+        competence: '2026-01',
+        type: 'APURACAO_ASSISTIDA_PDF',
+        title: 'Relatório A',
+        r2FileKey: `reports/${tenantAId}/a.pdf`,
+        fiscalRuleVersionId,
+        generatedBy: userAId,
+        deliveryStatus: 'GENERATED',
+      },
+    });
+    const reportB = await admin.report.create({
+      data: {
+        tenantId: tenantBId,
+        clientId: clientBId,
+        competence: '2026-01',
+        type: 'APURACAO_ASSISTIDA_PDF',
+        title: 'Relatório B',
+        r2FileKey: `reports/${tenantBId}/b.pdf`,
+        fiscalRuleVersionId,
+        generatedBy: userBId,
+        deliveryStatus: 'GENERATED',
+      },
+    });
+
+    const seenReportsA = await withTenantTransaction(app, tenantAId, async (tx) => {
+      return tx.report.findMany();
+    });
+    expect(seenReportsA.map((r) => r.id)).toEqual([reportA.id]);
+
+    const crossReport = await withTenantTransaction(app, tenantAId, async (tx) => {
+      return tx.report.findFirst({ where: { id: reportB.id } });
+    });
+    expect(crossReport).toBeNull();
+
+    const countBatchesA = await withTenantTransaction(app, tenantAId, async (tx) => {
+      return tx.xmlBatch.count();
+    });
+    expect(countBatchesA).toBe(1);
+
+    const countBatchesB = await withTenantTransaction(app, tenantBId, async (tx) => {
+      return tx.xmlBatch.count();
+    });
+    expect(countBatchesB).toBe(1);
+
+    await expect(
+      withTenantTransaction(app, tenantAId, async (tx) => {
+        await tx.report.create({
+          data: {
+            tenantId: tenantBId,
+            clientId: clientBId,
+            competence: '2026-01',
+            type: 'APURACAO_ASSISTIDA_PDF',
+            title: 'Cross write',
+            r2FileKey: `reports/cross.pdf`,
+            fiscalRuleVersionId,
+            generatedBy: userAId,
+          },
+        });
+      }),
+    ).rejects.toThrow();
+
+    // UPDATE cross-tenant: RLS filtra a linha (Prisma P2025) — não altera B.
+    await expect(
+      withTenantTransaction(app, tenantAId, async (tx) => {
+        await tx.xmlBatch.update({
+          where: { id: batchB.id },
+          data: { totalFiles: 99 },
+        });
+      }),
+    ).rejects.toThrow();
+    const batchBAfter = await admin.xmlBatch.findUnique({
+      where: { id: batchB.id },
+    });
+    expect(batchBAfter?.totalFiles).toBe(5);
+
+    await admin.report.deleteMany({
+      where: { id: { in: [reportA.id, reportB.id] } },
+    });
+    await admin.xmlBatch.deleteMany({
+      where: { id: { in: [batchA.id, batchB.id] } },
+    });
+    await admin.fiscalRuleVersion.delete({ where: { id: fiscalRuleVersionId } });
+  });
 });

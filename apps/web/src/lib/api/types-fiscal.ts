@@ -565,6 +565,12 @@ export type ReportListItem = {
   title: string;
   version: number;
   deliveryStatus: ReportDeliveryStatus;
+  /**
+   * Código interno de falha terminal na geração (ex.: TENANT_PAST_DUE).
+   * Presente com deliveryStatus ainda QUEUED (enum sem FAILED). A UI mapeia
+   * via `reportGenerationErrorLabel` — nunca exibir o código cru.
+   */
+  generationError?: string | null;
   fiscalRuleVersionId: string;
   /** Rótulo amigável (data de vigência / notes); UUID fica só em detalhe técnico. */
   fiscalRuleLabel?: string;
@@ -591,6 +597,7 @@ export type ReportPreviewResponse = {
   competence: string;
   version: number;
   deliveryStatus: ReportDeliveryStatus;
+  generationError?: string | null;
   whiteLabel: {
     tenantName: string;
     logoUrl: string | null;

@@ -26,6 +26,11 @@ export type RtcAuditJobData = {
   invoiceId: string;
   competence: string;
   taxRegime: string;
+  /**
+   * true quando o lote veio de reprocessamento do backoffice (#70).
+   * Espelha a rota admin (sem TenantAccessGuard) — rtc-audit não revalida status.
+   */
+  adminReprocess?: boolean;
 };
 
 @Injectable()

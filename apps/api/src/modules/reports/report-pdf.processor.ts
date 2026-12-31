@@ -1,8 +1,13 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import type { Prisma } from '@saas-fiscal/database';
+import { ErrorCodes } from '@saas-fiscal/shared';
 import { UnrecoverableError, type Job } from 'bullmq';
 
+import {
+  decideWorkerWriteAccess,
+  loadWorkerTenantAccessSnapshot,
+} from '../../common/access/worker-tenant-access';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
   PRICING_EXPORT_COLUMNS,
@@ -45,6 +50,32 @@ export class ReportPdfProcessor extends WorkerHost {
       throw new UnrecoverableError(
         'Job report-pdf exige tenantId e reportId UUID válidos',
       );
+    }
+
+    // POST /api/reports/generate é escrita → TenantAccessGuard bloqueia PAST_DUE
+    // (TENANT_PAST_DUE) e SUSPENDED/CANCELED-out (TENANT_ACCESS_DENIED). Espelha aqui.
+    const snapshot = await loadWorkerTenantAccessSnapshot(this.prisma, tenantId);
+    if (!snapshot) {
+      this.logger.warn(
+        { tenantId, reportId },
+        'report-pdf encerrado: escritório não encontrado',
+      );
+      throw new UnrecoverableError(ErrorCodes.TENANT_ACCESS_DENIED);
+    }
+    const decision = decideWorkerWriteAccess(snapshot);
+    if (!decision.allow) {
+      this.logger.warn(
+        {
+          tenantId,
+          reportId,
+          accessLevel: decision.accessLevel,
+          status: snapshot.status,
+          code: decision.code,
+        },
+        'report-pdf encerrado sem gerar arquivo: tenant sem acesso FULL',
+      );
+      await this.markReportGenerationDenied(tenantId, reportId, decision.code);
+      throw new UnrecoverableError(decision.code);
     }
 
     const report = await this.prisma.withTenant(tenantId, async (tx) => {
@@ -165,6 +196,52 @@ export class ReportPdfProcessor extends WorkerHost {
         },
       });
     });
+  }
+
+  /**
+   * ReportDeliveryStatus só tem QUEUED | GENERATED | SENT_* | DOWNLOADED —
+   * sem FAILED e sem migration neste PR. Terminal de erro = permanece QUEUED
+   * (sem arquivo) + `generationError` / `generationFailed` no metadata.
+   * A UI trata isso como “Não gerado: …” (não como “na fila”).
+   */
+  private async markReportGenerationDenied(
+    tenantId: string,
+    reportId: string,
+    code: string,
+  ): Promise<void> {
+    try {
+      await this.prisma.withTenant(tenantId, async (tx) => {
+        const existing = await tx.report.findFirst({
+          where: { id: reportId, tenantId },
+          select: { metadataJson: true, deliveryStatus: true },
+        });
+        if (!existing || existing.deliveryStatus !== 'QUEUED') return;
+        const prev =
+          existing.metadataJson &&
+          typeof existing.metadataJson === 'object' &&
+          existing.metadataJson !== null
+            ? (existing.metadataJson as Record<string, unknown>)
+            : {};
+        await tx.report.update({
+          where: { id: reportId },
+          data: {
+            // Sem FAILED no enum: QUEUED + generationFailed é o terminal de erro.
+            deliveryStatus: 'QUEUED',
+            metadataJson: {
+              ...prev,
+              generationError: code,
+              generationFailed: true,
+              generationFailedAt: new Date().toISOString(),
+            } as Prisma.InputJsonValue,
+          },
+        });
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `report-pdf falha ao marcar TENANT_ACCESS reportId=${reportId}: ${message}`,
+      );
+    }
   }
 }
 

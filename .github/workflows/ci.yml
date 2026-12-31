@@ -65,6 +65,8 @@ jobs:
       LOCAL_STORAGE_ROOT: /tmp/saas-fiscal-ci-storage
       NEXT_PUBLIC_API_URL: http://127.0.0.1:3001
       NEXT_PUBLIC_SHOW_PLACEHOLDER_SOCIAL_PROOF: 'false'
+      # Harness Playwright (#72) — 404 em produção sem esta flag
+      NEXT_PUBLIC_E2E_HARNESS: '1'
 
     steps:
       - name: Checkout
@@ -111,3 +113,24 @@ jobs:
 
       - name: Web tests
         run: pnpm --filter @saas-fiscal/web test
+
+      # Playwright (#72): CRC/overflow nas telas Sprint 5 (360/768/1440, dark/light).
+      - name: Install Playwright Chromium
+        run: pnpm --filter @saas-fiscal/web test:e2e:install
+
+      - name: Playwright E2E (Sprint 5 UX)
+        run: pnpm --filter @saas-fiscal/web test:e2e
+        env:
+          CI: 'true'
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3000
+
+      - name: Upload Playwright report (failure)
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-report
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+          if-no-files-found: ignore
+          retention-days: 7

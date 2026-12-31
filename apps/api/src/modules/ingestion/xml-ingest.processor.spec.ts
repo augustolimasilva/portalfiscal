@@ -1,4 +1,6 @@
 import AdmZip from 'adm-zip';
+import { ErrorCodes } from '@saas-fiscal/shared';
+import { UnrecoverableError } from 'bullmq';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { XmlIngestProcessor } from './xml-ingest.processor';
@@ -53,6 +55,8 @@ describe('XmlIngestProcessor (#53)', () => {
   const xmlBatchFindUnique = vi.fn();
   const captureJobUpdate = vi.fn();
   const clientFindFirst = vi.fn();
+  const tenantFindUnique = vi.fn();
+  const subscriptionFindFirst = vi.fn();
   const withTenant = vi.fn(
     async (_tenantId: string, fn: (tx: unknown) => unknown) =>
       fn({
@@ -64,6 +68,8 @@ describe('XmlIngestProcessor (#53)', () => {
         },
         captureJob: { update: captureJobUpdate },
         client: { findFirst: clientFindFirst },
+        tenant: { findUnique: tenantFindUnique },
+        subscription: { findFirst: subscriptionFindFirst },
       }),
   );
 
@@ -86,6 +92,11 @@ describe('XmlIngestProcessor (#53)', () => {
     xmlBatchUpdateMany.mockResolvedValue({ count: 1 });
     captureJobUpdate.mockResolvedValue({});
     clientFindFirst.mockResolvedValue({ taxRegime: 'LUCRO_PRESUMIDO' });
+    tenantFindUnique.mockResolvedValue({
+      status: 'ACTIVE',
+      trialEndsAt: null,
+    });
+    subscriptionFindFirst.mockResolvedValue(null);
     engine.validateXml.mockResolvedValue({ valid: true });
     progress.publish.mockResolvedValue(undefined);
     storage.putObject.mockResolvedValue(undefined);
@@ -101,6 +112,8 @@ describe('XmlIngestProcessor (#53)', () => {
           },
           captureJob: { update: captureJobUpdate },
           client: { findFirst: clientFindFirst },
+          tenant: { findUnique: tenantFindUnique },
+          subscription: { findFirst: subscriptionFindFirst },
         }),
     );
 
@@ -260,6 +273,8 @@ describe('XmlIngestProcessor (#53)', () => {
           },
           captureJob: { update: captureJobUpdate },
           client: { findFirst: clientFindFirst },
+          tenant: { findUnique: tenantFindUnique },
+          subscription: { findFirst: subscriptionFindFirst },
           invoice: {
             findUnique: vi.fn().mockResolvedValue(null),
             create: invoiceCreate,
@@ -406,6 +421,8 @@ describe('XmlIngestProcessor (#53)', () => {
             }),
           },
           client: { findFirst: clientFindFirst },
+          tenant: { findUnique: tenantFindUnique },
+          subscription: { findFirst: subscriptionFindFirst },
           invoice: {
             findUnique: vi.fn().mockResolvedValue(null),
             create: vi.fn().mockResolvedValue({ id: 'inv-1' }),
@@ -570,5 +587,157 @@ describe('XmlIngestProcessor (#53)', () => {
       }),
     ).rejects.toThrow();
     expect(storage.getObject).not.toHaveBeenCalled();
+  });
+
+  it('ACTIVE (FULL) segue o caminho feliz e lê o archive', async () => {
+    storage.getObject.mockResolvedValue(buildZipWithXml());
+    await runJob({
+      tenantId: 't1',
+      batchId: 'batch-1',
+      clientId: 'c1',
+      competence: '2026-12',
+      archiveKey: 't1/c1/2026-12/batch/archive.zip',
+      container: 'ZIP',
+      origin: 'UPLOAD_ZIP',
+    });
+    expect(storage.getObject).toHaveBeenCalledOnce();
+    expect(tenantFindUnique).toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      label: 'PAST_DUE',
+      status: 'PAST_DUE' as const,
+      trialEndsAt: null,
+      periodEnd: null,
+      code: ErrorCodes.TENANT_PAST_DUE,
+    },
+    {
+      label: 'trial vencido',
+      status: 'TRIAL' as const,
+      trialEndsAt: new Date(Date.now() - 60_000),
+      periodEnd: null,
+      code: ErrorCodes.TENANT_PAST_DUE,
+    },
+    {
+      label: 'SUSPENDED',
+      status: 'SUSPENDED' as const,
+      trialEndsAt: null,
+      periodEnd: null,
+      code: ErrorCodes.TENANT_ACCESS_DENIED,
+    },
+    {
+      label: 'CANCELED após período',
+      status: 'CANCELED' as const,
+      trialEndsAt: null,
+      periodEnd: new Date(Date.now() - 60_000),
+      code: ErrorCodes.TENANT_ACCESS_DENIED,
+    },
+  ])(
+    '#72 TenantAccess — $label → FAILED $code, libera cota reservada, sem archive',
+    async ({ status, trialEndsAt, periodEnd, code }) => {
+      tenantFindUnique.mockResolvedValue({ status, trialEndsAt });
+      subscriptionFindFirst.mockResolvedValue(
+        periodEnd ? { currentPeriodEnd: periodEnd } : null,
+      );
+
+      // Uso do tenant antes deste lote: 4. Este lote reservou 3 (quotaReserved).
+      const otherBatchesUsed = 4;
+      let thisBatchTotalFiles = 3;
+      const usageBeforeEnqueue = otherBatchesUsed;
+      const usageAfterReserve = otherBatchesUsed + thisBatchTotalFiles;
+      expect(usageAfterReserve).toBe(7);
+
+      xmlBatchUpdate.mockImplementation(
+        async (args: { data?: { totalFiles?: number } }) => {
+          if (typeof args.data?.totalFiles === 'number') {
+            thisBatchTotalFiles = args.data.totalFiles;
+          }
+          return {};
+        },
+      );
+
+      await expect(
+        runJob({
+          tenantId: 't1',
+          batchId: 'batch-1',
+          clientId: 'c1',
+          competence: '2026-12',
+          archiveKey: 't1/c1/2026-12/batch/archive.zip',
+          container: 'ZIP',
+          origin: 'UPLOAD_ZIP',
+          quotaReserved: true,
+        }),
+      ).rejects.toSatisfy(
+        (err: unknown) =>
+          err instanceof UnrecoverableError &&
+          (err as UnrecoverableError).message === code,
+      );
+
+      expect(storage.getObject).not.toHaveBeenCalled();
+      expect(auditQueue.add).not.toHaveBeenCalled();
+      expect(xmlBatchUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: 'FAILED',
+            errorSummary: code,
+            totalFiles: 0,
+          }),
+        }),
+      );
+      expect(progress.publish).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'FAILED', totalFiles: 0 }),
+      );
+      // Contador de uso (Σ totalFiles) volta ao valor anterior ao enfileiramento.
+      expect(thisBatchTotalFiles).toBe(0);
+      expect(otherBatchesUsed + thisBatchTotalFiles).toBe(usageBeforeEnqueue);
+      expect(quotas.reserveXmlQuota).not.toHaveBeenCalled();
+    },
+  );
+
+  it('#72 TenantAccess — CANCELED dentro do período (FULL) processa', async () => {
+    tenantFindUnique.mockResolvedValue({
+      status: 'CANCELED',
+      trialEndsAt: null,
+    });
+    subscriptionFindFirst.mockResolvedValue({
+      currentPeriodEnd: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    });
+    storage.getObject.mockResolvedValue(buildZipWithXml());
+
+    await runJob({
+      tenantId: 't1',
+      batchId: 'batch-1',
+      clientId: 'c1',
+      competence: '2026-12',
+      archiveKey: 't1/c1/2026-12/batch/archive.zip',
+      container: 'ZIP',
+      origin: 'UPLOAD_ZIP',
+    });
+    expect(storage.getObject).toHaveBeenCalledOnce();
+  });
+
+  it('#70 admin reprocess (reprocessCount) ignora PAST_DUE e processa', async () => {
+    tenantFindUnique.mockResolvedValue({
+      status: 'PAST_DUE',
+      trialEndsAt: null,
+    });
+    xmlBatchFindUnique.mockResolvedValue({ id: 'batch-rp', reprocessCount: 2 });
+    storage.getObject.mockResolvedValue(buildZipWithXml());
+
+    await runJob({
+      tenantId: 't1',
+      batchId: 'batch-rp',
+      clientId: 'c1',
+      competence: '2026-12',
+      archiveKey: 't1/c1/2026-12/batch/archive.zip',
+      container: 'ZIP',
+      origin: 'UPLOAD_ZIP',
+      reprocessCount: 2,
+      quotaReserved: true,
+    });
+    expect(storage.getObject).toHaveBeenCalledOnce();
+    // Gate de acesso não consulta tenant quando admin reprocess.
+    expect(tenantFindUnique).not.toHaveBeenCalled();
   });
 });

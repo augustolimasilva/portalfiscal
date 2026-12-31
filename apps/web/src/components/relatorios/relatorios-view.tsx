@@ -17,7 +17,7 @@ import { clientsApi } from '@/lib/api/clients';
 import { queryKeys } from '@/lib/api/query-keys';
 import { reportsApi } from '@/lib/api/reports';
 import type { AuthMeResponse } from '@/lib/api/types';
-import type { ReportDeliveryStatus, ReportListItem } from '@/lib/api/types-fiscal';
+import type { ReportListItem } from '@/lib/api/types-fiscal';
 import {
   currentCompetence,
   formatCnpj,
@@ -30,6 +30,7 @@ import {
 } from '@/lib/impersonation';
 import {
   reportAuthorLabel,
+  reportDeliveryStatusLabel,
   reportKpiLabel,
   reportKpiValue,
   sanitizeReportPreviewLine,
@@ -49,21 +50,8 @@ type RelatoriosViewProps = {
   initialClientId?: string;
 };
 
-function deliveryLabel(status: ReportDeliveryStatus): string {
-  switch (status) {
-    case 'QUEUED':
-      return 'Processando';
-    case 'GENERATED':
-      return 'Gerado';
-    case 'SENT_WHATSAPP':
-      return 'Enviado WhatsApp';
-    case 'SENT_EMAIL':
-      return 'Enviado E-mail';
-    case 'DOWNLOADED':
-      return 'Baixado';
-    default:
-      return status;
-  }
+function isReportStillProcessing(row: ReportListItem): boolean {
+  return row.deliveryStatus === 'QUEUED' && !row.generationError;
 }
 
 function typeLabel(type: ReportTypeName): string {
@@ -147,7 +135,8 @@ export function RelatoriosView({
       }),
     refetchInterval: (query) => {
       const rows = query.state.data?.data ?? [];
-      return rows.some((row) => row.deliveryStatus === 'QUEUED') ? 2500 : false;
+      // generationError + QUEUED = terminal (enum sem FAILED); não pollar.
+      return rows.some((row) => isReportStillProcessing(row)) ? 2500 : false;
     },
   });
 
@@ -526,7 +515,8 @@ export function RelatoriosView({
             <ul className="space-y-2" data-testid="relatorios-history">
               {reports.map((row) => {
                 const selected = row.id === effectiveReportId;
-                const queued = row.deliveryStatus === 'QUEUED';
+                const processing = isReportStillProcessing(row);
+                const generationFailed = Boolean(row.generationError);
                 return (
                   <li key={row.id}>
                     <button
@@ -545,10 +535,19 @@ export function RelatoriosView({
                       <span className="text-sm font-medium text-text">
                         {row.title}
                       </span>
-                      <span className="text-xs text-text2">
+                      <span
+                        className={[
+                          'text-xs',
+                          generationFailed ? 'text-amber' : 'text-text2',
+                        ].join(' ')}
+                        data-testid={`report-delivery-label-${row.id}`}
+                      >
                         {typeLabel(row.type)} · v{row.version} ·{' '}
-                        {deliveryLabel(row.deliveryStatus)}
-                        {queued ? '…' : ''}
+                        {reportDeliveryStatusLabel(
+                          row.deliveryStatus,
+                          row.generationError,
+                        )}
+                        {processing ? '…' : ''}
                       </span>
                       <span className="text-xs tabular-nums text-text3">
                         {formatIsoDateTime(row.createdAt)} · gerado por{' '}
@@ -559,7 +558,11 @@ export function RelatoriosView({
                       <Button
                         type="button"
                         variant="secondary"
-                        disabled={downloadMutation.isPending || queued}
+                        disabled={
+                          downloadMutation.isPending ||
+                          processing ||
+                          generationFailed
+                        }
                         data-testid={`report-download-${row.id}`}
                         onClick={() => downloadMutation.mutate(row.id)}
                       >
