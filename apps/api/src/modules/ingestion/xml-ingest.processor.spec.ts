@@ -159,6 +159,23 @@ describe('XmlIngestProcessor (#53)', () => {
     expect(quotas.reserveXmlQuota).not.toHaveBeenCalled();
   });
 
+  it('#70 — reprocessamento backoffice (quotaReserved + reprocessCount) não reserva de novo', async () => {
+    storage.getObject.mockResolvedValue(buildZipWithXml());
+    xmlBatchFindUnique.mockResolvedValue({ id: 'batch-rp', reprocessCount: 2 });
+    await runJob({
+      tenantId: 't1',
+      batchId: 'batch-rp',
+      clientId: 'c1',
+      competence: '2026-12',
+      archiveKey: 't1/c1/2026-12/batch-rp/archive.zip',
+      container: 'ZIP',
+      origin: 'UPLOAD_ZIP',
+      reprocessCount: 2,
+      quotaReserved: true,
+    });
+    expect(quotas.reserveXmlQuota).not.toHaveBeenCalled();
+  });
+
   it('R3-B1 — UPLOAD_ZIP continua reservando cota após extração', async () => {
     storage.getObject.mockResolvedValue(buildZipWithXml());
     await runJob({

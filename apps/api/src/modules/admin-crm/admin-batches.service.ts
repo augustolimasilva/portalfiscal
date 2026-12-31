@@ -141,7 +141,8 @@ export class AdminBatchesService {
       origin: batch.source,
       source: ingestSource,
       reprocessCount: row.reprocess_count,
-      skipQuotaReservation: true,
+      // Arquivos já contados na criação do lote — reusa `quotaReserved` da base (R3-B1).
+      quotaReserved: true,
     };
 
     try {
